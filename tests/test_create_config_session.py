@@ -10,7 +10,7 @@ from ruamel.yaml import YAML
 
 from spa_testutil import PROJECT_ROOT, write_min_env
 
-pytestmark = [pytest.mark.local, pytest.mark.cli]
+pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_config]
 
 
 def _next_ids(payload):

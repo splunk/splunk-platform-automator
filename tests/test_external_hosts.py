@@ -9,7 +9,7 @@ import yaml
 import pytest
 from pydantic import ValidationError
 
-pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_runtime]
+pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_runtime, pytest.mark.cli_hosts]
 
 
 @pytest.fixture(autouse=True)

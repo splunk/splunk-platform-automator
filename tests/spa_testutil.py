@@ -66,8 +66,10 @@ def xdist_group_name(params: Mapping) -> Optional[str]:
 _MARK_KEYWORDS = frozenset({"and", "or", "not"})
 _MARKER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 LOCAL_JOB_MARKEXPRS = (
-    "local and cli and not cli_runtime",
-    "local and cli and cli_runtime",
+    "local and cli and not cli_runtime and not cli_config",
+    "local and cli and cli_config and not cli_runtime",
+    "local and cli and cli_runtime and not cli_hosts",
+    "local and cli and cli_runtime and cli_hosts",
     "local and ansible and app_scope and not app_scope_b",
     "local and ansible and app_scope_b",
     "local and ansible and env_scaffold",

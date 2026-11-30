@@ -9,7 +9,7 @@ from spa.config_edit import _ONE_OF, config_templates
 from spa.config_tree import explain_candidates, explain_config, format_explain, search_config
 from spa_testutil import PROJECT_ROOT, run_spa
 
-pytestmark = [pytest.mark.local, pytest.mark.cli]
+pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_config]
 
 
 def test_host_identity_registry_matches_the_validator():

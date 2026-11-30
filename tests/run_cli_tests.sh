@@ -12,6 +12,6 @@ source "$SCRIPT_DIR/run_venv.sh" \
 
 export PYTHONPATH="$(cd "$SCRIPT_DIR/.." && pwd)/lib${PYTHONPATH:+:$PYTHONPATH}"
 
-# Default is both CLI tracks. CI sets SPA_CLI_MARKEXPR to run help or runtime.
+# Default is all four CLI chunks. CI sets SPA_CLI_MARKEXPR to run one.
 CLI_MARKEXPR="${SPA_CLI_MARKEXPR:-local and cli}"
 pytest -m "$CLI_MARKEXPR" tests/ -n auto "$@"

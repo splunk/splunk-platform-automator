@@ -9,7 +9,7 @@ import yaml
 
 from spa_testutil import run_spa, run_spa_init
 
-pytestmark = [pytest.mark.local, pytest.mark.cli]
+pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_config]
 
 
 def _cfg(env_dir):

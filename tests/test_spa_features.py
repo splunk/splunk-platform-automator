@@ -6,7 +6,7 @@ import pytest
 
 from spa_testutil import PROJECT_ROOT, run_spa, run_spa_inprocess
 
-pytestmark = [pytest.mark.local, pytest.mark.cli]
+pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_config]
 
 
 def test_root_explain_includes_topologies_and_os():
