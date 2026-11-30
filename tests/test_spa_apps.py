@@ -16,7 +16,7 @@ from ruamel.yaml import YAML
 
 from spa_testutil import LIB, PROJECT_ROOT, run_spa_inprocess, write_min_env
 
-pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_runtime]
+pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_runtime, pytest.mark.cli_hosts]
 
 sys.path.insert(0, str(LIB))
 

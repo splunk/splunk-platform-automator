@@ -72,11 +72,17 @@ jobs:
       matrix:
         include:
           - name: CLI help
-            marker: local and cli and not cli_runtime
-            run: SPA_CLI_MARKEXPR='local and cli and not cli_runtime' ./tests/run_cli_tests.sh -n auto --durations=25
+            marker: local and cli and not cli_runtime and not cli_config
+            run: SPA_CLI_MARKEXPR='local and cli and not cli_runtime and not cli_config' ./tests/run_cli_tests.sh -n auto --durations=25
+          - name: CLI config
+            marker: local and cli and cli_config and not cli_runtime
+            run: SPA_CLI_MARKEXPR='local and cli and cli_config and not cli_runtime' ./tests/run_cli_tests.sh -n auto --durations=25
           - name: CLI runtime
-            marker: local and cli and cli_runtime
-            run: SPA_CLI_MARKEXPR='local and cli and cli_runtime' ./tests/run_cli_tests.sh -n auto --durations=25
+            marker: local and cli and cli_runtime and not cli_hosts
+            run: SPA_CLI_MARKEXPR='local and cli and cli_runtime and not cli_hosts' ./tests/run_cli_tests.sh -n auto --durations=25
+          - name: CLI hosts
+            marker: local and cli and cli_runtime and cli_hosts
+            run: SPA_CLI_MARKEXPR='local and cli and cli_runtime and cli_hosts' ./tests/run_cli_tests.sh -n auto --durations=25
           - name: Unit tests
             marker: local and not cli and not ansible
             run: ./tests/run_unit_tests.sh -n auto --durations=25

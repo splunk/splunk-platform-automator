@@ -371,11 +371,17 @@ jobs:
       matrix:
         include:
           - name: CLI help
-            marker: local and cli and not cli_runtime
-            run: SPA_CLI_MARKEXPR='local and cli and not cli_runtime' ./tests/run_cli_tests.sh -n auto
+            marker: local and cli and not cli_runtime and not cli_config
+            run: SPA_CLI_MARKEXPR='local and cli and not cli_runtime and not cli_config' ./tests/run_cli_tests.sh -n auto
+          - name: CLI config
+            marker: local and cli and cli_config and not cli_runtime
+            run: SPA_CLI_MARKEXPR='local and cli and cli_config and not cli_runtime' ./tests/run_cli_tests.sh -n auto
           - name: CLI runtime
-            marker: local and cli and cli_runtime
-            run: SPA_CLI_MARKEXPR='local and cli and cli_runtime' ./tests/run_cli_tests.sh -n auto
+            marker: local and cli and cli_runtime and not cli_hosts
+            run: SPA_CLI_MARKEXPR='local and cli and cli_runtime and not cli_hosts' ./tests/run_cli_tests.sh -n auto
+          - name: CLI hosts
+            marker: local and cli and cli_runtime and cli_hosts
+            run: SPA_CLI_MARKEXPR='local and cli and cli_runtime and cli_hosts' ./tests/run_cli_tests.sh -n auto
           - name: Ansible app-scope
             marker: local and ansible and app_scope and not app_scope_b
             run: SPA_ANSIBLE_MARKEXPR='local and ansible and app_scope and not app_scope_b' ./tests/run_ansible_tests.sh -n auto

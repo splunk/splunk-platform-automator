@@ -32,7 +32,7 @@ from spa.config_edit import (
 from spa.apps import AppsError, build_entry, inspect_content_pack_archive, snippet
 from spa_testutil import PROJECT_ROOT, min_env_vars, run_spa, run_spa_inprocess, write_min_env
 
-pytestmark = [pytest.mark.local, pytest.mark.cli]
+pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_config]
 
 
 def _config(tmp_path: Path, body: str | None = None) -> Path:

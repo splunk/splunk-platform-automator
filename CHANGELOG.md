@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **CLI CI jobs**: split `CLI help` and `CLI runtime` with exclusive `cli_config` and `cli_hosts` markers so PR CI runs four CLI jobs (`CLI help`, `CLI config`, `CLI runtime`, `CLI hosts`). Local `./tests/run_cli_tests.sh` still runs `local and cli`.
+
 - **Live deployment runners**: default AWS, CCM, and umbrella runs use one pytest-xdist worker per suite topology. The umbrella overlaps AWS and CCM when `CCM_TOKEN` is set. Pass `-n 1` for a fully serial debug run. Failed spa commands archive redacted controller logs under `tests/.deployment_failures/`; `tests/show_deployment_failure.sh` prints the latest summary. A green topology rerun removes its stale archives.
 
 - **Splunkbase ES upgrade via `spa deploy`** ([#60](https://github.com/splunk/splunk-platform-automator/issues/60)): `install app -update 1` then `| essinstall`. Leave `version: latest` (or raise the pin) and `spa deploy --yes` upgrades; a pinned `version:` stays until the operator changes it.
