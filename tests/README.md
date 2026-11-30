@@ -78,6 +78,7 @@ Each topology is composed (provider YAML + topology YAML + suite OS hook), then 
 | 10 | `test_10_verify_app_deployment` | `spa run verification/verify_app_deployment -- -e fail_on_mismatch=true` |
 | 11 | `test_11_wait_for_kvstore` | `spa run verification/wait_for_kvstore` (skip without `search_head`) |
 | 12 | `test_12_verify_es` | `spa run verification/verify_es -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: es`) |
+| 13 | `test_13_verify_itsi` | `spa run verification/verify_itsi -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: itsi`) |
 
 Teardown (fixture): `spa destroy --yes`.
 

@@ -166,3 +166,24 @@ class TestSplunkDeployment:
         )
         assert result.returncode == 0, "ES health verification failed"
         print("[VERIFY] ES health verification passed")
+
+    def test_13_verify_itsi(self, topology_id):
+        if not getattr(self, "is_apps_deployed", False):
+            pytest.fail("Previous step failed: Apps not deployed")
+        apps = ((self.manager.config_data or {}).get("splunk_app_deployment") or {}).get("apps") or []
+        installed_itsi = [
+            app
+            for app in apps
+            if isinstance(app, dict)
+            and str(app.get("premium_app") or "").strip().lower() == "itsi"
+            and str(app.get("state", "installed")).strip().lower() != "absent"
+        ]
+        if not installed_itsi:
+            pytest.skip("No installed premium_app: itsi in configuration - skipping ITSI health check")
+        print(f"\n[VERIFY] spa run verification/verify_itsi ({self.splunk_env_id})")
+        result = self._run_spa(
+            ["run", "verification/verify_itsi"],
+            extra=["-e", "fail_on_mismatch=true"],
+        )
+        assert result.returncode == 0, "ITSI health verification failed"
+        print("[VERIFY] ITSI health verification passed")

@@ -223,7 +223,7 @@ Live pytest (`tests/test_verification.py` `test_09_verify_es` and `tests/test_de
 
 Read-only health checks for an installed `premium_app: itsi` entry after install, on a running lab, and after upgrade (`spa run verification/verify_itsi`). Disk layout stays `verify_app_deployment.yml`; this playbook uses REST to confirm the suite is running and that SPA best practices are still in effect. A `version: latest` row is compared to the **deployed** SA-ITOA version, not live Splunkbase latest.
 
-When no installed ITSI app exists, it prints one info line and exits 0. Live suites skip the same way when the lab config has no installed `premium_app: itsi`.
+When no installed ITSI app exists, it prints one info line and exits 0. Live pytest (`tests/test_verification.py` `test_10_verify_itsi` and `tests/test_deployment.py` `test_13_verify_itsi`) skips when the lab config has no installed `premium_app: itsi`.
 
 **Failing checks** (`fail_on_mismatch=true`):
 - Suite present: `SA-ITOA` and `itsi` present, enabled, and at the expected (pinned or deployed) version on every ITSI search head / SHC member
