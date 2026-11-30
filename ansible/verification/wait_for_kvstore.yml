@@ -27,7 +27,7 @@
       register: _wait_kvstore
       until: >-
         (_wait_kvstore.rc | default(1) | int) == 0
-        and ('status : ready' in (_wait_kvstore.stdout | default('')))
+        and ((_wait_kvstore.stdout | default('') | regex_search('status\\s*:\\s*ready')) | default([]) | length > 0)
       retries: 60
       delay: 10
       no_log: true

@@ -33,7 +33,11 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- **`wait_for_kvstore` / `verify_es` KV store CLI**: verification plays do not include `splunk_common` role defaults. `spa run verification/wait_for_kvstore` failed immediately on undefined `splunk_user`; check 3 of `verify_es` failed on undefined `splunk_home`. Default `splunk_user` to `splunk` and `splunk_home` to `/opt/splunk`. Check 3 now treats `status : ready` in CLI stdout as ready (ansible-core 2.22 `regex_search` returned `['ready']` and false-mismatched standalone search heads).
+- **Deployment-server verify eligibility**: `apps_deployment_server` verify uses the same eligibility as deploy (`app_routing._ds_eligible`): skip ES/ITSI/content packs; search-head-role apps count when a standalone search head exists. Clustered SHC+DS labs no longer fail `verify_app_deployment` for TAs that were correctly pushed to the DS.
+
+- **Live incremental fail-fast**: `@pytest.mark.incremental` xfail is keyed by `topology_id` so a failure on one live topology does not skip later tests on sibling topologies in the same class.
+
+- **`wait_for_kvstore` / `verify_es` KV store CLI**: verification plays do not include `splunk_common` role defaults. `spa run verification/wait_for_kvstore` failed immediately on undefined `splunk_user`; check 3 of `verify_es` failed on undefined `splunk_home`. Default `splunk_user` to `splunk` and `splunk_home` to `/opt/splunk`. Check 3 and `wait_for_kvstore` match `status : ready` with whitespace-tolerant `regex_search`, then `| default([]) | length > 0` so ansible-core 2.22's list return still counts as ready.
 
 - **ES SHC member upload limit**: a bundle-delivered `[httpServer] max_content_length` stays at 2 GB on members. SPA writes `etc/system/local/server.conf` on each ES SHC member and rolling-restarts before `| essinstall`. `verify_es` checks `essinstaller2.log` on the deployer for ERROR lines since SPA's last `| essinstall`, not on members.
 

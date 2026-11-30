@@ -490,6 +490,14 @@ def get_workspace_for_config(topology_id: str) -> WorkspaceManager:
 # See https://docs.pytest.org/en/latest/example/simple.html#incremental-testing-test-steps
 # ============================================================================
 
+def _incremental_param_key(item):
+    """Isolate incremental fail-fast per live topology_id (class parent is shared)."""
+    callspec = getattr(item, "callspec", None)
+    if callspec is None:
+        return None
+    return callspec.params.get("topology_id")
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     """Mark subsequent tests as xfail if a previous incremental test failed."""
@@ -498,7 +506,11 @@ def pytest_runtest_makereport(item, call):
     
     if "incremental" in item.keywords:
         if rep.when == "call" and rep.failed:
-            item.parent._previousfailed = item
+            store = getattr(item.parent, "_previousfailed_by_key", None)
+            if store is None:
+                store = {}
+                item.parent._previousfailed_by_key = store
+            store[_incremental_param_key(item)] = item
 
 
 def pytest_runtest_setup(item):
@@ -508,7 +520,8 @@ def pytest_runtest_setup(item):
         if "always_run" in item.keywords:
             return
 
-        previousfailed = getattr(item.parent, "_previousfailed", None)
+        store = getattr(item.parent, "_previousfailed_by_key", None) or {}
+        previousfailed = store.get(_incremental_param_key(item))
         if previousfailed is not None:
             pytest.xfail(f"Previous test failed: {previousfailed.name}")
 
