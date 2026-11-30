@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -38,6 +40,58 @@ def test_xdist_group_name_keeps_app_scope_scenario_together():
     assert xdist_group_name({"config_file": "lab.yml"}) == "lab"
     assert xdist_group_name({"topology_id": "single_node"}) == "single_node"
     assert xdist_group_name({}) is None
+
+
+def _parse_worker_args(*argv: str) -> tuple[str, str]:
+    helper = PROJECT_ROOT / "tests" / "run_deployment_common.sh"
+    quoted = " ".join(shlex.quote(arg) for arg in argv)
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"source {shlex.quote(str(helper))}; "
+            f"parse_worker_args {quoted}; "
+            'printf "WORKER_COUNT=%s\\nHAS_PARALLEL=%s\\n" "$WORKER_COUNT" "$HAS_PARALLEL"',
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    parsed = {}
+    for line in result.stdout.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            parsed[key] = value
+    assert "WORKER_COUNT" in parsed and "HAS_PARALLEL" in parsed, result.stdout
+    return parsed["WORKER_COUNT"], parsed["HAS_PARALLEL"]
+
+
+@pytest.mark.parametrize(
+    "argv, serial, worker_count",
+    [
+        (["-n", "1"], True, "1"),
+        (["-n1"], True, "1"),
+        (["--numprocesses=1"], True, "1"),
+        (["-n", "0"], True, "0"),
+        (["-p", "no:xdist"], True, "1"),
+        (["-n", "3"], False, "3"),
+        (["-n", "auto"], False, "auto"),
+        ([], False, ""),
+    ],
+)
+def test_parse_worker_args_serial_and_parallel(argv, serial, worker_count):
+    count, has_parallel = _parse_worker_args(*argv)
+    assert count == worker_count
+    if argv:
+        assert has_parallel == "true"
+        if serial:
+            assert count in {"0", "1"}
+        else:
+            assert count not in {"0", "1"}
+    else:
+        assert has_parallel == "false"
+        assert count == ""
 
 
 def test_ansible_parallel_runs_use_loadgroup():

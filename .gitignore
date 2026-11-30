@@ -47,6 +47,7 @@ tests/.venv
 tests/.ansible_tmp
 tests/.collections
 tests/.deployment_failures/
+tests/.deployment_logs/
 tests/configs/app_scope/output/**
 !tests/configs/app_scope/output/.gitkeep
 .pytest_cache/
