@@ -14,7 +14,8 @@ A plan, a todo list, or an implement-this request does not skip these steps.
 
 For each behavior, add or extend one test (prefer a row in an existing table), run it alone, and see it fail before changing production code. Regenerated catalogs (`spa --no-agent agent schema --markdown`, `spa --no-agent config schema --markdown`) only after the drift test has failed. Close the slice on the required local gates (the new test, tests for every touched module, and `./tests/run_cli_tests.sh` when parser, help, routing, schema, session, or provider contracts changed). PR CI runs the full suite.
 
-- Keep-after-dev: standing tests cover functionality and standards; TDD-only tests do not ship. Documentation and skill prose is not tested by phrase.
+- Keep-after-dev: standing tests cover public `spa` behavior, standards, and Python helpers; TDD-only tests do not ship. Documentation and skill prose is not tested by phrase.
+- Ansible role/playbook edits and live fixes: the standing proof is an app-scope scenario or `verification/*` on a live topology. YAML AST/substring tests and tests that pin a live-fixed line are branch-only; delete them before merge.
 
 Full procedure: [Test-driven development](../../../../docs/architecture.md#test-driven-development).
 
