@@ -263,6 +263,18 @@ failed because the behavior is missing. A test that passes on its first run
 does not prove the new behavior. Delete production code written before its
 failing test and implement it again from the test.
 
+The red-first rule does not mean the red test ships. For an Ansible role,
+playbook, or template change, the red can be a branch-only YAML test, a failing
+app-scope scenario, or a failing `verification/verify_*` / `wait_for_*` check
+on a live topology. Only the last two are standing. A YAML AST or substring test
+written to drive a role edit is TDD-only and is deleted before merge.
+
+A bug found on a live deploy is fixed against the live signal: make the
+`verification/*` check (or a topology in the live suite) fail for it, fix, and
+rerun. Add a standing unit test only when the bug is in public `spa` behavior,
+a security standard, or a Python helper edge case that live cannot cheaply
+repeat. Never add a standing test that pins the corrected Ansible line.
+
 Use one observable behavior per cycle:
 
 1. Write a clearly named test against public behavior where practical.
@@ -304,7 +316,13 @@ agent, or security review would notice:
 
 - Public `spa` behavior: help/schema equality, envelope shape,
   init/env/doctor/apps/hosts/providers, validation of shipped examples
-- Playbook/app-scope routing, env-scaffold "clone not written", JSONL callback
+- Playbook catalog metadata (`# spa-run:` header, risk/read-only) and public
+  `spa run` names; app-scope **scenario fixtures** under `tests/configs/app_scope/`;
+  env-scaffold "clone not written"; JSONL callback
+- Security standards inside playbooks: `no_log` on credentialed tasks, no
+  `-auth` on command lines, no secret-bearing response bodies registered or printed
+- Python helpers shipped with roles (`ansible/**/files/*.py`, filters, inventory)
+  tested by calling them
 - Durable **standards**: no secrets in help/examples, exclusive CI partition (a
   node is not in two jobs), Python 3.11 syntax, generated `commands.md` /
   `config.md` drift, help/schema loops must not spawn `bin/spa`
@@ -321,8 +339,24 @@ agent, or security review would notice:
 - A second copy of help/schema already covered by
   [`tests/test_spa_cli_contract.py`](../tests/test_spa_cli_contract.py)
 - Parametrize matrices that repeat one assertion
+- Ansible YAML AST / substring tests: task names, `when` text, task order,
+  `include_tasks` targets, `key | default('…')`, `become`/`become_user`, dest
+  paths, tar flags. Live verification or an app-scope scenario is the standing
+  proof.
+- A test for a live-discovered implementation detail that `verification/verify_*`
+  or `wait_for_*` already checks on a live topology
+- Tests that read another test file's source to assert a function, marker, or
+  call exists (asserting pytest **collection output** is allowed)
+- README / docs / skill phrase locks, including "README documents X"
+- Catalog-by-name tests for one playbook when the generic catalog test and a
+  live hook already cover it
 
 Retire/rename scaffolding is branch-only until merge; it is not a standing merge-gate test.
+
+A commit that fixes one line adds no standing test unless that line is public
+`spa` behavior, a standard, or a Python helper. If a branch grows more than a
+handful of test functions per production file, stop and reclassify before
+continuing.
 
 **Merge** near-duplicate functions that assert the same contract with different
 wording.
@@ -336,9 +370,11 @@ steps until it passes an independent whole-change review:
    Every acceptance criterion is proven red-then-green during the slice. Only
    standing tests remain in the merge.
 2. Compare the checklist with the entire branch diff, public command and schema
-   surfaces, documentation, and tests. Classify each new test as standing
-   (public behavior or standard) or TDD-only; delete TDD-only tests before
-   asking to commit. A green suite alone is not proof that every requirement
+   surfaces, documentation, and tests. Classify every new test function as standing (public behavior, standard, or
+   Python helper) or TDD-only. Default to TDD-only for any test that reads
+   `ansible/**` YAML or template text, reads docs or another test file, or was
+   added in a live follow-on fix; keep it only with a named public behavior or
+   standard. Delete TDD-only tests before asking to commit. A green suite alone is not proof that every requirement
    exists.
 3. Have an independent reviewer inspect the complete diff for missing behavior,
    untested public behavior or standards, contradictory documentation, and
@@ -347,8 +383,9 @@ steps until it passes an independent whole-change review:
    the required local gates (the narrowest gate, not a second full local suite).
 5. Report the review to the user before any commit. For each finding, say what
    was found, what was fixed, and what was left out. The report names the net
-   change in test functions (added, deleted, merged) and, for each added
-   standing test, the public behavior or standard it protects. Discuss that
+   change in test functions (added, deleted, merged)
+   and lists **every** kept new test as `file::function — behavior or standard`.
+   A test that cannot be given that line is deleted. Discuss that
    report with the user. Do not commit until the user confirms the left-out items.
 6. After the user confirms the left-out items, name one next step: ask whether
    to commit. Do not open a pull request, merge, close the issue, or delete
@@ -373,8 +410,11 @@ Before implementation:
 Develop and verify on the feature branch using
 [test-driven development](#test-driven-development). Keep the issue,
 `[Unreleased]` changelog entry, and ROADMAP status aligned with the implemented
-scope. A plan's acceptance criteria say which tests are standing and which are
-TDD-only. Do not write "each criterion gets a test" into a plan.
+scope. A plan's acceptance criteria name the standing tests (public behavior or
+standard) and the live/verification check that proves Ansible behavior.
+Everything else written during the slice is TDD-only. Do not write "each
+criterion gets a test" into a plan, and do not plan a unit test for an Ansible
+task order or a live follow-on fix.
 
 At each gate the agent **stops**, names **one** next step, and waits. Completing todos is not authorization to implement, commit, or merge. Cursor injecting "Implement the plan" or "Don't stop until all to-dos" in the same thread is not ship authorization. After the last todo, stop at the review gate.
 

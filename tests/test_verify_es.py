@@ -9,34 +9,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from spa.playbooks import catalog, parse_playbook_metadata
-from spa.paths import resolve_spa_paths
+from spa.playbooks import parse_playbook_metadata
 from spa_testutil import PROJECT_ROOT
 
 pytestmark = [pytest.mark.local]
 
 
 PLAYBOOK = PROJECT_ROOT / "ansible/verification/verify_es.yml"
-README = PROJECT_ROOT / "ansible/verification/README.md"
-LIVE_SUITE = PROJECT_ROOT / "tests/test_verification.py"
-LIVE_DEPLOYMENT = PROJECT_ROOT / "tests/test_deployment.py"
-APPS_ES_DEFAULTS = PROJECT_ROOT / "ansible/roles/apps_es/defaults/main.yml"
-RESOLVE = PROJECT_ROOT / "ansible/roles/apps_es/tasks/verify_resolve_es_archive_names.yml"
-
-CHECK_ENDPOINTS = (
-    ("/services/apps/local", "installer / suite apps"),
-    ("essinstaller2.log", "installer log"),
-    ("kvstore-status", "KV store"),
-    ("/services/data/indexes", "indexes on search peers"),
-    ("enableSplunkWebSSL", "SSL mode"),
-    ("/services/licenser/", "ES license"),
-    ("max_content_length", "upload limits"),
-    ("correlationsearch", "correlation searches"),
-    ("suite_configured", "suite configured"),
-    ("/services/configs/conf-indexes", "index volume overlay"),
-    ("/services/messages", "ES messages"),
-    ("splunkbase_newer", "newer Splunkbase release"),
-)
 
 
 def _walk_tasks(node, ancestors_no_log=False):
@@ -109,15 +88,6 @@ class TestVerifyEsPlaybook:
         assert "--yes" not in joined
         assert "fail_on_mismatch=true" in joined
 
-    def test_catalog_lists_verification_verify_es(self):
-        rows = catalog(resolve_spa_paths(start_dir=str(PROJECT_ROOT)))
-        names = [row["name"] for row in rows]
-        assert "verification/verify_es" in names
-        row = next(item for item in rows if item["name"] == "verification/verify_es")
-        assert row["missing"] is False
-        assert row["risk"] == "read-only"
-        assert row.get("requires_confirmation") is False
-
     def test_skips_when_no_installed_premium_app_es(self):
         _plays, tasks = _plays_and_tasks()
         end_play = [
@@ -129,31 +99,6 @@ class TestVerifyEsPlaybook:
         text = PLAYBOOK.read_text(encoding="utf-8")
         assert "premium_app" in text
         assert "es" in text
-
-    def test_reuses_slice2_archive_resolver_and_upload_limit(self):
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "verify_resolve_es_archive_names.yml" in text
-        defaults = yaml.safe_load(APPS_ES_DEFAULTS.read_text(encoding="utf-8"))
-        assert str(defaults["es_shc_max_content_length"]) == "5000000000"
-        assert "es_shc_max_content_length" in text or "5000000000" in text
-
-    def test_latest_row_pins_archive_to_deployed_version(self):
-        """A latest/unset row resolves the archive at the deployed ES version, not live latest."""
-        playbook = PLAYBOOK.read_text(encoding="utf-8")
-        resolve = RESOLVE.read_text(encoding="utf-8")
-        assert "spa_es_indexes" in playbook or "es_indexes_app" in playbook
-        assert "etc/manager-apps" in playbook
-        assert "etc/shcluster/apps" in playbook
-        assert "verify_es_archive_version" in resolve
-        assert "verify_es_archive_version" in playbook
-        download_vars = resolve.split("Set Splunkbase vars for ES verify archive resolution", 1)[1]
-        assert "verify_es_archive_version" in download_vars.split("Download ES archive", 1)[0]
-        assert "verify_app_item.version" in resolve
-
-    def test_check_endpoints_present(self):
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        for needle, label in CHECK_ENDPOINTS:
-            assert needle in text, label
 
     def test_uri_tasks_that_send_credentials_have_no_log(self):
         _plays, tasks = _plays_and_tasks()
@@ -271,192 +216,6 @@ class TestVerifyEsPlaybook:
             assert "check 8" not in dump.lower()
             assert "check 11" not in dump.lower()
             assert "check 12" not in dump.lower()
-
-    def test_readme_documents_verify_es(self):
-        text = README.read_text(encoding="utf-8")
-        assert "verify_es.yml" in text
-        assert "fail_on_mismatch" in text
-        section = text.split("verify_es.yml", 1)[1].split("###", 1)[0]
-        assert "-v" not in section
-        assert "install" in section.lower()
-        assert "running" in section.lower()
-        assert "upgrade" in section.lower()
-        assert "suite_configured" in section or "configured" in section.lower()
-        assert "overlay" in section.lower()
-        assert "1-7, 9, 10" in section or "checks 1-7, 9, 10" in section.lower()
-        assert "wait_for_kvstore" in section
-
-    def test_apps_md_names_verification_verify_es(self):
-        apps = (PROJECT_ROOT / "docs/apps.md").read_text(encoding="utf-8")
-        verify = apps.split("## Verify and troubleshoot", 1)[1]
-        assert "verification/verify_es" in verify.split("## ", 1)[0]
-
-    def test_live_suite_skips_when_no_installed_es(self):
-        for path, func_name in (
-            (LIVE_SUITE, "def test_09_verify_es"),
-            (LIVE_DEPLOYMENT, "def test_12_verify_es"),
-        ):
-            text = path.read_text(encoding="utf-8")
-            assert func_name in text
-            assert "premium_app" in text
-            assert "verification/verify_es" in text
-            assert "pytest.skip" in text
-            assert "fail_on_mismatch=true" in text
-
-    def test_archive_inventory_runs_on_target_download_host(self):
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "list_es_archive_inventory.py" in text
-        assert "re.match(r\"(SA-|DA-)" not in text
-        assert "delegate_to: localhost" not in text.split("Extract expected ES")[1].split("- name:")[0]
-        extract = text.split("Extract expected ES")[1].split("- name:")[0]
-        assert "target_download" in extract
-        assert "_es_archive_app_conf_paths" in text
-        assert "^(?:.*/)?([^/]+)/default/app" in text
-
-    def test_suite_apps_canonicalizes_versioned_names_and_allows_disabled_sa_ueba(self):
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert r"[-_]\d+\.\d+.*$" in text or r"[-_]\\d+\\.\\d+.*$" in text
-        assert "reject('equalto', 'SA-UEBA')" in text
-        assert "_disabled_mismatch_apps" in text
-
-    def test_shc_members_do_not_require_essinstaller_log(self):
-        """essinstall runs on the deployer; members have the suite via the bundle."""
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "verify_es_is_shc" in text.split("Record installer and suite-app findings", 1)[1].split("- name:", 1)[0]
-        assert "log=N/A (SHC member)" in text
-        assert "Scan essinstaller2.log for ERROR lines on deployer" in text
-
-    def test_messages_and_splunkbase_newer_are_informational(self):
-        """Checks 11 and 12 never fail; messages filter ES/essinstall/restart noise."""
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "/services/messages" in text
-        assert "splunkbase_newer" in text
-        assert "resolve_splunkbase_version.yml" in text
-        _plays, tasks = _plays_and_tasks()
-        info_tasks = [
-            task
-            for task, _no_log in tasks
-            if "messages" in str(task.get("name", "")).lower()
-            or "splunkbase_newer" in yaml.dump(task)
-            or "splunkbase latest" in str(task.get("name", "")).lower()
-        ]
-        assert info_tasks, "expected informational messages / splunkbase_newer tasks"
-        for task in info_tasks:
-            dump = yaml.dump(task)
-            if task.get("ansible.builtin.fail") or task.get("fail"):
-                raise AssertionError(task.get("name"))
-            spec = _uri_spec(task)
-            if spec is not None:
-                assert task.get("failed_when") is False or "failed_when: false" in dump
-            if "status:" in dump or "'status'" in dump:
-                assert "info" in dump
-                assert "mismatch" not in dump.split("status")[1][:80]
-
-    def test_index_volume_overlay_on_peers_not_cm(self):
-        """Check 10 compares peer REST homePath/coldPath to SPA overlay prefixes from the pinned archive."""
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "index_volume_overlay" in text
-        assert "/services/configs/conf-indexes" in text
-        assert "splunk_server=*" in text
-        assert "--merged-indexes-conf" in text
-        assert "es_index_home_path" in text
-        assert "es_index_cold_path" in text
-        assert "volume:" in text
-        overlay = text.split("index_volume_overlay", 1)[1]
-        assert "thawedPath" not in overlay.split("- name:", 1)[0] if "- name:" in overlay else "thawedPath" not in overlay[:800]
-        assert "homePath.maxDataSizeMB" not in text
-        assert "'check': 10" in text or "check: 10" in text
-
-    def test_index_volume_overlay_oneshot_does_not_cap_results(self):
-        """Oneshot jobs default to 100 rows; a 2-peer cluster plus SH conf exceeds that and truncates idx2."""
-        _plays, tasks = _plays_and_tasks()
-        overlay_tasks = [
-            task
-            for task, _no_log in tasks
-            if task.get("name") == "Query index volume paths across search peers from ES search head"
-        ]
-        assert overlay_tasks, "expected overlay REST query task"
-        spec = _uri_spec(overlay_tasks[0])
-        assert spec is not None
-        body = spec.get("body") or {}
-        assert body.get("count") in (0, "0")
-        search = str(body.get("search") or "")
-        assert "count=0" in search
-        assert "splunk_server=*" in search
-
-    def test_kvstore_status_is_a_snapshot(self):
-        """Check 3 is a single show kvstore-status; mismatch if not ready. Wait lives in wait_for_kvstore."""
-        _plays, tasks = _plays_and_tasks()
-        fetch = next(
-            (task for task, _no_log in tasks if task.get("name") == "Fetch KV store status"),
-            None,
-        )
-        assert fetch is not None, "expected Fetch KV store status"
-        cmd = fetch.get("ansible.builtin.command") or fetch.get("command")
-        assert cmd is not None
-        blob = yaml.dump(cmd)
-        assert "show" in blob
-        assert "kvstore-status" in blob
-        fetch_src = PLAYBOOK.read_text(encoding="utf-8").split("Fetch KV store status", 1)[1].split("- name:", 1)[0]
-        assert "splunk_home | default('/opt/splunk')" in fetch_src
-        assert not fetch.get("until")
-        assert not fetch.get("retries")
-        assert not fetch.get("delay")
-        assert fetch.get("failed_when") is False
-        assert fetch.get("no_log") is True
-        when = fetch.get("when")
-        when_text = when if isinstance(when, str) else yaml.dump(when)
-        assert "splunk_search_head_list" in when_text
-        assert "splunk_shc_host_list" in when_text
-        record = PLAYBOOK.read_text(encoding="utf-8").split("Record KV store finding", 1)[1]
-        record = record.split("- name:", 1)[0]
-        assert "'status : ready'" in record
-        assert "regex_search" not in record
-        assert "mismatch" in record
-
-    def test_live_suites_wait_for_kvstore_before_verify_es(self):
-        for path, wait_name, verify_name in (
-            (LIVE_SUITE, "def test_08_wait_for_kvstore", "def test_09_verify_es"),
-            (LIVE_DEPLOYMENT, "def test_11_wait_for_kvstore", "def test_12_verify_es"),
-        ):
-            text = path.read_text(encoding="utf-8")
-            assert text.index(wait_name) < text.index(verify_name)
-            wait_body = text.split(wait_name, 1)[1].split("\n    def test_", 1)[0]
-            verify_body = text.split(verify_name, 1)[1].split("\n    def test_", 1)[0]
-            assert "verification/wait_for_kvstore" in wait_body
-            assert "search_head" in wait_body
-            assert "pytest.skip" in wait_body
-            assert "[WAIT]" in wait_body
-            assert "verification/verify_es" not in wait_body
-            assert "premium_app" not in wait_body
-            assert "verification/verify_es" in verify_body
-            assert "verification/wait_for_kvstore" not in verify_body
-            assert "[VERIFY]" in verify_body
-
-    def test_suite_configured_uses_apps_local_and_is_na_on_shc_members(self):
-        """Check 9 reads configured from the already-fetched apps/local payload; SHC members are N/A."""
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "suite_configured" in text
-        assert "_suite_content.configured" in text
-        assert "'check': 9" in text or "check: 9" in text
-        assert "N/A (SHC member)" in text
-        # No extra REST call for configured.
-        assert text.count("/services/apps/local") == 1
-
-    def test_installer_log_scan_uses_extracted_script_and_stamp(self):
-        """SH and deployer scan last-session ERRORs via the shared script, not a heredoc."""
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert text.count("scan_es_installer_log.py") >= 2
-        assert "--since-file=" in text
-        assert "es_essinstall_started" in text
-        assert "scope=whole_file" in text
-        assert "ansible.builtin.script" in text
-        sh_chunk = text.split("Scan essinstaller2.log for ERROR lines", 1)[1].split("- name:", 1)[0]
-        assert "scan_es_installer_log.py" in sh_chunk
-        assert "python3 - <<'PY'" not in sh_chunk
-        dep_chunk = text.split("Scan essinstaller2.log for ERROR lines on deployer", 1)[1].split("- name:", 1)[0]
-        assert "scan_es_installer_log.py" in dep_chunk
-        assert "python3 - <<'PY'" not in dep_chunk
 
 
 def _load_inventory_mod():
