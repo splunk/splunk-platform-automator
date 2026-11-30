@@ -51,6 +51,8 @@ tests/
 ├── run_deployment_tests.sh    # Umbrella: AWS always; CCM only if CCM_TOKEN is set
 ├── run_deployment_aws_tests.sh
 ├── run_deployment_ccm_tests.sh
+├── run_deployment_common.sh   # Shared topology-count and -n parsing
+├── show_deployment_failure.sh # Latest tests/.deployment_failures summary by mtime
 ├── run_verification_tests.sh
 ├── run_cli_tests.sh
 ├── run_ansible_tests.sh
@@ -92,7 +94,7 @@ AWS suite topologies (29 hosts when run together). `single_node.yml` stays in `t
 | `single_node_itsi` | S1 lab, SH+IDX+LM, `premium_app: itsi`, Java 21 | RHEL |
 | `2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps` | Kitchen sink, `idxc_rf: 2`, clustered ITSI on `shc1` | RHEL |
 
-CCM suite topologies (ES live path; 17 hosts when run together). Do not add these to `suites/aws.yml`. Default runner is serial (`-n 1`):
+CCM suite topologies (ES live path; 17 hosts when run together). Do not add these to `suites/aws.yml`. Default runner is one xdist worker per topology (three today). Pass `-n 1` for serial:
 
 | id | Notes | Suite OS |
 |----|--------|----------|
@@ -252,7 +254,9 @@ pytest -m aws tests/          # deployment / verification only
 
 ### Run All Deployment Tests
 
-The umbrella runs suite files under `tests/deployment/suites/`. **AWS always runs.** The **CCM suite is skipped when `CCM_TOKEN` is not set**, so existing AWS-only local runs do not compose CCM configs. When `CCM_TOKEN` is set, the umbrella runs CCM after AWS with `-n 1` (one CCM deployment at a time). AWS-only is `run_deployment_aws_tests.sh`. CCM-only is `run_deployment_ccm_tests.sh` (warns when `CCM_TOKEN` is not set; default `-n 1`).
+The umbrella runs suite files under `tests/deployment/suites/`. **AWS always runs.** The **CCM suite is skipped when `CCM_TOKEN` is not set**, so existing AWS-only local runs do not compose CCM configs. Default is **parallel**: each suite uses one xdist worker per topology, and AWS + CCM overlap when `CCM_TOKEN` is set. Pass **`-n 1`** for a fully serial run (suites one after another, one topology at a time). `-n N` with N>1 still overlaps suites and forwards that worker count to each. AWS-only is `run_deployment_aws_tests.sh`. CCM-only is `run_deployment_ccm_tests.sh` (warns when `CCM_TOKEN` is not set).
+
+Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<timestamp>.log` (gitignored) and prefix terminal lines with `[aws]` / `[ccm]`. A suite that exits 0 deletes its log; a leftover log means that suite still failed or was not rerun.
 
 ```bash
 ./tests/run_deployment_tests.sh
@@ -265,7 +269,12 @@ The umbrella runs suite files under `tests/deployment/suites/`. **AWS always run
 ./tests/run_deployment_tests.sh -k "single_node_itsi"
 ```
 
-### Run in Parallel (override workers)
+### Run serial (one topology at a time)
+```bash
+./tests/run_deployment_tests.sh -n 1
+```
+
+### Override worker count (still overlaps AWS + CCM)
 ```bash
 ./tests/run_deployment_tests.sh -n 2
 ```
@@ -366,11 +375,14 @@ Teardown runs `spa destroy --yes` and then removes the temp env dir.
 
 ## Troubleshooting
 
-### Keep Workspace for Debugging
-Comment out the cleanup in `conftest.py` to preserve temp env directories:
-```python
-# In WorkspaceManager.cleanup():
-# shutil.rmtree(self._workspace_root, ignore_errors=True)
+### Inspect a failed live topology
+
+Teardown always runs `spa destroy --yes` and then deletes the temp env. After a failed `spa` command, pytest copies redacted controller logs into `tests/.deployment_failures/<topology_id>_<env_id>/` (`summary.txt`, `spa_output.txt`, `logs/`, `config/splunk_config.yml`). A green rerun of that topology removes its stale archives; leftovers mean it is still failing or was not rerun. Inspect those archives instead of leaving the lab up.
+
+```bash
+./tests/show_deployment_failure.sh                 # list archives, newest first
+./tests/show_deployment_failure.sh single_node     # print latest summary for that id
+./tests/run_deployment_tests.sh -s --tb=long
 ```
 
 ### View Test Output

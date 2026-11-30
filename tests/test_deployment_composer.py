@@ -579,18 +579,30 @@ def test_ccm_deployment_collection_parametrizes_es_topology_ids():
 
 
 def test_ccm_runner_and_umbrella_skip_without_token():
+    helper = (PROJECT_ROOT / "tests" / "run_deployment_common.sh").read_text(
+        encoding="utf-8"
+    )
+    aws_script = (PROJECT_ROOT / "tests" / "run_deployment_aws_tests.sh").read_text(
+        encoding="utf-8"
+    )
     ccm_script = (PROJECT_ROOT / "tests" / "run_deployment_ccm_tests.sh").read_text(
         encoding="utf-8"
     )
     umbrella = (PROJECT_ROOT / "tests" / "run_deployment_tests.sh").read_text(
         encoding="utf-8"
     )
+    assert "suite_topology_count" in helper
+    for script, name in ((aws_script, "aws"), (ccm_script, "ccm"), (umbrella, "umbrella")):
+        assert 'source "$SCRIPT_DIR/run_deployment_common.sh"' in script, name
+        assert "apply_suite_worker_defaults" in script, name
     assert "CCM_TOKEN" in ccm_script
     assert "--deployment-suite ccm" in ccm_script
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in ccm_script
-    assert '"-n" "1"' in ccm_script or '"-n" 1' in ccm_script or '-n 1' in ccm_script
+    assert umbrella.count('source "$SCRIPT_DIR/run_venv.sh"') == 1
     assert "CCM_TOKEN" in umbrella
     assert "skip" in umbrella.lower() or "Skipping" in umbrella
+    assert "trap" in umbrella and "INT" in umbrella and "TERM" in umbrella
+    assert 'wait "$' in umbrella
 
 
 

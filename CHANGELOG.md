@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Live deployment runners**: default AWS, CCM, and umbrella runs use one pytest-xdist worker per suite topology. The umbrella overlaps AWS and CCM when `CCM_TOKEN` is set. Pass `-n 1` for a fully serial debug run. Failed spa commands archive redacted controller logs under `tests/.deployment_failures/`; `tests/show_deployment_failure.sh` prints the latest summary. A green topology rerun removes its stale archives.
+
 - **Splunkbase ES upgrade via `spa deploy`** ([#60](https://github.com/splunk/splunk-platform-automator/issues/60)): `install app -update 1` then `| essinstall`. Leave `version: latest` (or raise the pin) and `spa deploy --yes` upgrades; a pinned `version:` stays until the operator changes it.
 
 - **ES health verify after running and upgrade**: `spa run verification/verify_es` pins checks 1, 2, and 4 to the deployed ES version (not live Splunkbase latest), counts installer ERRORs only since SPA's last `| essinstall`, and adds `suite_configured` and index volume-overlay checks. Correlation searches, ES-related messages, and a newer Splunkbase release stay informational.
