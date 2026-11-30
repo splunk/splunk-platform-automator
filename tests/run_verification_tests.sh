@@ -9,7 +9,7 @@
 #
 # Examples:
 #   ./run_verification_tests.sh                            # Run all verification tests
-#   ./run_verification_tests.sh -k "single_node"           # Run only single_node config
+#   ./run_verification_tests.sh -k "single_node_itsi"      # Run only one topology
 #   ./run_verification_tests.sh -n 2                       # Run with 2 parallel workers
 #   ./run_verification_tests.sh --local                    # Run against existing local deployment
 #   ./run_verification_tests.sh --local -s                 # Local mode with output visible

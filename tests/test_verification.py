@@ -116,7 +116,17 @@ class TestSplunkVerification:
         assert result.returncode == 0, "Timeout waiting for KV store to be ready"
         print("[WAIT] KV store is ready")
 
-    def test_09_verify_es(self, topology_id):
+    def test_09_verify_itsi(self, topology_id):
+        self._check_deployment_complete()
+        print(f"\n[VERIFY] spa run verification/verify_itsi ({self.splunk_env_id})")
+        result = self._run_spa(
+            ["run", "verification/verify_itsi"],
+            extra=["-e", "fail_on_mismatch=true"],
+        )
+        assert result.returncode == 0, "ITSI health verification failed"
+        print("[VERIFY] ITSI health verification passed")
+
+    def test_10_verify_es(self, topology_id):
         self._check_deployment_complete()
         apps = ((self.config_data or {}).get("splunk_app_deployment") or {}).get("apps") or []
         installed_es = [

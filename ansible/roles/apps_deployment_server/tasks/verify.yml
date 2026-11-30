@@ -14,6 +14,15 @@
     ds_apps_found: []
     ds_mismatches: []
 
+- name: Set fact for standalone search heads (not in any SHC)
+  tags:
+    - splunk
+    - splunk_apps
+    - deployment_server
+    - verify
+  ansible.builtin.set_fact:
+    _ds_standalone_sh_list: "{{ (groups['role_search_head'] | default([])) | reject('in', (groups | default({}) | dict2items | selectattr('key', 'match', '^shcluster_') | map(attribute='value') | flatten) | default([]) | list) | list }}"
+
 - name: Filter apps for deployment server distribution
   tags:
     - splunk
@@ -24,12 +33,24 @@
     ds_apps_expected: "{{ ds_apps_expected + [item] }}"
   loop: "{{ splunk_app_deployment.apps | default([]) }}"
   vars:
+    # Same eligibility as apps_deployment_server/tasks/main.yml and app_routing._ds_eligible.
     _eligible_for_ds_verify: >-
       {{
         (
           item.target_roles is defined
-          and (item.target_roles | intersect(['universal_forwarder', 'heavy_forwarder']) | length) > 0
           and item.deployment_target | default('auto') != 'direct'
+          and (item.premium_app | default('')) != 'itsi'
+          and (item.premium_app | default('')) != 'es'
+          and not (item.itsi_content_pack | default(false))
+          and (item.target_roles | default([]) | difference(['indexer', 'cluster_manager']) | list | length) > 0
+          and (
+            (item.target_roles | default([]) | difference(['search_head']) | list | length > 0)
+            or (_ds_standalone_sh_list | default([]) | length > 0)
+          )
+          and (
+            (item.target_roles | default([]) | intersect(['search_head']) | length == 0)
+            or ((item.shc_whitelist | default([]) | length == 0) and (item.shc_blacklist | default([]) | length == 0))
+          )
         ) | bool
       }}
   when: _eligible_for_ds_verify | bool

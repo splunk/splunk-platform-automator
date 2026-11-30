@@ -1,6 +1,8 @@
 ---
 # Provider-free live topology. SVA: S1. Combined search head + indexer.
-# Compose with tests/deployment/providers and a suite OS (AWS suite: ubuntu).
+# Not in suites/aws.yml (S1 live coverage is single_node_itsi / single_node_es).
+# Kept for later opt-in (VirtualBox or an AWS smoke). Compose with
+# tests/deployment/providers and a suite OS.
 
 os:
   set_hostname: true

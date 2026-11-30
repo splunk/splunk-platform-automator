@@ -1,7 +1,17 @@
 ---
 # Resolve on-disk app folder names from the ITSI .spl/.tgz archive (controller app conf cache).
 # Expects: verify_app_item
+# Optional: verify_itsi_archive_version (deployed version for latest/unset rows)
 # Sets: _itsi_archive_app_names
+
+- name: "Set ITSI verify archive version from deployed input or app row"
+  tags:
+    - splunk
+    - splunk_apps
+    - itsi
+    - verify
+  ansible.builtin.set_fact:
+    _itsi_verify_archive_version: "{{ verify_itsi_archive_version | default(verify_app_item.version | default('latest'), true) }}"
 
 - name: "Set ITSI archive path for verify (local source)"
   tags:
@@ -14,8 +24,8 @@
       {{ verify_app_item.local_path
          | default(verify_app_item.path if (verify_app_item.path is defined and verify_app_item.path is search('^/'))
          else (_verify_local_app_repo_path | default(splunk_app_deployment.local_app_repo_path | default(spa_apps_dir | default(playbook_dir + '/../../apps', true), true))
-         ~ '/' ~ (verify_app_item.path | default('splunk-it-service-intelligence_' ~ ((verify_app_item.version | default('latest')) | string | replace('.', '')) ~ '.spl')))) }}
-    _itsi_verify_resolved_version: "{{ verify_app_item.version | default('latest') }}"
+         ~ '/' ~ (verify_app_item.path | default('splunk-it-service-intelligence_' ~ ((_itsi_verify_archive_version | string | replace('.', '')) ~ '.spl')))) }}
+    _itsi_verify_resolved_version: "{{ _itsi_verify_archive_version }}"
   when: (verify_app_item.source | default('splunkbase')) != 'splunkbase'
 
 - name: "Resolve ITSI Splunkbase archive for verify"
@@ -29,8 +39,8 @@
     - name: "Set Splunkbase vars for ITSI verify archive resolution"
       ansible.builtin.set_fact:
         splunkbase_app_id: "{{ verify_app_item.app_id | default(itsi_splunkbase_app_id) | default(1841) }}"
-        splunkbase_version: "{{ verify_app_item.version | default('latest') }}"
-        splunkbase_cache_dir: "{{ splunk_app_deployment.temp_dir | default(splunk_app_deployment_defaults.temp_dir) }}/ITSI"
+        splunkbase_version: "{{ verify_itsi_archive_version | default(_itsi_verify_archive_version, true) }}"
+        splunkbase_cache_dir: "{{ splunk_app_deployment.temp_dir | default((splunk_app_deployment_defaults | default({})).temp_dir | default('/tmp/splunk_apps')) }}/ITSI"
         splunkbase_dest_slug: "itsi"
         splunkbase_fail_msg_app_name: "{{ verify_app_item.name }}"
         app_item: "{{ verify_app_item }}"
@@ -74,7 +84,7 @@
     - verify
   ansible.builtin.set_fact:
     app_conf_archive_path: "{{ _itsi_verify_archive_path }}"
-    app_conf_cache_dir: "{{ splunk_app_deployment.temp_dir | default(splunk_app_deployment_defaults.temp_dir) }}/ITSI"
+    app_conf_cache_dir: "{{ splunk_app_deployment.temp_dir | default((splunk_app_deployment_defaults | default({})).temp_dir | default('/tmp/splunk_apps')) }}/ITSI"
     app_conf_cache_subdir: "itsi_app_confs"
     app_conf_resolved_version: "{{ _itsi_verify_resolved_version }}"
     app_item: "{{ verify_app_item }}"

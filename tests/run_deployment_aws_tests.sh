@@ -10,7 +10,7 @@
 #
 # Usage:
 #   ./run_deployment_aws_tests.sh                 # -n <topology count> --dist=loadgroup
-#   ./run_deployment_aws_tests.sh -k single_node  # one topology
+#   ./run_deployment_aws_tests.sh -k single_node_itsi  # one topology
 #   ./run_deployment_aws_tests.sh -n 1            # serial
 #   ./run_deployment_aws_tests.sh -s              # show spa stdout
 # ==============================================================================
