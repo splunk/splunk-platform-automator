@@ -99,7 +99,15 @@ class TestSplunkVerification:
         assert result.returncode == 0, "Data flow verification failed - no data in _internal index"
         print("[VERIFY] Data flow verification passed")
 
-    def test_07_verify_hec(self, topology_id):
+    @pytest.mark.always_run
+    def test_07_wait_for_hec(self, topology_id):
+        self._check_deployment_complete()
+        print(f"\n[WAIT] spa run verification/wait_for_hec ({self.splunk_env_id})")
+        result = self._run_spa(["run", "verification/wait_for_hec"])
+        assert result.returncode == 0, "Timeout waiting for HEC listeners"
+        print("[WAIT] HEC listeners are up")
+
+    def test_08_verify_hec(self, topology_id):
         self._check_deployment_complete()
         print(f"\n[VERIFY] spa run verification/verify_hec ({self.splunk_env_id})")
         result = self._run_spa(["run", "verification/verify_hec", "--yes"])
@@ -107,7 +115,7 @@ class TestSplunkVerification:
         print("[VERIFY] HEC ingest verification passed")
 
     @pytest.mark.always_run
-    def test_08_wait_for_kvstore(self, topology_id):
+    def test_09_wait_for_kvstore(self, topology_id):
         self._check_deployment_complete()
         if "search_head" not in self._get_all_roles():
             pytest.skip("No search_head role in configuration - skipping KV store wait")
@@ -116,7 +124,7 @@ class TestSplunkVerification:
         assert result.returncode == 0, "Timeout waiting for KV store to be ready"
         print("[WAIT] KV store is ready")
 
-    def test_09_verify_itsi(self, topology_id):
+    def test_10_verify_itsi(self, topology_id):
         self._check_deployment_complete()
         print(f"\n[VERIFY] spa run verification/verify_itsi ({self.splunk_env_id})")
         result = self._run_spa(
@@ -126,7 +134,7 @@ class TestSplunkVerification:
         assert result.returncode == 0, "ITSI health verification failed"
         print("[VERIFY] ITSI health verification passed")
 
-    def test_10_verify_es(self, topology_id):
+    def test_11_verify_es(self, topology_id):
         self._check_deployment_complete()
         apps = ((self.config_data or {}).get("splunk_app_deployment") or {}).get("apps") or []
         installed_es = [

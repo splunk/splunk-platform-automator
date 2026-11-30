@@ -573,9 +573,10 @@ def test_ccm_deployment_collection_parametrizes_es_topology_ids():
         assert topology_id in out
     assert "single_node]" not in out and "single_node[" not in out
     assert "NO_CONFIGS_FOUND" not in out
-    assert "test_11_wait_for_kvstore" in out
-    assert "test_12_verify_itsi" in out
-    assert "test_13_verify_es" in out
+    assert "test_09_wait_for_hec" in out
+    assert "test_12_wait_for_kvstore" in out
+    assert "test_13_verify_itsi" in out
+    assert "test_14_verify_es" in out
 
 
 def test_ccm_runner_and_umbrella_skip_without_token():
@@ -597,6 +598,7 @@ def test_ccm_runner_and_umbrella_skip_without_token():
         assert "apply_suite_worker_defaults" in script, name
     assert "CCM_TOKEN" in ccm_script
     assert "--deployment-suite ccm" in ccm_script
+    assert 'source "$SCRIPT_DIR/run_venv.sh" --' in aws_script
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in ccm_script
     assert umbrella.count('source "$SCRIPT_DIR/run_venv.sh"') == 1
     assert "CCM_TOKEN" in umbrella

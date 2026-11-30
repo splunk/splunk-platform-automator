@@ -37,6 +37,12 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **HEC listener wait**: `spa run verification/wait_for_hec` polls every host with `hec:` until enabled inputs are live and the collector port is listening. Live suites run it before `verify_hec`. The playbook exits 0 when no host has `hec:`. `verify_hec` still waits for the port and retries the collector POST.
+
+- **Deployment-server HEC apps**: `include_role` for `org_all_hec_inputs` uses `loop_var: hec_ds_app` so `with_fileglob` cannot shadow `item.dest`.
+
+- **KV store wait on Splunk 10 SHC**: `spa run verification/wait_for_kvstore` waits up to about 45 minutes. Splunk 10 starts the cohosted KV postgres sidecar only after search-head-cluster bootstrap. A missed `status : ready` match is treated as empty, not None.
+
 - **Deployment-server verify eligibility**: `apps_deployment_server` verify uses the same eligibility as deploy (`app_routing._ds_eligible`): skip ES/ITSI/content packs; search-head-role apps count when a standalone search head exists. Clustered SHC+DS labs no longer fail `verify_app_deployment` for TAs that were correctly pushed to the DS.
 
 - **Live incremental fail-fast**: `@pytest.mark.incremental` xfail is keyed by `topology_id` so a failure on one live topology does not skip later tests on sibling topologies in the same class.

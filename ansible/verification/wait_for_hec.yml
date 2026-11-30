@@ -1,0 +1,121 @@
+---
+# spa-run:
+#   schema: 1
+#   summary: Wait until HEC listeners are up.
+#   description: Polls every host with a HEC identity until enabled HEC inputs are live over REST and the collector port is listening on 127.0.0.1. Works for local installs and deployment-server clients. Exits 0 when no host has hec.
+#   category: verification
+#   risk: read-only
+#   requires_provisioned: true
+#   examples:
+#     - spa run verification/wait_for_hec
+- name: Select HEC wait targets
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Skip when no host has a HEC identity
+      ansible.builtin.meta: end_play
+      when: >-
+        groups['all']
+        | map('extract', hostvars, 'splunk_hec_name')
+        | select('defined')
+        | list
+        | length == 0
+
+    - name: Add each HEC host to hec_wait
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: hec_wait
+        wait_hec_name: "{{ hostvars[item].splunk_hec_name }}"
+      loop: "{{ groups['all'] | sort }}"
+      when:
+        - hostvars[item].splunk_hec_name is defined
+        - (hostvars[item].splunk_hec_name | default('') | length) > 0
+        - not ((splunk_hec[hostvars[item].splunk_hec_name].http | default({})).get('disabled', false) | bool)
+      changed_when: false
+
+- name: Wait for HEC listeners
+  hosts: hec_wait
+  become: true
+  become_user: root
+  gather_facts: false
+  vars:
+    wait_hec_enabled_inputs: >-
+      {%- set ns = namespace(names=[]) -%}
+      {%- for key, spec in (splunk_hec[wait_hec_name].inputs | default({})).items() -%}
+        {%- if spec is mapping and not (spec.get('disabled', false) | bool) -%}
+          {%- set ns.names = ns.names + [key] -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ ns.names }}
+  tasks:
+    - name: Skip host with no enabled HEC inputs
+      ansible.builtin.meta: end_host
+      when: wait_hec_enabled_inputs | length == 0
+
+    - name: Wait until enabled HEC inputs are live
+      ansible.builtin.uri:
+        url: "https://localhost:{{ splunkd_port | default(8089) }}/services/data/inputs/http?output_mode=json&count=0"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        validate_certs: false
+        force_basic_auth: true
+        return_content: true
+      register: wait_hec_live_inputs
+      no_log: true
+      retries: 60
+      delay: 10
+      until: >-
+        {%- set ns = namespace(names=[]) -%}
+        {%- if wait_hec_live_inputs is succeeded -%}
+          {%- for entry in wait_hec_live_inputs.json.entry | default([]) -%}
+            {%- set iname = entry.name | default('') -%}
+            {%- set disabled = entry.content.disabled | default(0) | string -%}
+            {%- if iname.startswith('http://') and disabled not in ['1', 'true', 'True'] -%}
+              {%- set ns.names = ns.names + [iname[7:]] -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+        {{ wait_hec_live_inputs is succeeded and (wait_hec_enabled_inputs | difference(ns.names) | length == 0) }}
+      ignore_errors: true
+      changed_when: false
+
+    - name: List missing live HEC inputs
+      ansible.builtin.set_fact:
+        wait_hec_missing_inputs: >-
+          {%- set ns = namespace(names=[]) -%}
+          {%- if wait_hec_live_inputs is succeeded -%}
+            {%- for entry in wait_hec_live_inputs.json.entry | default([]) -%}
+              {%- set iname = entry.name | default('') -%}
+              {%- set disabled = entry.content.disabled | default(0) | string -%}
+              {%- if iname.startswith('http://') and disabled not in ['1', 'true', 'True'] -%}
+                {%- set ns.names = ns.names + [iname[7:]] -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+          {{ wait_hec_enabled_inputs | difference(ns.names) }}
+
+    - name: Assert all enabled HEC inputs are live
+      ansible.builtin.assert:
+        that:
+          - wait_hec_missing_inputs | length == 0
+        fail_msg: "HEC inputs not live or not enabled: {{ wait_hec_missing_inputs | join(', ') }}"
+
+    - name: Fetch HEC listener settings
+      ansible.builtin.uri:
+        url: "https://localhost:{{ splunkd_port | default(8089) }}/services/data/inputs/http/http?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        validate_certs: false
+        force_basic_auth: true
+        return_content: true
+      register: wait_hec_http
+      changed_when: false
+
+    - name: Wait for HEC listener port
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ (wait_hec_http.json.entry[0].content.port | default(8088)) | int }}"
+        delay: 2
+        timeout: 300

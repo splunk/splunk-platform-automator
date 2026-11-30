@@ -655,7 +655,7 @@
       ansible.builtin.set_fact:
         verify_es_findings: "{{ verify_es_findings + [_finding] }}"
       vars:
-        _ok: "{{ ((_verify_es_kvstore.stdout | default('') | regex_search('status\\s*:\\s*ready')) | default([]) | length > 0) }}"
+        _ok: "{{ ((_verify_es_kvstore.stdout | default('') | regex_search('status\\s*:\\s*ready') | default('', true)) | length > 0) }}"
         _finding:
           check: 3
           name: kvstore

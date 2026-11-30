@@ -2,7 +2,7 @@
 # spa-run:
 #   schema: 1
 #   summary: Wait until the KV store is ready.
-#   description: Polls splunk show kvstore-status on standalone search heads and the first member of each search head cluster until status is ready. Use after a fresh deploy before health verifies.
+#   description: Polls splunk show kvstore-status on standalone search heads and the first member of each search head cluster until status is ready. Use after a fresh deploy before health verifies. Splunk 10 search-head clusters start the cohosted KV postgres sidecar only after SHC bootstrap, which can take longer than a standalone node.
 #   category: verification
 #   risk: read-only
 #   requires_provisioned: true
@@ -27,9 +27,9 @@
       register: _wait_kvstore
       until: >-
         (_wait_kvstore.rc | default(1) | int) == 0
-        and ((_wait_kvstore.stdout | default('') | regex_search('status\\s*:\\s*ready')) | default([]) | length > 0)
-      retries: 60
-      delay: 10
+        and ((_wait_kvstore.stdout | default('') | regex_search('status\\s*:\\s*ready') | default('', true)) | length > 0)
+      retries: 180
+      delay: 15
       no_log: true
       changed_when: false
       when: >-

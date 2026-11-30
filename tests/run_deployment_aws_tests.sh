@@ -31,7 +31,8 @@ if [[ -z "$AWS_ACCESS_KEY_ID" ]] || [[ -z "$AWS_SECRET_ACCESS_KEY" ]]; then
 fi
 
 source "$SCRIPT_DIR/run_deployment_common.sh"
-source "$SCRIPT_DIR/run_venv.sh"
+# Pass -- so pytest -k args are not inherited as pip package specs.
+source "$SCRIPT_DIR/run_venv.sh" --
 
 parse_worker_args "$@"
 PYTEST_ARGS=("$@")

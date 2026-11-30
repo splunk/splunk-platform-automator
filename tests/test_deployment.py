@@ -116,7 +116,16 @@ class TestSplunkDeployment:
         assert result.returncode == 0, "Data flow verification failed - no data in _internal index"
         print("[VERIFY] Data flow verification passed")
 
-    def test_09_verify_hec(self, topology_id):
+    @pytest.mark.always_run
+    def test_09_wait_for_hec(self, topology_id):
+        if not getattr(self, "is_splunk_configured", False):
+            pytest.fail("Previous step failed: Splunk not configured")
+        print(f"\n[WAIT] spa run verification/wait_for_hec ({self.splunk_env_id})")
+        result = self._run_spa(["run", "verification/wait_for_hec"])
+        assert result.returncode == 0, "Timeout waiting for HEC listeners"
+        print("[WAIT] HEC listeners are up")
+
+    def test_10_verify_hec(self, topology_id):
         if not getattr(self, "is_splunk_configured", False):
             pytest.fail("Previous step failed: Splunk not configured")
         print(f"\n[VERIFY] spa run verification/verify_hec ({self.splunk_env_id})")
@@ -124,7 +133,7 @@ class TestSplunkDeployment:
         assert result.returncode == 0, "HEC ingest verification failed"
         print("[VERIFY] HEC ingest verification passed")
 
-    def test_10_verify_app_deployment(self, topology_id):
+    def test_11_verify_app_deployment(self, topology_id):
         if not getattr(self, "is_apps_deployed", False):
             pytest.fail("Previous step failed: Apps not deployed")
         print(f"\n[VERIFY] spa run verification/verify_app_deployment ({self.splunk_env_id})")
@@ -136,7 +145,7 @@ class TestSplunkDeployment:
         print("[VERIFY] App deployment verification passed")
 
     @pytest.mark.always_run
-    def test_11_wait_for_kvstore(self, topology_id):
+    def test_12_wait_for_kvstore(self, topology_id):
         if not getattr(self, "is_splunk_configured", False):
             pytest.fail("Previous step failed: Splunk not configured")
         if "search_head" not in self._get_all_roles():
@@ -146,7 +155,7 @@ class TestSplunkDeployment:
         assert result.returncode == 0, "Timeout waiting for KV store to be ready"
         print("[WAIT] KV store is ready")
 
-    def test_12_verify_itsi(self, topology_id):
+    def test_13_verify_itsi(self, topology_id):
         if not getattr(self, "is_apps_deployed", False):
             pytest.fail("Previous step failed: Apps not deployed")
         print(f"\n[VERIFY] spa run verification/verify_itsi ({self.splunk_env_id})")
@@ -157,7 +166,7 @@ class TestSplunkDeployment:
         assert result.returncode == 0, "ITSI health verification failed"
         print("[VERIFY] ITSI health verification passed")
 
-    def test_13_verify_es(self, topology_id):
+    def test_14_verify_es(self, topology_id):
         if not getattr(self, "is_apps_deployed", False):
             pytest.fail("Previous step failed: Apps not deployed")
         apps = ((self.manager.config_data or {}).get("splunk_app_deployment") or {}).get("apps") or []

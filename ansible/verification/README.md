@@ -169,25 +169,34 @@ Checks Search Head Cluster health and member status.
 spa run verification/check_shc_health
 ```
 
-### 7. `verify_hec.yml`
+### 7. `wait_for_hec.yml`
 
-Posts one unique event per enabled HEC token on the first host of each `hec:` identity and searches until that event is in the token's index. Mutating: requires `--yes`. When no inventory host has `hec:`, the playbook ends with exit 0.
+Polls every host with `hec:` until enabled HEC inputs are live over REST and the collector port is listening on `127.0.0.1`. Generic: local installs and deployment-server clients. Use after a fresh deploy before `verify_hec`. When no inventory host has `hec:`, the playbook ends with exit 0.
+
+**Usage:**
+```bash
+spa run verification/wait_for_hec
+```
+
+### 8. `verify_hec.yml`
+
+Posts one unique event per enabled HEC token on the first host of each `hec:` identity and searches until that event is in the token's index. Mutating: requires `--yes`. When no inventory host has `hec:`, the playbook ends with exit 0. Live suites run `wait_for_hec` first so this playbook is ingest, not a listener wait.
 
 **Usage:**
 ```bash
 spa run verification/verify_hec --yes
 ```
 
-### 8. `wait_for_kvstore.yml`
+### 9. `wait_for_kvstore.yml`
 
-Polls `splunk show kvstore-status` on standalone search heads and the first member of each search head cluster (`splunk_search_head_list` / `splunk_shc_host_list|first`) until `status : ready`. Generic: not tied to ES or ITSI. Use after a fresh deploy before health verifies.
+Polls `splunk show kvstore-status` on standalone search heads and the first member of each search head cluster (`splunk_search_head_list` / `splunk_shc_host_list|first`) until `status : ready`. Generic: not tied to ES or ITSI. Use after a fresh deploy before health verifies. Splunk 10 search-head clusters start the cohosted KV postgres sidecar only after SHC bootstrap, so the wait can run up to about 45 minutes.
 
 **Usage:**
 ```bash
 spa run verification/wait_for_kvstore
 ```
 
-### 9. `verify_es.yml`
+### 10. `verify_es.yml`
 
 Read-only health checks for an installed `premium_app: es` entry after install, on a running lab, and after upgrade (`spa run verification/verify_es`). Disk layout stays `verify_app_deployment.yml`; this playbook uses REST to confirm `| essinstall` actually worked. A `version: latest` row is compared to the **deployed** ES version (from `spa_es_indexes`, then the suite), not live Splunkbase latest.
 
@@ -217,13 +226,13 @@ spa run verification/verify_es
 spa run verification/verify_es -- -e fail_on_mismatch=true
 ```
 
-Live pytest (`tests/test_verification.py` `test_10_verify_es` and `tests/test_deployment.py` `test_13_verify_es`) skips when the lab config has no installed `premium_app: es`. The suites run `spa run verification/wait_for_kvstore` as its own step first (`test_08_wait_for_kvstore` / `test_11_wait_for_kvstore`) so check 3 is a snapshot, not a wait.
+Live pytest (`tests/test_verification.py` `test_11_verify_es` and `tests/test_deployment.py` `test_14_verify_es`) skips when the lab config has no installed `premium_app: es`. The suites run `spa run verification/wait_for_kvstore` as its own step first (`test_09_wait_for_kvstore` / `test_12_wait_for_kvstore`) so check 3 is a snapshot, not a wait.
 
-### 10. `verify_itsi.yml`
+### 11. `verify_itsi.yml`
 
 Read-only health checks for an installed `premium_app: itsi` entry after install, on a running lab, and after upgrade (`spa run verification/verify_itsi`). Disk layout stays `verify_app_deployment.yml`; this playbook uses REST to confirm the suite is running and that SPA best practices are still in effect. A `version: latest` row is compared to the **deployed** SA-ITOA version, not live Splunkbase latest.
 
-When no installed ITSI app exists, it prints one info line and exits 0. Live pytest (`tests/test_verification.py` `test_09_verify_itsi` and `tests/test_deployment.py` `test_12_verify_itsi`) always runs the playbook; that no-app path is how those suites stay green without ITSI.
+When no installed ITSI app exists, it prints one info line and exits 0. Live pytest (`tests/test_verification.py` `test_10_verify_itsi` and `tests/test_deployment.py` `test_13_verify_itsi`) always runs the playbook; that no-app path is how those suites stay green without ITSI.
 
 **Failing checks** (`fail_on_mismatch=true`):
 - Suite present: `SA-ITOA` and `itsi` present, enabled, and at the expected (pinned or deployed) version on every ITSI search head / SHC member
@@ -264,12 +273,16 @@ The verification playbooks are integrated into the pytest suite in `tests/test_d
 
 ```python
 # After data flow; playbook skips when no host has hec:
-def test_09_verify_hec(self, topology_id):
+def test_09_wait_for_hec(self, topology_id):
+    result = self._run_spa(["run", "verification/wait_for_hec"])
+    assert result.returncode == 0
+
+def test_10_verify_hec(self, topology_id):
     result = self._run_spa(["run", "verification/verify_hec", "--yes"])
     assert result.returncode == 0
 
 # Runs after app deployment
-def test_10_verify_app_deployment(self, topology_id):
+def test_11_verify_app_deployment(self, topology_id):
     result = self._run_spa(
         ["run", "verification/verify_app_deployment"],
         extra=["-e", "fail_on_mismatch=true"],

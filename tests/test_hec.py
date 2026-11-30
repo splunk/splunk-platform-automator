@@ -15,6 +15,7 @@ pytestmark = pytest.mark.local
 
 _PLUGIN = PROJECT_ROOT / "ansible" / "plugins" / "inventory" / "splunk-platform-automator.py"
 _VERIFY_HEC = PROJECT_ROOT / "ansible" / "verification" / "verify_hec.yml"
+_WAIT_HEC = PROJECT_ROOT / "ansible" / "verification" / "wait_for_hec.yml"
 _HEC_TASKS = PROJECT_ROOT / "ansible" / "roles" / "baseconfig_app" / "tasks"
 _HEC_TASK = _HEC_TASKS / "org_all_hec_inputs.yml"
 _CALLERS = {
@@ -285,6 +286,17 @@ def test_verify_hec_playbook_contract():
     assert any(
         str(key) == "X-Splunk-Request-Channel" for key in collector_headers
     ), "expected X-Splunk-Request-Channel on collector POST"
+    assert collector[0][0].get("retries"), "expected collector POST to retry while the HEC listener binds"
+    assert collector[0][0].get("until"), "expected collector POST until the listener accepts the event"
+
+    wait_for = [
+        task.get("ansible.builtin.wait_for") or task.get("wait_for")
+        for task in tasks
+        if task.get("ansible.builtin.wait_for") or task.get("wait_for")
+    ]
+    assert wait_for, "expected wait_for on the HEC listener port before POST"
+    assert "verify_hec_port" in str(wait_for[0].get("port"))
+    assert "127.0.0.1" in str(wait_for[0].get("host"))
 
     search = [
         (task, spec)
@@ -313,3 +325,56 @@ def test_verify_hec_playbook_contract():
         )
         for inc in includes
     )
+
+
+def test_wait_for_hec_playbook_contract():
+    assert _WAIT_HEC.is_file()
+    meta = parse_playbook_metadata(_WAIT_HEC)
+    assert meta is not None
+    assert meta["category"] == "verification"
+    assert meta["risk"] == "read-only"
+
+    plays = yaml.safe_load(_WAIT_HEC.read_text(encoding="utf-8")) or []
+    tasks = []
+    for play in plays:
+        if isinstance(play, dict):
+            tasks.extend(_walk_tasks(play.get("tasks") or []))
+
+    end_play = [
+        task
+        for task in tasks
+        if (task.get("ansible.builtin.meta") or task.get("meta")) == "end_play"
+        and "splunk_hec_name" in str(task.get("when"))
+    ]
+    assert end_play, "expected meta: end_play gated on splunk_hec_name"
+
+    add_host = [
+        task
+        for task in tasks
+        if task.get("ansible.builtin.add_host") or task.get("add_host")
+    ]
+    assert add_host, "expected add_host for every HEC inventory host"
+    assert "groups['all']" in str(add_host[0].get("loop"))
+
+    uri_tasks = [(task, _uri_spec(task)) for task in tasks if _uri_spec(task) is not None]
+    token_get = [
+        (task, spec)
+        for task, spec in uri_tasks
+        if "count=0" in str(spec.get("url", ""))
+        and "/services/data/inputs/http" in str(spec.get("url", ""))
+    ]
+    assert token_get, "expected uri GET /services/data/inputs/http?count=0"
+    assert token_get[0][0].get("retries")
+    assert token_get[0][0].get("until")
+    assert token_get[0][0].get("no_log") is True
+
+    wait_for = [
+        task.get("ansible.builtin.wait_for") or task.get("wait_for")
+        for task in tasks
+        if task.get("ansible.builtin.wait_for") or task.get("wait_for")
+    ]
+    assert wait_for, "expected wait_for on the HEC listener port"
+    assert "127.0.0.1" in str(wait_for[0].get("host"))
+
+    for task, spec in uri_tasks:
+        assert "/services/collector" not in str(spec.get("url", ""))

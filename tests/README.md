@@ -77,11 +77,12 @@ Each topology is composed (provider YAML + topology YAML + suite OS hook), then 
 | 6 | `test_06_wait_for_shc_captain` | `spa run verification/wait_for_shc_captain` (skip without `deployer`) |
 | 7 | `test_07_check_shc_health` | `spa run verification/check_shc_health` (skip without `deployer`) |
 | 8 | `test_08_verify_data_flow` | `spa run verification/verify_data_flow` |
-| 9 | `test_09_verify_hec` | `spa run verification/verify_hec --yes` (playbook skips when no host has `hec:`) |
-| 10 | `test_10_verify_app_deployment` | `spa run verification/verify_app_deployment -- -e fail_on_mismatch=true` |
-| 11 | `test_11_wait_for_kvstore` | `spa run verification/wait_for_kvstore` (skip without `search_head`) |
-| 12 | `test_12_verify_itsi` | `spa run verification/verify_itsi -- -e fail_on_mismatch=true` (playbook exits 0 when no installed `premium_app: itsi`) |
-| 13 | `test_13_verify_es` | `spa run verification/verify_es -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: es`) |
+| 9 | `test_09_wait_for_hec` | `spa run verification/wait_for_hec` (playbook skips when no host has `hec:`) |
+| 10 | `test_10_verify_hec` | `spa run verification/verify_hec --yes` (playbook skips when no host has `hec:`) |
+| 11 | `test_11_verify_app_deployment` | `spa run verification/verify_app_deployment -- -e fail_on_mismatch=true` |
+| 12 | `test_12_wait_for_kvstore` | `spa run verification/wait_for_kvstore` (skip without `search_head`) |
+| 13 | `test_13_verify_itsi` | `spa run verification/verify_itsi -- -e fail_on_mismatch=true` (playbook exits 0 when no installed `premium_app: itsi`) |
+| 14 | `test_14_verify_es` | `spa run verification/verify_es -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: es`) |
 
 Teardown (fixture): `spa destroy --yes`.
 
@@ -113,7 +114,8 @@ For standalone verification against existing infrastructure:
 | `test_01_verify_data_flow` | Check _internal index | Always |
 | `test_02_check_idxc_health` | Indexer cluster health | `cluster_manager` role |
 | `test_03_check_shc_health` | Search head cluster health | `deployer` role |
-| `test_07_verify_hec` | Ingest and search one HEC event per token | Always (playbook skips when no host has `hec:`) |
+| `test_07_wait_for_hec` | Wait until HEC inputs are live and the collector port is listening | Always (playbook skips when no host has `hec:`) |
+| `test_08_verify_hec` | Ingest and search one HEC event per token | Always (playbook skips when no host has `hec:`) |
 
 ### Schema Validation (`test_schema.py`)
 
