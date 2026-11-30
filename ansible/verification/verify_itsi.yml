@@ -1,0 +1,1385 @@
+---
+# spa-run:
+#   schema: 1
+#   summary: Verify IT Service Intelligence health.
+#   description: Read-only REST checks for an installed premium_app itsi entry after install, on a running lab, and after upgrade (suite apps, KV store, indexes, Java, license, migration, rules engine, SPA best practices, volume overlay). ITOA counts, KV collection names, documented-index cross-check, and a newer Splunkbase release are informational. Exits 0 when no installed ITSI app exists.
+#   category: verification
+#   risk: read-only
+#   requires_provisioned: true
+#   examples:
+#     - spa run verification/verify_itsi
+#     - spa run verification/verify_itsi -- -e fail_on_mismatch=true
+- name: Resolve ITSI health-check targets
+  hosts: localhost
+  gather_facts: false
+  vars:
+    itsi_suite_apps:
+      - SA-ITOA
+      - itsi
+    itsi_vendor_disabled_apps: []
+    itsi_documented_indexes:
+      - itsi_summary
+      - itsi_summary_metrics
+      - itsi_tracked_alerts
+      - itsi_grouped_alerts
+      - itsi_notable_audit
+      - itsi_notable_archive
+      - itsi_im_meta
+      - itsi_im_metrics
+      - itsi_import_objects
+      - anomaly_detection
+  tasks:
+    - name: Load apps_itsi role defaults
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../roles/apps_itsi/defaults/main.yml"
+
+    - name: Pick an inventory host for group vars
+      ansible.builtin.set_fact:
+        verify_itsi_inv_first: >-
+          {{
+            (
+              groups['all']
+              | default([])
+              | reject('equalto', 'localhost')
+              | reject('equalto', '127.0.0.1')
+              | list
+              | first
+            ) | default('')
+          }}
+
+    - name: Select installed premium_app itsi entries
+      ansible.builtin.set_fact:
+        verify_itsi_apps: "{{ _apps }}"
+      vars:
+        _src: >-
+          {{
+            (
+              (splunk_app_deployment | default({})).apps
+              | default(hostvars[verify_itsi_inv_first].splunk_app_deployment.apps | default([]), true)
+            ) | default([])
+          }}
+        _apps: >-
+          {%- set ns = namespace(apps=[]) -%}
+          {%- for app in _src -%}
+            {%- if (app.premium_app | default('')) | string | lower == 'itsi'
+                 and ((app.state | default('installed')) | string | lower) != 'absent' -%}
+              {%- set ns.apps = ns.apps + [app] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.apps }}
+
+    - name: Skip ITSI health checks when no installed premium_app itsi
+      ansible.builtin.debug:
+        msg: "No installed premium_app: itsi entry; skipping ITSI health checks."
+      when: verify_itsi_apps | length == 0
+
+    - name: End play when no installed premium_app itsi
+      ansible.builtin.meta: end_play
+      when: verify_itsi_apps | length == 0
+
+    - name: Set the ITSI app under test
+      ansible.builtin.set_fact:
+        verify_itsi_app: "{{ verify_itsi_apps | first }}"
+        verify_itsi_expected_version: "{{ (verify_itsi_apps | first).version | default('latest') }}"
+        verify_itsi_lm_apps: "{{ itsi_lm_apps | default(['SA-ITSI-Licensechecker', 'SA-UserAccess']) }}"
+        verify_itsi_documented_indexes: "{{ itsi_documented_indexes }}"
+        verify_itsi_vendor_disabled_apps: "{{ itsi_vendor_disabled_apps }}"
+        verify_itsi_suite_apps: "{{ itsi_suite_apps }}"
+        verify_itsi_notification_disable: "{{ (verify_itsi_apps | first).itsi_notification_disable | default(itsi_notification_disable | default([])) }}"
+
+    - name: Resolve ITSI search-tier hosts
+      ansible.builtin.set_fact:
+        verify_itsi_sh_hosts: "{{ _sh | unique | list }}"
+        verify_itsi_is_shc: "{{ _is_shc | bool }}"
+      vars:
+        _app: "{{ verify_itsi_app }}"
+        _shc_w: "{{ _app.shc_whitelist | default([]) }}"
+        _hosts_w: "{{ _app.hosts_whitelist | default([]) }}"
+        _role_sh: "{{ groups['role_search_head'] | default([]) }}"
+        _shc_all_members: >-
+          {{
+            groups.keys()
+            | select('match', '^shcluster_')
+            | map('extract', groups)
+            | flatten
+            | unique
+            | list
+          }}
+        _shc_search_heads: "{{ _shc_all_members | intersect(_role_sh) }}"
+        _standalone_sh: "{{ _role_sh | difference(_shc_all_members) }}"
+        _whitelist_members: >-
+          {%- set ns = namespace(hosts=[]) -%}
+          {%- for shc in _shc_w -%}
+            {%- set ns.hosts = ns.hosts
+               + (groups['shcluster_' ~ shc] | default([]) | intersect(_role_sh) | list) -%}
+          {%- endfor -%}
+          {{ ns.hosts }}
+        _sh: >-
+          {{
+            _whitelist_members if (_shc_w | length > 0)
+            else (
+              (_hosts_w | intersect(_role_sh)) if (_hosts_w | length > 0)
+              else (
+                _shc_search_heads if (_shc_search_heads | length > 0 and _standalone_sh | length == 0)
+                else (_standalone_sh if (_standalone_sh | length > 0) else _role_sh)
+              )
+            )
+          }}
+        _is_shc: >-
+          {{
+            (_shc_w | length > 0)
+            or (
+              (_hosts_w | length == 0)
+              and (_shc_search_heads | length > 0)
+              and (_standalone_sh | length == 0)
+            )
+          }}
+
+    - name: Resolve ITSI deployer, license manager, and indexer hosts
+      ansible.builtin.set_fact:
+        verify_itsi_deployer_hosts: "{{ _dep | unique | list }}"
+        verify_itsi_lm_hosts: "{{ groups['role_license_manager'] | default([]) }}"
+        verify_itsi_indexer_hosts: "{{ groups['role_indexer'] | default([]) }}"
+      vars:
+        _app: "{{ verify_itsi_app }}"
+        _shc_w: "{{ _app.shc_whitelist | default([]) }}"
+        _role_dep: "{{ groups['role_deployer'] | default([]) }}"
+        _shc_all_members: >-
+          {{
+            groups.keys()
+            | select('match', '^shcluster_')
+            | map('extract', groups)
+            | flatten
+            | unique
+            | list
+          }}
+        _dep: >-
+          {%- if _shc_w | length > 0 -%}
+            {%- set ns = namespace(hosts=[]) -%}
+            {%- for shc in _shc_w -%}
+              {%- set ns.hosts = ns.hosts
+                 + (groups['shcluster_' ~ shc] | default([]) | intersect(_role_dep) | list) -%}
+            {%- endfor -%}
+            {{ ns.hosts }}
+          {%- elif verify_itsi_is_shc | bool -%}
+            {{ _shc_all_members | intersect(_role_dep) }}
+          {%- else -%}
+            {{ [] }}
+          {%- endif -%}
+
+    - name: Add ITSI search heads to verify_itsi_sh
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: verify_itsi_sh
+      loop: "{{ verify_itsi_sh_hosts }}"
+      when: verify_itsi_sh_hosts | length > 0
+      changed_when: false
+
+    - name: Add ITSI license manager to verify_itsi_lm
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: verify_itsi_lm
+      loop: "{{ verify_itsi_lm_hosts }}"
+      when: verify_itsi_lm_hosts | length > 0
+      changed_when: false
+
+    - name: Add ITSI deployer to verify_itsi_deployer
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: verify_itsi_deployer
+      loop: "{{ verify_itsi_deployer_hosts }}"
+      when: verify_itsi_deployer_hosts | length > 0
+      changed_when: false
+
+    - name: Resolve deployed-version source hosts
+      ansible.builtin.set_fact:
+        verify_itsi_suite_src_hosts: "{{ _suite_src | unique | list }}"
+      vars:
+        _suite_src: "{{ verify_itsi_deployer_hosts if (verify_itsi_is_shc | bool) else verify_itsi_sh_hosts }}"
+
+    - name: Add suite version source hosts
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: verify_itsi_suite_src
+      loop: "{{ verify_itsi_suite_src_hosts }}"
+      when: verify_itsi_suite_src_hosts | length > 0
+      changed_when: false
+
+- name: Read SA-ITOA deployed version
+  hosts: "{{ groups['verify_itsi_suite_src'] | default([]) }}"
+  become: true
+  become_user: root
+  gather_facts: false
+  vars:
+    itsi_suite_app: SA-ITOA
+  tasks:
+    - name: Read SA-ITOA launcher version from search head or deployer
+      ansible.builtin.shell: |
+        f="{{ splunk_home | default('/opt/splunk') }}/{{ _base }}/{{ itsi_suite_app }}/default/app.conf"
+        if [ ! -f "$f" ]; then
+          printf '%s' ''
+          exit 0
+        fi
+        v=$(sed -n '/\[launcher\]/,/^\[/p' "$f" | grep -E '^\s*version\s*=' | head -1 | sed -E 's/^[^=]*=\s*//')
+        printf '%s' "$v"
+      vars:
+        _base: "{{ 'etc/shcluster/apps' if (inventory_hostname in (groups['role_deployer'] | default([]))) else 'etc/apps' }}"
+      register: _verify_itsi_suite_ver
+      changed_when: false
+      failed_when: false
+      become: true
+      become_user: "{{ splunk_user | default('splunk') }}"
+      run_once: true
+
+    - name: Record SA-ITOA deployed version
+      ansible.builtin.set_fact:
+        verify_itsi_suite_deployed_version: "{{ _verify_itsi_suite_ver.stdout | default('') | trim }}"
+      run_once: true
+
+- name: Pin ITSI verify archive version to the deployed lab
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Skip archive pin when no installed premium_app itsi
+      ansible.builtin.meta: end_play
+      when: (verify_itsi_apps | default([]) | length) == 0
+
+    - name: Set expected ITSI archive version from deployed version
+      ansible.builtin.set_fact:
+        verify_itsi_suite_deployed_version: "{{ _suite }}"
+        verify_itsi_deployed_version: "{{ _deployed }}"
+        verify_itsi_expected_version: "{{ _expected }}"
+        verify_itsi_archive_version: "{{ _expected }}"
+        verify_itsi_home_path: "{{ _home }}"
+        verify_itsi_cold_path: "{{ _cold }}"
+      vars:
+        _row: "{{ (verify_itsi_app.version | default('latest')) | string | lower }}"
+        _home: "{{ verify_itsi_app.itsi_index_home_path | default('volume:' ~ ((splunk_volume_defaults | default({})).homePath | default('primary'))) }}"
+        _cold: "{{ verify_itsi_app.itsi_index_cold_path | default('volume:' ~ ((splunk_volume_defaults | default({})).coldPath | default('primary'))) }}"
+        _suite: >-
+          {{
+            (
+              verify_itsi_suite_src_hosts | default([])
+              | map('extract', hostvars, 'verify_itsi_suite_deployed_version')
+              | reject('equalto', none)
+              | map('string')
+              | map('trim')
+              | reject('equalto', '')
+              | reject('equalto', 'undef')
+              | list
+              | first
+            ) | default('')
+          }}
+        _deployed: "{{ _suite }}"
+        _expected: >-
+          {{
+            (verify_itsi_app.version | default('latest'))
+            if (_row not in ['', 'latest'])
+            else (_deployed if (_deployed | length > 0) else 'latest')
+          }}
+
+- name: ITSI search-head health checks
+  hosts: "{{ groups['verify_itsi_sh'] | default([]) }}"
+  become: true
+  become_user: root
+  gather_facts: false
+  vars:
+    verify_itsi_rest_port: "{{ splunkd_port | default(8089) }}"
+  tasks:
+    - name: Initialize ITSI health findings on search head
+      ansible.builtin.set_fact:
+        verify_itsi_findings: []
+        verify_itsi_suite_version: ""
+
+    - name: Resolve ITSI archive app names
+      run_once: true
+      block:
+        - name: Include apps_itsi archive name resolver
+          ansible.builtin.include_role:
+            name: apps_itsi
+            tasks_from: verify_resolve_itsi_archive_names.yml
+          vars:
+            verify_app_item: "{{ hostvars['localhost'].verify_itsi_app }}"
+            verify_itsi_archive_version: "{{ hostvars['localhost'].verify_itsi_archive_version | default('') }}"
+      rescue:
+        - name: Continue ITSI health checks when archive resolve fails
+          ansible.builtin.set_fact:
+            _itsi_archive_app_names: []
+            _itsi_verify_archive_path: ""
+            _itsi_verify_resolved_version: ""
+            verify_itsi_archive_resolve_error: true
+
+    - name: Parse SA-IndexCreation indexes.conf from pinned archive
+      ansible.builtin.shell: |
+        export SPA_ITSI_ARCHIVE={{ _itsi_verify_archive_path | default('') | quote }}
+        python3 - <<'PY'
+        import json, os, tarfile
+        from pathlib import Path
+        archive = os.environ.get("SPA_ITSI_ARCHIVE", "")
+        indexes, home, cold = [], set(), set()
+        skip = {"default"}
+        prefixes = ("volume:", "source::", "host::")
+        needle = "SA-IndexCreation/default/indexes.conf"
+        text = ""
+        path = Path(archive)
+        if archive and path.is_file():
+            try:
+                with tarfile.open(archive, "r:*") as handle:
+                    member = None
+                    for item in handle.getmembers():
+                        name = item.name.lstrip("./")
+                        if name == needle or name.endswith("/" + needle):
+                            member = item
+                            break
+                    if member is not None:
+                        extracted = handle.extractfile(member)
+                        if extracted is not None:
+                            text = extracted.read().decode("utf-8", errors="replace")
+            except tarfile.TarError:
+                text = ""
+        current = ""
+        for raw in text.splitlines():
+            stripped = raw.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                current = stripped[1:-1].strip()
+                continue
+            if not current or current in skip or current.startswith(prefixes):
+                continue
+            if current not in indexes:
+                indexes.append(current)
+            if "=" not in stripped:
+                continue
+            key, _, val = stripped.partition("=")
+            key = key.strip()
+            val = val.strip()
+            if key == "homePath" and "/" in val:
+                home.add(current)
+            elif key == "coldPath" and "/" in val:
+                cold.add(current)
+        print(json.dumps({"indexes": indexes, "home": sorted(home), "cold": sorted(cold)}))
+        PY
+      args:
+        executable: /bin/bash
+      register: _verify_itsi_index_extract
+      changed_when: false
+      failed_when: false
+      delegate_to: "{{ omit if (splunk_app_deployment.target_download | default(false)) else 'localhost' }}"
+      become: "{{ true if (splunk_app_deployment.target_download | default(false)) else false }}"
+      run_once: true
+
+    - name: Propagate ITSI archive names and index list on this search head
+      ansible.builtin.set_fact:
+        verify_itsi_archive_apps: "{{ _itsi_archive_app_names | default([]) }}"
+        verify_itsi_resolved_version: "{{ _itsi_verify_resolved_version | default('') }}"
+        verify_itsi_index_names: "{{ _inv.indexes | default([]) }}"
+        verify_itsi_overlay_home: "{{ _inv.home | default([]) }}"
+        verify_itsi_overlay_cold: "{{ _inv.cold | default([]) }}"
+        verify_itsi_archive_resolve_error: "{{ verify_itsi_archive_resolve_error | default(false) | bool }}"
+      vars:
+        _raw: "{{ _verify_itsi_index_extract.stdout | default('') | trim }}"
+        _inv: >-
+          {{
+            (_raw | from_json)
+            if (_raw | length > 1 and (_raw | first) == '{')
+            else {'indexes': [], 'home': [], 'cold': []}
+          }}
+      run_once: true
+
+    - name: Share ITSI archive facts with every ITSI search head
+      ansible.builtin.set_fact:
+        verify_itsi_archive_apps: "{{ hostvars[ansible_play_hosts[0]].verify_itsi_archive_apps | default([]) }}"
+        verify_itsi_resolved_version: "{{ hostvars[ansible_play_hosts[0]].verify_itsi_resolved_version | default('') }}"
+        verify_itsi_index_names: "{{ hostvars[ansible_play_hosts[0]].verify_itsi_index_names | default([]) }}"
+        verify_itsi_overlay_home: "{{ hostvars[ansible_play_hosts[0]].verify_itsi_overlay_home | default([]) }}"
+        verify_itsi_overlay_cold: "{{ hostvars[ansible_play_hosts[0]].verify_itsi_overlay_cold | default([]) }}"
+        verify_itsi_archive_resolve_error: "{{ hostvars[ansible_play_hosts[0]].verify_itsi_archive_resolve_error | default(false) | bool }}"
+
+    - name: Fetch local Splunk apps
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/services/apps/local?output_mode=json&count=0"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_apps_local
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record suite-present and archive-apps findings
+      ansible.builtin.set_fact:
+        verify_itsi_suite_version: "{{ _itoa_version }}"
+        verify_itsi_findings: "{{ verify_itsi_findings + [_suite_finding, _archive_finding] }}"
+      vars:
+        _apps_by_name: >-
+          {%- set collected = {} -%}
+          {%- for entry in (_verify_itsi_apps_local.json.entry | default([])) -%}
+            {%- set _ = collected.update({entry.name: entry.content | default({})}) -%}
+          {%- endfor -%}
+          {{ collected }}
+        _want_version: >-
+          {{
+            hostvars['localhost'].verify_itsi_expected_version
+            if (hostvars['localhost'].verify_itsi_expected_version | default('latest') | string | lower) not in ['', 'latest']
+            else (verify_itsi_resolved_version | default(''))
+          }}
+        _itoa_content: "{{ _apps_by_name['SA-ITOA'] | default({}) }}"
+        _itsi_content: "{{ _apps_by_name['itsi'] | default({}) }}"
+        _itoa_present: "{{ _itoa_content | length > 0 }}"
+        _itsi_present: "{{ _itsi_content | length > 0 }}"
+        _itoa_disabled: "{{ (_itoa_content.disabled | default(0) | string) in ['1', 'true', 'True'] }}"
+        _itsi_disabled: "{{ (_itsi_content.disabled | default(0) | string) in ['1', 'true', 'True'] }}"
+        _itoa_version: "{{ _itoa_content.version | default('') }}"
+        _itsi_version: "{{ _itsi_content.version | default('') }}"
+        _version_ok: >-
+          {%- set ns = namespace(ok=true) -%}
+          {%- for ver in [_itoa_version, _itsi_version] -%}
+            {%- set this_ok = (
+                  (_want_version | string | lower) in ['', 'latest']
+                  or (ver | string) == (_want_version | string)
+                  or (ver | string).startswith(_want_version | string)
+                ) -%}
+            {%- if not this_ok -%}
+              {%- set ns.ok = false -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.ok }}
+        _suite_ok: >-
+          {{
+            (_itoa_present | bool)
+            and (_itsi_present | bool)
+            and (not (_itoa_disabled | bool))
+            and (not (_itsi_disabled | bool))
+            and (_version_ok | bool)
+            and not (verify_itsi_archive_resolve_error | bool)
+          }}
+        _suite_finding: >-
+          {{
+            {
+              'check': 1,
+              'name': 'suite_present',
+              'host': inventory_hostname,
+              'status': 'ok' if _suite_ok else 'mismatch',
+              'detail': (
+                'SA-ITOA present=' ~ (_itoa_present | string)
+                ~ ' enabled=' ~ ((not _itoa_disabled) | string)
+                ~ ' version=' ~ (_itoa_version | string)
+                ~ ' itsi present=' ~ (_itsi_present | string)
+                ~ ' enabled=' ~ ((not _itsi_disabled) | string)
+                ~ ' version=' ~ (_itsi_version | string)
+                ~ ' expected=' ~ (_want_version | string)
+                ~ (' archive_resolve=error' if (verify_itsi_archive_resolve_error | bool) else '')
+              )
+            }
+          }}
+        _missing_archive_apps: "{{ verify_itsi_archive_apps | difference(_apps_by_name.keys() | list) }}"
+        _disabled_archive_apps: >-
+          {%- set ns = namespace(names=[]) -%}
+          {%- for app_name in verify_itsi_archive_apps -%}
+            {%- set content = _apps_by_name[app_name] | default({}) -%}
+            {%- if content and ((content.disabled | default(0) | string) in ['1', 'true', 'True']) -%}
+              {%- set ns.names = ns.names + [app_name] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.names }}
+        _disabled_mismatch_apps: "{{ _disabled_archive_apps | difference(hostvars['localhost'].verify_itsi_vendor_disabled_apps | default([])) }}"
+        _archive_ok: >-
+          {{
+            (verify_itsi_archive_apps | length > 0)
+            and (_missing_archive_apps | length == 0)
+            and (_disabled_mismatch_apps | length == 0)
+            and not (verify_itsi_archive_resolve_error | bool)
+          }}
+        _archive_finding: >-
+          {{
+            {
+              'check': 2,
+              'name': 'archive_apps',
+              'host': inventory_hostname,
+              'status': 'ok' if _archive_ok else 'mismatch',
+              'detail': (
+                'archive_apps=' ~ (verify_itsi_archive_apps | length | string)
+                ~ ' missing=' ~ (_missing_archive_apps | join(','))
+                ~ ' disabled=' ~ (_disabled_archive_apps | join(','))
+                ~ (' archive_resolve=error' if (verify_itsi_archive_resolve_error | bool) else '')
+              )
+            }
+          }}
+
+    - name: Fetch KV store status
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/services/kvstore/status?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_kvstore
+      no_log: true
+      changed_when: false
+      failed_when: false
+      when: >-
+        inventory_hostname in (splunk_search_head_list | default([]))
+        or inventory_hostname == ((splunk_shc_host_list | default([])) | first | default(''))
+
+    - name: Record KV store finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _current: "{{ ((_verify_itsi_kvstore.json.entry | default([{}]))[0].content.current | default({})) }}"
+        _status: "{{ (_current.status | default(((_verify_itsi_kvstore.json.entry | default([{}]))[0].content.status | default('')))) }}"
+        _ok: "{{ (_status | string | lower) == 'ready' }}"
+        _finding:
+          check: 4
+          name: kvstore
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: "kvstore={{ 'ready' if _ok else 'not-ready' }}"
+      when: >-
+        inventory_hostname in (splunk_search_head_list | default([]))
+        or inventory_hostname == ((splunk_shc_host_list | default([])) | first | default(''))
+
+    - name: Query indexes across search peers from ITSI search head
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/services/search/jobs"
+        method: POST
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: form-urlencoded
+        return_content: true
+        body:
+          search: "| rest /services/data/indexes splunk_server=* count=0 | stats values(title) as indexes by splunk_server"
+          exec_mode: oneshot
+          output_mode: json
+      register: _verify_itsi_indexes_rest
+      no_log: true
+      changed_when: false
+      failed_when: false
+      run_once: true
+
+    - name: Record indexes-on-peers finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _expected: "{{ verify_itsi_index_names | default([]) }}"
+        _indexers: "{{ hostvars['localhost'].verify_itsi_indexer_hosts | default([]) }}"
+        _rows: "{{ _verify_itsi_indexes_rest.json.results | default([]) }}"
+        _by_peer: >-
+          {%- set collected = {} -%}
+          {%- for row in _rows -%}
+            {%- set peer = row.splunk_server | default('') -%}
+            {%- set idx = row.indexes | default([]) -%}
+            {%- set idx_list = idx if (idx is iterable and idx is not string) else [idx] -%}
+            {%- set _ = collected.update({peer: idx_list}) -%}
+          {%- endfor -%}
+          {{ collected }}
+        _missing: >-
+          {%- set ns = namespace(items=[]) -%}
+          {%- for indexer in _indexers -%}
+            {%- set peer_key = (_by_peer.keys() | select('equalto', indexer) | list | first)
+               | default(_by_peer.keys() | select('search', indexer) | list | first | default('')) -%}
+            {%- if peer_key | length == 0 -%}
+              {%- set ns.items = ns.items + [indexer ~ ':not_in_distributed_search'] -%}
+            {%- else -%}
+              {%- set have = _by_peer[peer_key] | default([]) -%}
+              {%- set missed = _expected | difference(have) -%}
+              {%- if missed | length > 0 -%}
+                {%- set ns.items = ns.items + [indexer ~ ':' ~ (missed | join(','))] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.items }}
+        _ok: "{{ (_expected | length > 0) and (_indexers | length > 0) and (_missing | length == 0) and (_rows | length > 0) and not (verify_itsi_archive_resolve_error | bool) }}"
+        _finding:
+          check: 5
+          name: indexes
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: >-
+            expected={{ _expected | length }} peers={{ _indexers | length }}
+            missing={{ _missing | join('; ') }}{{ ' archive_resolve=error' if (verify_itsi_archive_resolve_error | bool) else '' }}
+      run_once: true
+
+    - name: Read Java version on ITSI search head
+      ansible.builtin.command:
+        argv:
+          - java
+          - -version
+      register: _verify_itsi_java
+      changed_when: false
+      failed_when: false
+
+    - name: Record Java version finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _blob: "{{ ((_verify_itsi_java.stderr | default('')) ~ ' ' ~ (_verify_itsi_java.stdout | default(''))) }}"
+        _quoted: "{{ _blob | regex_search('version \"([0-9._]+)\"', '\\1') | default('') }}"
+        _major: >-
+          {%- set q = _quoted | string -%}
+          {%- if q.startswith('1.') -%}
+            {{ (q.split('.')[1] | regex_replace('[^0-9].*', '') | int) }}
+          {%- elif q | length > 0 -%}
+            {{ (q.split('.')[0] | regex_replace('[^0-9].*', '') | int) }}
+          {%- else -%}
+            {{ 0 }}
+          {%- endif -%}
+        _pkgs: "{{ packages | default([]) }}"
+        _want_21: "{{ ('java-21-openjdk' in _pkgs) or ('openjdk-21-jdk' in _pkgs) }}"
+        _in_range: "{{ (_major | int) >= 17 and (_major | int) <= 21 }}"
+        _ok: "{{ (_in_range | bool) and ((not (_want_21 | bool)) or ((_major | int) == 21)) }}"
+        _finding:
+          check: 6
+          name: java
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: "java_major={{ _major }} want_21={{ _want_21 }} range=17-21"
+
+    - name: Fetch ITSI migration info
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/migration/info?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+        status_code: [200, 404]
+      register: _verify_itsi_migration
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record migration idle finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _code: "{{ _verify_itsi_migration.status | default(0) | int }}"
+        _json: "{{ _verify_itsi_migration.json | default({}) }}"
+        _running_raw: "{{ _json.is_running | default(((_json.entry | default([{}]))[0].content.is_running | default(false))) }}"
+        _running: "{{ (_running_raw | string | lower) in ['1', 'true'] }}"
+        _na: "{{ (_code | int) == 404 or (_json | length == 0) }}"
+        _finding:
+          check: 8
+          name: migration
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'na' if (_na | bool) else ('mismatch' if (_running | bool) else 'ok') }}"
+          detail: "{{ 'endpoint=404' if (_code | int) == 404 else ('unparseable' if (_json | length == 0) else ('is_running=' ~ (_running | string))) }}"
+
+    - name: Fetch admin role imported_roles
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/services/authorization/roles/admin?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_admin_role
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record admin inherits itoa_admin finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _roles: "{{ ((_verify_itsi_admin_role.json.entry | default([{}]))[0].content.imported_roles | default([])) }}"
+        _roles_list: "{{ _roles if (_roles is iterable and _roles is not string) else [_roles] }}"
+        _ok: "{{ 'itoa_admin' in _roles_list }}"
+        _finding:
+          check: 9
+          name: itoa_admin
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: "imported_roles_has_itoa_admin={{ _ok }}"
+
+    - name: Fetch Rules Engine saved search itsi_event_grouping
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/saved/searches/itsi_event_grouping?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+        status_code: [200, 404]
+      register: _verify_itsi_event_grouping
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record Rules Engine search enabled finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _apps_by_name: >-
+          {%- set collected = {} -%}
+          {%- for entry in (_verify_itsi_apps_local.json.entry | default([])) -%}
+            {%- set _ = collected.update({entry.name: entry.content | default({})}) -%}
+          {%- endfor -%}
+          {{ collected }}
+        _sa_itoa_present: "{{ (_apps_by_name['SA-ITOA'] | default({})) | length > 0 }}"
+        _code: "{{ _verify_itsi_event_grouping.status | default(0) | int }}"
+        _content: "{{ ((_verify_itsi_event_grouping.json.entry | default([{}]))[0].content | default({})) }}"
+        _disabled: "{{ (_content.disabled | default(0) | string) in ['1', 'true', 'True'] }}"
+        _exists: "{{ (_code | int) == 200 and (_content | length > 0) }}"
+        _status: >-
+          {{
+            'na' if (not (_sa_itoa_present | bool))
+            else (
+              'mismatch' if ((_code | int) == 404 or (not (_exists | bool)) or (_disabled | bool))
+              else 'ok'
+            )
+          }}
+        _finding:
+          check: 10
+          name: rules_engine
+          host: "{{ inventory_hostname }}"
+          status: "{{ _status }}"
+          detail: "itsi_event_grouping exists={{ _exists }} disabled={{ _disabled }} http={{ _code }}"
+
+    - name: Fetch service analyzer auto_refresh stanza
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/configs/conf-itsi_service_analyzer/auto_refresh?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_auto_refresh
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record service analyzer auto-refresh finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _content: "{{ ((_verify_itsi_auto_refresh.json.entry | default([{}]))[0].content | default({})) }}"
+        _disabled: "{{ (_content.disabled | default(1) | string) }}"
+        _interval: "{{ (_content.interval | default('')) | string }}"
+        _ok: "{{ (_disabled in ['0', 'false', 'False']) and (_interval == '60') }}"
+        _finding:
+          check: 11
+          name: service_analyzer_auto_refresh
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: "disabled={{ _disabled }} interval={{ _interval }}"
+
+    - name: Fetch notable event generator stanza
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/configs/conf-alert_actions/itsi_event_generator?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_event_generator
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record notable events use event time finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _content: "{{ ((_verify_itsi_event_generator.json.entry | default([{}]))[0].content | default({})) }}"
+        _raw: "{{ _content['param.is_use_event_time'] | default('') }}"
+        _ok: "{{ (_raw | string) in ['1', 'true', 'True'] }}"
+        _finding:
+          check: 12
+          name: event_time
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: "param.is_use_event_time={{ _raw }}"
+
+    - name: Fetch notable event actions
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/configs/conf-notable_event_actions?output_mode=json&count=0"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_notable_actions
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record notification disable finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _disable: "{{ hostvars['localhost'].verify_itsi_notification_disable | default([]) }}"
+        _empty: "{{ (_disable | length) == 0 }}"
+        _by_name: >-
+          {%- set collected = {} -%}
+          {%- for entry in (_verify_itsi_notable_actions.json.entry | default([])) -%}
+            {%- set _ = collected.update({entry.name: entry.content | default({})}) -%}
+          {%- endfor -%}
+          {{ collected }}
+        _bad: >-
+          {%- set ns = namespace(items=[]) -%}
+          {%- for stanza in _disable -%}
+            {%- set content = _by_name[stanza] | default({}) -%}
+            {%- set disabled = (content.disabled | default(0) | string) -%}
+            {%- if (content | length == 0) or (disabled not in ['1', 'true', 'True']) -%}
+              {%- set ns.items = ns.items + [stanza] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.items }}
+        _ok: "{{ (not (_empty | bool)) and (_bad | length == 0) }}"
+        _finding:
+          check: 13
+          name: notification_disables
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'na' if (_empty | bool) else ('ok' if _ok else 'mismatch') }}"
+          detail: "{{ 'N/A (empty list)' if (_empty | bool) else ('still_enabled=' ~ (_bad | join(','))) }}"
+
+    - name: Query index volume paths across search peers from ITSI search head
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/services/search/jobs"
+        method: POST
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        body_format: form-urlencoded
+        return_content: true
+        body:
+          search: "| rest /services/configs/conf-indexes splunk_server=* count=0 | fields splunk_server, title, homePath, coldPath"
+          exec_mode: oneshot
+          output_mode: json
+          count: 0
+      register: _verify_itsi_overlay_rest
+      no_log: true
+      changed_when: false
+      failed_when: false
+      run_once: true
+
+    - name: Record index volume overlay finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _indexers: "{{ hostvars['localhost'].verify_itsi_indexer_hosts | default([]) }}"
+        _home_need: "{{ verify_itsi_overlay_home | default([]) }}"
+        _cold_need: "{{ verify_itsi_overlay_cold | default([]) }}"
+        _home_prefix: "{{ hostvars['localhost'].verify_itsi_home_path | default('volume:primary') }}"
+        _cold_prefix: "{{ hostvars['localhost'].verify_itsi_cold_path | default('volume:primary') }}"
+        _expected_names: "{{ verify_itsi_index_names | default([]) }}"
+        _rows: "{{ _verify_itsi_overlay_rest.json.results | default([]) }}"
+        _by_peer: >-
+          {%- set collected = {} -%}
+          {%- for row in _rows -%}
+            {%- set peer = row.splunk_server | default('') -%}
+            {%- set title = row.title | default('') -%}
+            {%- if title in _expected_names -%}
+              {%- set entry = {title: {'homePath': row.homePath | default(''), 'coldPath': row.coldPath | default('')}} -%}
+              {%- set existing = collected.get(peer, {}) -%}
+              {%- set _ = collected.update({peer: existing | combine(entry)}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ collected }}
+        _bad: >-
+          {%- set ns = namespace(items=[]) -%}
+          {%- for indexer in _indexers -%}
+            {%- set peer_key = (_by_peer.keys() | select('equalto', indexer) | list | first)
+               | default(_by_peer.keys() | select('search', indexer) | list | first | default('')) -%}
+            {%- if peer_key | length == 0 -%}
+              {%- set ns.items = ns.items + [indexer ~ ':not_in_distributed_search'] -%}
+            {%- else -%}
+              {%- set have = _by_peer[peer_key] | default({}) -%}
+              {%- for idx in _home_need -%}
+                {%- set path = (have[idx] | default({})).homePath | default('') -%}
+                {%- if not (path | string).startswith(_home_prefix | string) -%}
+                  {%- set ns.items = ns.items + [indexer ~ ':' ~ idx ~ ':homePath'] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- for idx in _cold_need -%}
+                {%- set path = (have[idx] | default({})).coldPath | default('') -%}
+                {%- if not (path | string).startswith(_cold_prefix | string) -%}
+                  {%- set ns.items = ns.items + [indexer ~ ':' ~ idx ~ ':coldPath'] -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.items }}
+        _need_n: "{{ ((_home_need | length) + (_cold_need | length)) | int }}"
+        _ok: "{{ ((_need_n | int) == 0) or ((_indexers | length > 0) and (_rows | length > 0) and (_bad | length == 0)) }}"
+        _finding:
+          check: 14
+          name: index_volume_overlay
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: >-
+            home={{ _home_prefix }} cold={{ _cold_prefix }}
+            overlay_home={{ _home_need | length }} overlay_cold={{ _cold_need | length }}
+            bad={{ _bad | join('; ') }}
+      run_once: true
+
+    - name: Fetch local conf-indexes for ITSI search-head overlay
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/services/configs/conf-indexes?output_mode=json&count=0"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_sh_indexes
+      no_log: true
+      changed_when: false
+      failed_when: false
+
+    - name: Record ITSI search-head index volume overlay finding
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _home_need: "{{ verify_itsi_overlay_home | default([]) }}"
+        _cold_need: "{{ verify_itsi_overlay_cold | default([]) }}"
+        _home_prefix: "{{ hostvars['localhost'].verify_itsi_home_path | default('volume:primary') }}"
+        _cold_prefix: "{{ hostvars['localhost'].verify_itsi_cold_path | default('volume:primary') }}"
+        _expected_names: "{{ verify_itsi_index_names | default([]) }}"
+        _have: >-
+          {%- set collected = {} -%}
+          {%- for entry in (_verify_itsi_sh_indexes.json.entry | default([])) -%}
+            {%- set title = entry.name | default('') -%}
+            {%- if title in _expected_names -%}
+              {%- set content = entry.content | default({}) -%}
+              {%- set _ = collected.update({title: {'homePath': content.homePath | default(''), 'coldPath': content.coldPath | default('')}}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ collected }}
+        _bad: >-
+          {%- set ns = namespace(items=[]) -%}
+          {%- for idx in _home_need -%}
+            {%- set path = (_have[idx] | default({})).homePath | default('') -%}
+            {%- if not (path | string).startswith(_home_prefix | string) -%}
+              {%- set ns.items = ns.items + [idx ~ ':homePath'] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- for idx in _cold_need -%}
+            {%- set path = (_have[idx] | default({})).coldPath | default('') -%}
+            {%- if not (path | string).startswith(_cold_prefix | string) -%}
+              {%- set ns.items = ns.items + [idx ~ ':coldPath'] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.items }}
+        _need_n: "{{ ((_home_need | length) + (_cold_need | length)) | int }}"
+        _ok: "{{ ((_need_n | int) == 0) or (_bad | length == 0) }}"
+        _finding:
+          check: 14
+          name: index_volume_overlay_sh
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: >-
+            sh home={{ _home_prefix }} cold={{ _cold_prefix }}
+            bad={{ _bad | join('; ') }}
+
+    - name: Fetch ITOA service count (informational)
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/itoa_interface/service/count?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+        status_code: [200, 404]
+      register: _verify_itsi_service_count
+      no_log: true
+      changed_when: false
+      failed_when: false
+      run_once: true
+
+    - name: Fetch ITOA entity count (informational)
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/itoa_interface/entity/count?output_mode=json"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+        status_code: [200, 404]
+      register: _verify_itsi_entity_count
+      no_log: true
+      changed_when: false
+      failed_when: false
+      run_once: true
+
+    - name: Record ITOA service count (informational, never a failure)
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _code: "{{ _verify_itsi_service_count.status | default(0) | int }}"
+        _json: "{{ _verify_itsi_service_count.json | default({}) }}"
+        _count: "{{ _json.count | default(((_json.entry | default([{}]))[0].content.count | default(''))) }}"
+        _finding:
+          check: 15
+          name: itoa_service_count
+          host: "{{ inventory_hostname }}"
+          status: info
+          detail: "{{ 'lookup=unavailable' if (_code | int) == 404 else ('count=' ~ (_count | string)) }}"
+      run_once: true
+
+    - name: Record ITOA entity count (informational, never a failure)
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _code: "{{ _verify_itsi_entity_count.status | default(0) | int }}"
+        _json: "{{ _verify_itsi_entity_count.json | default({}) }}"
+        _count: "{{ _json.count | default(((_json.entry | default([{}]))[0].content.count | default(''))) }}"
+        _finding:
+          check: 16
+          name: itoa_entity_count
+          host: "{{ inventory_hostname }}"
+          status: info
+          detail: "{{ 'lookup=unavailable' if (_code | int) == 404 else ('count=' ~ (_count | string)) }}"
+      run_once: true
+
+    - name: Fetch KV collection names (informational)
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/servicesNS/nobody/SA-ITOA/storage/collections/config?output_mode=json&count=0"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_kv_collections
+      no_log: true
+      changed_when: false
+      failed_when: false
+      run_once: true
+
+    - name: Record KV collection names (informational, never a failure)
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _names: "{{ (_verify_itsi_kv_collections.json.entry | default([])) | map(attribute='name') | list }}"
+        _finding:
+          check: 17
+          name: kv_collections
+          host: "{{ inventory_hostname }}"
+          status: info
+          detail: "collections={{ _names | length }} names={{ _names | join(',') }}"
+      run_once: true
+
+    - name: Record itsi_event_grouping last dispatch (informational, never a failure)
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _code: "{{ _verify_itsi_event_grouping.status | default(0) | int }}"
+        _content: "{{ ((_verify_itsi_event_grouping.json.entry | default([{}]))[0].content | default({})) }}"
+        _dispatch: "{{ _content.triggered | default(_content.next_scheduled_time | default('none')) }}"
+        _finding:
+          check: 18
+          name: event_grouping_dispatch
+          host: "{{ inventory_hostname }}"
+          status: info
+          detail: "{{ 'lookup=unavailable' if (_code | int) == 404 else ('last_dispatch=' ~ (_dispatch | string)) }}"
+
+    - name: Record enabled DA-ITSI app count (informational, never a failure)
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _apps_by_name: >-
+          {%- set collected = {} -%}
+          {%- for entry in (_verify_itsi_apps_local.json.entry | default([])) -%}
+            {%- set _ = collected.update({entry.name: entry.content | default({})}) -%}
+          {%- endfor -%}
+          {{ collected }}
+        _count: >-
+          {%- set ns = namespace(n=0) -%}
+          {%- for name, content in _apps_by_name.items() -%}
+            {%- if (name | string).startswith('DA-ITSI-')
+                 and ((content.disabled | default(0) | string) not in ['1', 'true', 'True']) -%}
+              {%- set ns.n = ns.n + 1 -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.n }}
+        _finding:
+          check: 19
+          name: da_itsi_apps
+          host: "{{ inventory_hostname }}"
+          status: info
+          detail: "enabled_da_itsi={{ _count }}"
+
+    - name: Record documented-index cross-check (informational, never a failure)
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _doc: "{{ hostvars['localhost'].verify_itsi_documented_indexes | default([]) }}"
+        _archive: "{{ verify_itsi_index_names | default([]) }}"
+        _doc_only: "{{ _doc | difference(_archive) }}"
+        _finding:
+          check: 20
+          name: documented_indexes
+          host: "{{ inventory_hostname }}"
+          status: info
+          detail: "doc_only={{ _doc_only | join(',') }}"
+      run_once: true
+
+    - name: Look up Splunkbase latest ITSI version (informational)
+      no_log: true
+      run_once: true
+      when: (hostvars['localhost'].verify_itsi_app.version | default('latest') | string | lower) in ['', 'latest']
+      block:
+        - name: Merge app deployment defaults before Splunkbase metadata lookup
+          ansible.builtin.set_fact:
+            splunk_app_deployment: "{{ (splunk_app_deployment_defaults | default({})) | combine(splunk_app_deployment | default({}), recursive=True) }}"
+        - name: Set Splunkbase vars for ITSI latest metadata lookup
+          ansible.builtin.set_fact:
+            splunkbase_app_id: "{{ hostvars['localhost'].verify_itsi_app.app_id | default(1841) }}"
+            splunkbase_version: latest
+            splunkbase_cache_dir: "{{ splunk_app_deployment.temp_dir | default('/tmp/splunk_apps') }}/ITSI"
+            splunkbase_dest_slug: itsi
+            splunkbase_fail_msg_app_name: ITSI
+        - name: Resolve Splunkbase latest ITSI version without downloading
+          ansible.builtin.include_role:
+            name: apps_common
+            tasks_from: resolve_splunkbase_version.yml
+        - name: Capture Splunkbase latest ITSI version
+          ansible.builtin.set_fact:
+            verify_itsi_splunkbase_latest: "{{ splunkbase_resolved_version | default('') }}"
+      rescue:
+        - name: Continue when Splunkbase latest lookup fails
+          ansible.builtin.set_fact:
+            verify_itsi_splunkbase_latest: ""
+
+    - name: Record Splunkbase newer-release finding (informational, never a failure)
+      ansible.builtin.set_fact:
+        verify_itsi_findings: "{{ verify_itsi_findings + [_finding] }}"
+      vars:
+        _row: "{{ (hostvars['localhost'].verify_itsi_app.version | default('latest')) | string | lower }}"
+        _pinned: "{{ _row not in ['', 'latest'] }}"
+        _deployed: "{{ hostvars['localhost'].verify_itsi_expected_version | default('') }}"
+        _latest: "{{ verify_itsi_splunkbase_latest | default('') }}"
+        _newer: >-
+          {{
+            (not (_pinned | bool))
+            and (_latest | length > 0)
+            and (_deployed | length > 0)
+            and ((_deployed | string | lower) not in ['latest'])
+            and (_deployed is version(_latest, '<'))
+          }}
+        _detail: >-
+          {{
+            'N/A (pinned version)' if (_pinned | bool)
+            else (
+              'lookup=unavailable' if (_latest | length == 0)
+              else (
+                'newer=' ~ (_latest | string) ~ ' deployed=' ~ (_deployed | string)
+                if (_newer | bool)
+                else ('current=' ~ (_deployed | string) ~ ' splunkbase=' ~ (_latest | string))
+              )
+            )
+          }}
+        _finding:
+          check: 21
+          name: splunkbase_newer
+          host: "{{ inventory_hostname }}"
+          status: info
+          detail: "{{ _detail }}"
+      run_once: true
+
+- name: ITSI license manager check
+  hosts: "{{ groups['verify_itsi_lm'] | default([]) }}"
+  become: true
+  become_user: root
+  gather_facts: false
+  vars:
+    verify_itsi_rest_port: "{{ splunkd_port | default(8089) }}"
+  tasks:
+    - name: Initialize ITSI license findings on license manager
+      ansible.builtin.set_fact:
+        verify_itsi_lm_findings: []
+      run_once: true
+
+    - name: Fetch local Splunk apps on license manager
+      ansible.builtin.uri:
+        url: "https://localhost:{{ verify_itsi_rest_port }}/services/apps/local?output_mode=json&count=0"
+        method: GET
+        user: admin
+        password: "{{ splunk_admin_password }}"
+        force_basic_auth: true
+        validate_certs: false
+        return_content: true
+      register: _verify_itsi_lm_apps_local
+      no_log: true
+      changed_when: false
+      failed_when: false
+      run_once: true
+
+    - name: Record LM apps still installed finding
+      ansible.builtin.set_fact:
+        verify_itsi_lm_findings: "{{ verify_itsi_lm_findings + [_finding] }}"
+      vars:
+        _apps_by_name: >-
+          {%- set collected = {} -%}
+          {%- for entry in (_verify_itsi_lm_apps_local.json.entry | default([])) -%}
+            {%- set _ = collected.update({entry.name: entry.content | default({})}) -%}
+          {%- endfor -%}
+          {{ collected }}
+        _need: "{{ hostvars['localhost'].verify_itsi_lm_apps | default(['SA-ITSI-Licensechecker', 'SA-UserAccess']) }}"
+        _missing: "{{ _need | difference(_apps_by_name.keys() | list) }}"
+        _ok: "{{ (_need | length > 0) and (_missing | length == 0) }}"
+        _finding:
+          check: 3
+          name: lm_apps
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: "missing={{ _missing | join(',') }}"
+      run_once: true
+
+    - name: Classify ITSI license as present or absent
+      no_log: true
+      run_once: true
+      block:
+        - name: Query LM licenser licenses (body not logged)
+          ansible.builtin.uri:
+            url: "https://localhost:{{ verify_itsi_rest_port }}/services/licenser/licenses?output_mode=json&count=0"
+            method: GET
+            user: admin
+            password: "{{ splunk_admin_password }}"
+            force_basic_auth: true
+            validate_certs: false
+            return_content: true
+          register: _verify_itsi_lic_raw
+          changed_when: false
+          failed_when: false
+
+        - name: Set license status to present or absent
+          ansible.builtin.set_fact:
+            verify_itsi_license: "{{ 'present' if (_itsi_lic_hit | bool) else 'absent' }}"
+          vars:
+            _itsi_lic_hit: >-
+              {%- set ns = namespace(hit=false) -%}
+              {%- for entry in (_verify_itsi_lic_raw.json.entry | default([])) -%}
+                {%- set content = entry.content | default({}) -%}
+                {%- set blob = (
+                      (content.label | default('')) ~ ' '
+                      ~ (content.type | default('')) ~ ' '
+                      ~ (content.stack_id | default('')) ~ ' '
+                      ~ (content.group_id | default(''))
+                    ) | lower -%}
+                {%- if 'it service intelligence' in blob
+                     or 'itsi' in blob -%}
+                  {%- set ns.hit = true -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.hit }}
+
+    - name: Record ITSI license finding
+      ansible.builtin.set_fact:
+        verify_itsi_lm_findings: "{{ verify_itsi_lm_findings + [_finding] }}"
+      vars:
+        _status: "{{ verify_itsi_license | default('absent') }}"
+        _finding:
+          check: 7
+          name: license
+          host: "{{ inventory_hostname }}"
+          status: "{{ 'ok' if _status == 'present' else 'mismatch' }}"
+          detail: "itsi_license={{ _status }}"
+      run_once: true
+
+- name: ITSI health summary
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Skip summary when no installed premium_app itsi
+      ansible.builtin.meta: end_play
+      when: (verify_itsi_apps | default([]) | length) == 0
+
+    - name: Initialize combined ITSI findings
+      ansible.builtin.set_fact:
+        _verify_itsi_all_findings: []
+
+    - name: Collect search-head findings
+      ansible.builtin.set_fact:
+        _verify_itsi_all_findings: >-
+          {{ _verify_itsi_all_findings + (hostvars[item].verify_itsi_findings | default([])) }}
+      loop: "{{ verify_itsi_sh_hosts | default([]) }}"
+
+    - name: Collect license-manager findings
+      ansible.builtin.set_fact:
+        _verify_itsi_all_findings: >-
+          {{ _verify_itsi_all_findings + (hostvars[item].verify_itsi_lm_findings | default([])) }}
+      loop: "{{ verify_itsi_lm_hosts | default([]) }}"
+
+    - name: Record SHC suite version consistency
+      ansible.builtin.set_fact:
+        _verify_itsi_all_findings: "{{ _verify_itsi_all_findings + [_finding] }}"
+      vars:
+        _versions: >-
+          {{
+            verify_itsi_sh_hosts
+            | default([])
+            | map('extract', hostvars, 'verify_itsi_suite_version')
+            | reject('equalto', '')
+            | unique
+            | list
+          }}
+        _ok: "{{ (_versions | length) <= 1 }}"
+        _finding:
+          check: 2
+          name: shc_version_consistency
+          host: "*"
+          status: "{{ 'ok' if _ok else 'mismatch' }}"
+          detail: "itsi_versions={{ _versions | join(',') }}"
+      when: verify_itsi_is_shc | default(false) | bool
+
+    - name: Classify ITSI health mismatches
+      ansible.builtin.set_fact:
+        _verify_itsi_mismatches: "{{ _verify_itsi_all_findings | selectattr('status', 'equalto', 'mismatch') | list }}"
+        _verify_itsi_ok: "{{ _verify_itsi_all_findings | selectattr('status', 'equalto', 'ok') | list }}"
+        _verify_itsi_info: "{{ _verify_itsi_all_findings | selectattr('status', 'equalto', 'info') | list }}"
+        _verify_itsi_na: "{{ _verify_itsi_all_findings | selectattr('status', 'equalto', 'na') | list }}"
+
+    - name: Compute ITSI health mismatch count
+      ansible.builtin.set_fact:
+        _verify_itsi_mismatch_count: "{{ _verify_itsi_mismatches | length }}"
+
+    - name: Display ITSI health verification summary
+      ansible.builtin.debug:
+        msg: |
+          ==================================================
+            IT SERVICE INTELLIGENCE HEALTH SUMMARY
+          ==================================================
+          Targets: sh={{ verify_itsi_sh_hosts | default([]) | join(',') }}
+                   lm={{ verify_itsi_lm_hosts | default([]) | join(',') }}
+                   deployer={{ verify_itsi_deployer_hosts | default([]) | join(',') or 'N/A' }}
+                   indexers={{ verify_itsi_indexer_hosts | default([]) | join(',') }}
+          Mismatches: {{ _verify_itsi_mismatch_count }}
+          {% for item in _verify_itsi_mismatches %}
+            [{{ item.check }} {{ item.name }}] {{ item.host }}: {{ item.detail }}
+          {% endfor %}
+          {% if _verify_itsi_mismatch_count | int == 0 %}
+          Checks 1-14 reported no mismatches.
+          {% endif %}
+          {% for item in _verify_itsi_info %}
+            [info {{ item.name }}] {{ item.host }}: {{ item.detail }}
+          {% endfor %}
+          {% for item in _verify_itsi_na %}
+            [N/A {{ item.name }}] {{ item.host }}: {{ item.detail }}
+          {% endfor %}
+          ==================================================
+          Run with -e fail_on_mismatch=true to fail on issues
+          ==================================================
+
+    - name: Fail if ITSI health mismatches and fail_on_mismatch is true
+      ansible.builtin.fail:
+        msg: "ITSI health mismatches: {{ _verify_itsi_mismatch_count }}"
+      when:
+        - fail_on_mismatch | default(false) | bool
+        - (_verify_itsi_mismatch_count | int) > 0
