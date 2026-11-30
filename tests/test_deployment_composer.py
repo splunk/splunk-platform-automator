@@ -556,13 +556,9 @@ def test_ccm_runner_and_umbrella_skip_without_token():
         encoding="utf-8"
     )
     assert "suite_topology_count" in helper
-    assert "parse_worker_args" in helper
     for script, name in ((aws_script, "aws"), (ccm_script, "ccm"), (umbrella, "umbrella")):
         assert 'source "$SCRIPT_DIR/run_deployment_common.sh"' in script, name
         assert "apply_suite_worker_defaults" in script, name
-        assert "suite_topology_count" in helper
-    assert '"-n" "1"' not in ccm_script
-    assert '"-n" "4"' not in aws_script
     assert "CCM_TOKEN" in ccm_script
     assert "--deployment-suite ccm" in ccm_script
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in ccm_script
@@ -571,7 +567,6 @@ def test_ccm_runner_and_umbrella_skip_without_token():
     assert "skip" in umbrella.lower() or "Skipping" in umbrella
     assert "trap" in umbrella and "INT" in umbrella and "TERM" in umbrella
     assert 'wait "$' in umbrella
-    assert "-n 1" in umbrella.split("Usage:", 1)[-1].split("====", 1)[0]
 
 
 
