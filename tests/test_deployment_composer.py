@@ -183,9 +183,9 @@ def test_composed_aws_topologies_match_schema(tmp_path):
     from schema import validate_config_file
 
     for topology_id in (
-        "single_node",
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
     ):
         composed = compose_deployment_config(
@@ -199,27 +199,61 @@ def test_composed_aws_topologies_match_schema(tmp_path):
         validate_config_file(str(staged))
 
 
+def test_aws_single_node_itsi_compose_has_premium_app_and_java21():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="aws",
+        topology_id="single_node_itsi",
+        ami_resolver=_ami_resolver,
+    )
+    apps = (composed.get("splunk_app_deployment") or {}).get("apps") or []
+    itsi_apps = [
+        app
+        for app in apps
+        if isinstance(app, dict) and str(app.get("premium_app") or "").lower() == "itsi"
+    ]
+    assert len(itsi_apps) == 1
+    assert itsi_apps[0]["app_id"] == 1841
+    assert not any(
+        str(app.get("premium_app") or "").lower() == "es" for app in apps if isinstance(app, dict)
+    )
+    licenses = composed["splunk_defaults"]["splunk_license_file"]
+    if isinstance(licenses, str):
+        licenses = [licenses]
+    assert "Splunk_Enterprise.lic" in licenses
+    assert "Splunk_ITSI.lic" in licenses
+    hosts = composed.get("splunk_hosts") or []
+    assert len(hosts) == 1
+    host = hosts[0]
+    assert host["name"] == "shidx"
+    assert set(host["roles"]) == {"indexer", "search_head", "license_manager"}
+    packages = (host.get("os") or {}).get("packages") or []
+    assert "java-21-openjdk" in packages
+
+
 def test_aws_suite_file_lists_four_topologies_and_os_map():
     suite = load_suite(DEPLOYMENT_ROOT, "aws")
     assert suite["provider"] == "aws"
     assert suite["pytest_mark"] == "aws"
     ids = [row["id"] for row in suite["topologies"]]
     assert ids == [
-        "single_node",
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
     ]
     by_id = {row["id"]: row for row in suite["topologies"]}
-    assert by_id["single_node"]["os"] == "ubuntu"
     assert by_id["2idx_sh_ds_hf_uf"]["os"] == "amazon_linux"
     assert by_id["2idx_sh_ds_hf_uf"]["extra_ufs"] == {
         "uf-ubuntu": "ubuntu",
         "uf-rhel": "rhel",
     }
     assert by_id["cm_2idxc_3shc_ds"]["os"] == "rhel"
+    assert by_id["single_node_itsi"]["os"] == "rhel"
     assert by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]["os"] == "rhel"
+    assert "extra_ufs" not in by_id["single_node_itsi"]
     assert "extra_ufs" not in by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]
+    assert (DEPLOYMENT_ROOT / "topologies" / "single_node.yml").is_file()
 
 
 def test_live_topologies_are_provider_free_and_aws_provider_has_no_ami():
@@ -289,12 +323,13 @@ def test_aws_deployment_collection_parametrizes_suite_topology_ids():
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     for topology_id in (
-        "single_node",
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
     ):
         assert topology_id in out
+    assert "[single_node]" not in out
     assert "2site-idxc_shc_mc_ds_hf_uf" not in out
     assert "NO_CONFIGS_FOUND" not in out
 
@@ -477,7 +512,7 @@ def test_workspace_manager_aws_still_writes_tags():
     from conftest import WorkspaceManager
 
     manager = WorkspaceManager(
-        "single_node",
+        "2idx_sh_ds_hf_uf",
         "master",
         str(PROJECT_ROOT),
         suite_id="aws",
@@ -489,7 +524,7 @@ def test_workspace_manager_aws_still_writes_tags():
         assert os.path.isdir(terraform_aws)
         aws = manager.config_data["terraform"]["aws"]
         assert aws["tags"]["SplunkEnvID"] == manager.splunk_env_id
-        assert aws["tags"]["TestConfig"] == "single_node"
+        assert aws["tags"]["TestConfig"] == "2idx_sh_ds_hf_uf"
         assert not manager.splunk_env_id.startswith("spa-test-es-")
     finally:
         manager.cleanup()
@@ -539,7 +574,8 @@ def test_ccm_deployment_collection_parametrizes_es_topology_ids():
     assert "single_node]" not in out and "single_node[" not in out
     assert "NO_CONFIGS_FOUND" not in out
     assert "test_11_wait_for_kvstore" in out
-    assert "test_12_verify_es" in out
+    assert "test_12_verify_itsi" in out
+    assert "test_13_verify_es" in out
 
 
 def test_ccm_runner_and_umbrella_skip_without_token():

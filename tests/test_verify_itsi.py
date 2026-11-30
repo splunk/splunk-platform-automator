@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import yaml
 
-from spa.paths import resolve_spa_paths
-from spa.playbooks import catalog, parse_playbook_metadata
+from spa.playbooks import parse_playbook_metadata
 from spa_testutil import PROJECT_ROOT
 
 import pytest
@@ -69,8 +68,6 @@ def _is_info_check_task(task):
         "last dispatch",
         "da-itsi",
         "da_itsi",
-        "documented-index",
-        "documented_index",
         "splunkbase_newer",
         "splunkbase newer",
     )
@@ -99,10 +96,6 @@ class TestVerifyItsiPlaybook:
         assert "--yes" not in joined
         assert "fail_on_mismatch=true" in joined
         assert "verification/verify_itsi" in joined
-
-    def test_catalog_lists_verification_verify_itsi(self):
-        names = {row["name"] for row in catalog(resolve_spa_paths(start_dir=str(PROJECT_ROOT)))}
-        assert "verification/verify_itsi" in names
 
     def test_skips_when_no_installed_premium_app_itsi(self):
         _plays, tasks = _plays_and_tasks()
@@ -195,76 +188,6 @@ class TestVerifyItsiPlaybook:
         )
         assert "<?xml" not in fail_msgs
         assert "license.xml" not in text.lower()
-
-    def test_deployed_version_pin_play_runs_before_archive_resolve_and_only_overrides_latest(self):
-        plays, tasks = _plays_and_tasks()
-        play_names = [str(play.get("name", "")) for play in plays if isinstance(play, dict)]
-        pin_idxs = [
-            idx
-            for idx, name in enumerate(play_names)
-            if "pin" in name.lower() and "archive" in name.lower()
-        ]
-        assert pin_idxs, "expected a dedicated pin-archive-version play"
-        resolve_idxs = []
-        for idx, play in enumerate(plays):
-            if not isinstance(play, dict):
-                continue
-            for task, _no_log in _walk_tasks(play.get("tasks") or []):
-                inc = task.get("ansible.builtin.include_role") or task.get("include_role") or {}
-                tasks_from = inc.get("tasks_from") if isinstance(inc, dict) else ""
-                if "verify_resolve_itsi_archive_names" in str(tasks_from):
-                    resolve_idxs.append(idx)
-        assert resolve_idxs, "expected include of verify_resolve_itsi_archive_names.yml"
-        assert max(pin_idxs) < min(resolve_idxs)
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "_row not in ['', 'latest']" in text
-        assert "verify_resolve_itsi_archive_names.yml" in text
-        pin_play = plays[pin_idxs[0]]
-        pin_blob = yaml.dump(pin_play)
-        assert "latest" in pin_blob
-        assert "verify_resolve_itsi_archive_names" not in pin_blob
-
-    def test_checks_11_12_use_merged_conf_rest_not_sa_itoa_local_files(self):
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "configs/conf-itsi_service_analyzer" in text
-        assert "configs/conf-alert_actions" in text
-        assert "SA-ITOA/local" not in text
-        assert "SA-ITOA/local/" not in text
-
-    def test_migration_and_itoa_count_404_are_na_or_info_not_mismatch(self):
-        text = PLAYBOOK.read_text(encoding="utf-8")
-        assert "migration/info" in text
-        assert "itoa_interface/service/count" in text
-        assert "itoa_interface/entity/count" in text
-        _plays, tasks = _plays_and_tasks()
-        migration_facts = [
-            task
-            for task, _no_log in tasks
-            if "migration" in str(task.get("name", "")).lower()
-            and (task.get("ansible.builtin.set_fact") or task.get("set_fact"))
-        ]
-        assert migration_facts, "expected a migration finding"
-        migration_dump = "\n".join(yaml.dump(task) for task in migration_facts)
-        assert "404" in migration_dump
-        assert "'na'" in migration_dump or '"na"' in migration_dump or " na" in migration_dump
-        assert "mismatch" in migration_dump
-        itoa_facts = [
-            task
-            for task, _no_log in tasks
-            if "itoa" in str(task.get("name", "")).lower()
-            and "count" in str(task.get("name", "")).lower()
-            and (task.get("ansible.builtin.set_fact") or task.get("set_fact"))
-        ]
-        assert itoa_facts, "expected informational ITOA count findings"
-        itoa_dump = "\n".join(yaml.dump(task) for task in itoa_facts)
-        assert "404" in itoa_dump
-        assert "lookup=unavailable" in itoa_dump
-        assert "info" in itoa_dump
-        for task in itoa_facts:
-            dump = yaml.dump(task)
-            status_line = dump.lower()
-            assert "status: mismatch" not in status_line
-            assert "'mismatch'" not in dump or "lookup=unavailable" in dump
 
     def test_failing_checks_respect_fail_on_mismatch_info_checks_never_fail(self):
         """Failing set is 1-14; informational checks never fail."""

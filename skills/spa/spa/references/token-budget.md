@@ -7,8 +7,8 @@ Keep SPA agent chats short. Load this file when a chat is growing or when changi
 At each contributor gate, stop, name one next step, and wait. Completing todos is not authorization to implement, commit, or merge.
 
 1. Plan ready: do not edit production code. Next: accept the plan, then start a new Agent chat to implement. Do not implement here.
-2. Implement-the-plan in the same chat: implement the slice only. After tests, write the parent completion-review report. Do not commit.
-3. Tests green: parent review report (what found / fixed / left out). Next: confirm left-out items, then say whether to commit.
+2. Implement-the-plan in the same chat: implement the slice only. After tests, the parent deletes TDD-only tests, then writes the completion-review report. Do not commit.
+3. Tests green: parent review report (what found / fixed / left out). TDD-only deletion is already done. Next: confirm remaining left-out items (**defer** / **needs-user**), then say whether to commit.
 4. Commit authorized: commit only what was authorized. Next: open a PR against the recorded base?
 5. PR open: report the URL. Next: merge when CI is green? Do not merge, close the issue, or delete branches unless asked.
 6. Merge succeeded: confirm the linked issue's scope landed, then close it with a short note naming the PR and commit if GitHub did not auto-close it. Next: delete the feature branch? Do not delete branches unless asked.

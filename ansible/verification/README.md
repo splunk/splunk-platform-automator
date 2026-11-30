@@ -217,36 +217,35 @@ spa run verification/verify_es
 spa run verification/verify_es -- -e fail_on_mismatch=true
 ```
 
-Live pytest (`tests/test_verification.py` `test_09_verify_es` and `tests/test_deployment.py` `test_12_verify_es`) skips when the lab config has no installed `premium_app: es`. The suites run `spa run verification/wait_for_kvstore` as its own step first (`test_08_wait_for_kvstore` / `test_11_wait_for_kvstore`) so check 3 is a snapshot, not a wait.
+Live pytest (`tests/test_verification.py` `test_10_verify_es` and `tests/test_deployment.py` `test_13_verify_es`) skips when the lab config has no installed `premium_app: es`. The suites run `spa run verification/wait_for_kvstore` as its own step first (`test_08_wait_for_kvstore` / `test_11_wait_for_kvstore`) so check 3 is a snapshot, not a wait.
 
 ### 10. `verify_itsi.yml`
 
 Read-only health checks for an installed `premium_app: itsi` entry after install, on a running lab, and after upgrade (`spa run verification/verify_itsi`). Disk layout stays `verify_app_deployment.yml`; this playbook uses REST to confirm the suite is running and that SPA best practices are still in effect. A `version: latest` row is compared to the **deployed** SA-ITOA version, not live Splunkbase latest.
 
-When no installed ITSI app exists, it prints one info line and exits 0. Live pytest (`tests/test_verification.py` `test_10_verify_itsi` and `tests/test_deployment.py` `test_13_verify_itsi`) skips when the lab config has no installed `premium_app: itsi`.
+When no installed ITSI app exists, it prints one info line and exits 0. Live pytest (`tests/test_verification.py` `test_09_verify_itsi` and `tests/test_deployment.py` `test_12_verify_itsi`) always runs the playbook; that no-app path is how those suites stay green without ITSI.
 
 **Failing checks** (`fail_on_mismatch=true`):
 - Suite present: `SA-ITOA` and `itsi` present, enabled, and at the expected (pinned or deployed) version on every ITSI search head / SHC member
 - Archive apps enabled: names from the pinned ITSI archive; none `disabled=1` (ITSI has no vendor-disabled exception list). SHC members report the same SA-ITOA version
 - LM apps still installed: `SA-ITSI-Licensechecker` and `SA-UserAccess` on the license manager
 - KV store ready (`GET /services/kvstore/status` on the standalone ITSI search head or first SHC member)
-- Indexes from archive `SA-IndexCreation` `default/indexes.conf` exist on every indexer search peer. The documented index set is informational only, so `snmptrapd` or version drift in the doc list never flaps this result
+- Indexes from the installed `SA-IndexCreation` app (`default/indexes.conf` on the cluster manager `etc/manager-apps`, or `etc/apps` on a standalone indexer) exist on every indexer search peer. The stanza list comes from that deployed app, not a hardcoded ITSI version.
 - Java on the ITSI search tier: major 17–21 (ITSI 5.0.1+). If that host's effective `os.packages` includes `java-21-openjdk` or `openjdk-21-jdk`, runtime major must be 21
 - ITSI license on the license manager: **present / absent** only (never prints license content)
 - Migration idle: `GET .../migration/info` `is_running` is not true. A 404 or unparseable body is N/A, never a mismatch
 - `admin` inherits `itoa_admin`
-- Rules Engine saved search `itsi_event_grouping` exists and is not disabled (a 404 is a mismatch only when `SA-ITOA` itself is present)
+- Rules Engine mode: ITSI 4.20+ NATS queue mode (`itsi-rulesengine-queue`) or adhoc mode (`itsi-rulesengine-adhoc`) replaces the real-time `itsi_event_grouping` search, so that search must stay **disabled** when either flag is on. Require the search to exist and be enabled only in legacy real-time mode (both flags off or absent, as on ITSI before 4.20). A 404 is a mismatch only when `SA-ITOA` itself is present
 - Service analyzer auto-refresh: `conf-itsi_service_analyzer/auto_refresh` has `disabled=0` and `interval=60` (merged REST, not `SA-ITOA/local/` files)
 - Notable events use event time: `conf-alert_actions/itsi_event_generator` `param.is_use_event_time=1`
 - Notification disables: when `itsi_notification_disable` is non-empty, each named `conf-notable_event_actions` stanza still has `disabled=1`. Empty list is N/A
-- Index volume overlay on indexer peers and ITSI search heads: `homePath` / `coldPath` for archive indexes that contained a `/` start with `itsi_index_home_path` / `itsi_index_cold_path` (default `volume:<splunk_volume_defaults.homePath|coldPath>`, fallback `volume:primary`)
+- Index volume overlay on indexer peers and ITSI search heads: `homePath` / `coldPath` for installed `SA-IndexCreation` indexes whose default paths contained a `/` start with `itsi_index_home_path` / `itsi_index_cold_path` (default `volume:<splunk_volume_defaults.homePath|coldPath>`, fallback `volume:primary`)
 
 **Informational** (never a failure):
 - ITOA service and entity counts (0 is OK; a 404 is `lookup=unavailable`)
 - KV collection names (existence only)
 - `itsi_event_grouping` last dispatch status if any
 - Enabled `DA-ITSI-*` app count
-- Documented-index names that are in the doc list but not in the archive
 - Splunkbase has a newer ITSI release than the deployed version when the row is `latest` (informational metadata lookup; never a failure)
 
 **Usage:**

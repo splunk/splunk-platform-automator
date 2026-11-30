@@ -267,7 +267,8 @@ The red-first rule does not mean the red test ships. For an Ansible role,
 playbook, or template change, the red can be a branch-only YAML test, a failing
 app-scope scenario, or a failing `verification/verify_*` / `wait_for_*` check
 on a live topology. Only the last two are standing. A YAML AST or substring test
-written to drive a role edit is TDD-only and is deleted before merge.
+written to drive a role edit is TDD-only and is deleted before the slice commit.
+Do not wait for the user to confirm that deletion.
 
 A bug found on a live deploy is fixed against the live signal: make the
 `verification/*` check (or a topology in the live suite) fail for it, fix, and
@@ -309,7 +310,8 @@ only plausible failure is reversing a completed change (`test_retired_*`,
 `*_is_gone`, Unreleased/ROADMAP checkbox locks). Standing merge-gate tests
 cover **functionality** (public `spa` behavior) and durable **standards**.
 TDD-only tests do not ship: after the behavior exists, delete branch-only
-scaffolding before merge.
+scaffolding before the slice commit. That deletion is required parent-review
+work, not a left-out item.
 
 **Keep** (standing merge-gate) when a failure would be a regression an operator,
 agent, or security review would notice:
@@ -327,7 +329,7 @@ agent, or security review would notice:
   node is not in two jobs), Python 3.11 syntax, generated `commands.md` /
   `config.md` drift, help/schema loops must not spawn `bin/spa`
 
-**Do not keep** after the slice (branch-only TDD, delete before merge):
+**Do not keep** after the slice (branch-only TDD, delete before the slice commit):
 
 - Only plausible failure is reversing a completed change (`test_retired_*`,
   `*_is_gone`, Unreleased/ROADMAP checkbox locks)
@@ -351,7 +353,7 @@ agent, or security review would notice:
 - Catalog-by-name tests for one playbook when the generic catalog test and a
   live hook already cover it
 
-Retire/rename scaffolding is branch-only until merge; it is not a standing merge-gate test.
+Retire/rename scaffolding is branch-only until the slice commit; it is not a standing merge-gate test.
 
 A commit that fixes one line adds no standing test unless that line is public
 `spa` behavior, a standard, or a Python helper. If a branch grows more than a
@@ -374,7 +376,9 @@ steps until it passes an independent whole-change review:
    Python helper) or TDD-only. Default to TDD-only for any test that reads
    `ansible/**` YAML or template text, reads docs or another test file, or was
    added in a live follow-on fix; keep it only with a named public behavior or
-   standard. Delete TDD-only tests before asking to commit. A green suite alone is not proof that every requirement
+   standard. Delete TDD-only tests in the working tree during this step, before
+   any commit. Do not list that deletion as left-out and do not wait for the
+   user to confirm it. A green suite alone is not proof that every requirement
    exists.
 3. Have an independent reviewer inspect the complete diff for missing behavior,
    untested public behavior or standards, contradictory documentation, and
@@ -385,11 +389,13 @@ steps until it passes an independent whole-change review:
    was found, what was fixed, and what was left out. The report names the net
    change in test functions (added, deleted, merged)
    and lists **every** kept new test as `file::function — behavior or standard`.
-   A test that cannot be given that line is deleted. Discuss that
-   report with the user. Do not commit until the user confirms the left-out items.
-6. After the user confirms the left-out items, name one next step: ask whether
-   to commit. Do not open a pull request, merge, close the issue, or delete
-   branches unless asked. A request to fix a left-out item returns to step 4.
+   A test that cannot be given that line is already deleted (TDD-only). Left-out
+   items are only **defer** and **needs-user**. Discuss that report with the
+   user. Do not commit until the user confirms those remaining left-out items.
+6. After the user confirms the remaining left-out items, name one next step: ask
+   whether to commit. Do not open a pull request, merge, close the issue, or
+   delete branches unless asked. A request to fix a left-out item returns to
+   step 4.
 
 Saying the feature is complete does not replace that report. If the user
 already said the feature is complete, concluded, or ready to ship, still stop
@@ -422,14 +428,16 @@ At each gate the agent **stops**, names **one** next step, and waits. Completing
 | --- | --- | --- |
 | Plan ready | Do not edit production code | Accept the plan, then start a **new** Agent chat to implement. Do not implement here. |
 | Cursor injects "Implement the plan" in the same chat | Implement the slice only | After the required local gates: write the [feature completion review](#feature-completion-review) report. Do not commit. |
-| Tests green | Parent review report (what found / fixed / left out) | Confirm left-out items, then say whether to **commit**. |
+| Tests green | Parent review deletes TDD-only tests, then reports (what found / fixed / left out) | Confirm remaining left-out items (**defer** / **needs-user**), then say whether to **commit**. |
 | Commit authorized | Commit only what was authorized | Open a PR against the recorded base? |
 | PR open | Report the URL | Merge when CI is green? Do not merge, close the issue, or delete branches unless asked. |
 | Merge succeeded | Confirm the linked issue's scope is in the merge commit, then close it with a short note naming the PR and commit. | Delete the feature branch? Do not delete branches unless asked. |
 
 GitHub auto-closes a linked issue when the PR lands on `master` and the body has `Closes #N`. After merge succeeds, close it with a short note naming the PR and merge commit if it is still open.
 
-Complete the [feature completion review](#feature-completion-review), including the user's confirmation of what was left out, before asking whether to commit.
+Complete the [feature completion review](#feature-completion-review), including
+the user's confirmation of remaining left-out items (**defer** / **needs-user**),
+before asking whether to commit. TDD-only tests are already gone.
 
 When the user says the feature is complete, concluded, or ready to ship, that does not skip the review report. If that report has not been discussed, or the user has not confirmed what was left out, stop and have that discussion first.
 A completion request that arrived before the report is not that confirmation.
@@ -455,9 +463,10 @@ required `--durations` numbers; found / fixed / left out with labels; any plan
 stop condition.
 
 The parent's review of that report and the slice diff is
-[feature completion review](#feature-completion-review) step 3. The
-**fix-now** / **defer** / **needs-user** loop allows at most two fix rounds per
-slice.
+[feature completion review](#feature-completion-review) step 3. Before the
+per-slice commit, the parent deletes every TDD-only test; that is not a
+left-out item. The **fix-now** / **defer** / **needs-user** loop allows at most
+two fix rounds per slice.
 
 Push, PR, merge, ruleset changes, issue closing, and branch deletion always
 stop and ask.
@@ -466,6 +475,9 @@ After compaction, resume from branch commits and plan todo statuses rather than
 continuing a compacted orchestrator thread.
 
 ### Left-out decision guide
+
+Deleting TDD-only tests is required review work before the slice commit. It is
+not left-out and does not wait for user confirmation.
 
 Default to fixing small things now. A left-out item is **fix-now** when all of
 the following hold:

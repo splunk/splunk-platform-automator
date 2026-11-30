@@ -20,7 +20,7 @@ only (`validate`, `deploy --yes`, `run verification/...`, `destroy --yes`).
    export AWS_SECRET_ACCESS_KEY
    ```
 3. **SSH Key**: the key named in `tests/deployment/providers/aws.yml` (default `~/.ssh/aws_key.pem`)
-4. **Software Directory**: Enterprise and UF tarballs in `../Software/` (or `spa environment set --software-dir`). Clustered/D1 topologies need `Splunk_Enterprise.lic`. The ITSI topology also needs `Splunk_ITSI.lic` and Splunkbase env vars set.
+4. **Software Directory**: Enterprise and UF tarballs in `../Software/` (or `spa environment set --software-dir`). Clustered/D1 topologies need `Splunk_Enterprise.lic`. The ITSI topologies (`single_node_itsi` and the kitchen sink) also need `Splunk_ITSI.lic` and Splunkbase env vars set.
 5. Cluster passwords: `SPLUNK_IDXC_PASSWORD` and `SPLUNK_SHC_PASSWORD` (the harness copies `SPLUNK_ADMIN_PASSWORD` when those are unset)
 
 ## Directory Structure
@@ -32,6 +32,7 @@ tests/
 │   │   ├── single_node.yml
 │   │   ├── 2idx_sh_ds_hf_uf.yml
 │   │   ├── cm_2idxc_3shc_ds.yml
+│   │   ├── single_node_itsi.yml
 │   │   └── 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps.yml
 │   ├── providers/             # Cloud/lab knobs; no hosts. No committed ami_id.
 │   │   └── aws.yml
@@ -77,19 +78,19 @@ Each topology is composed (provider YAML + topology YAML + suite OS hook), then 
 | 9 | `test_09_verify_hec` | `spa run verification/verify_hec --yes` (playbook skips when no host has `hec:`) |
 | 10 | `test_10_verify_app_deployment` | `spa run verification/verify_app_deployment -- -e fail_on_mismatch=true` |
 | 11 | `test_11_wait_for_kvstore` | `spa run verification/wait_for_kvstore` (skip without `search_head`) |
-| 12 | `test_12_verify_es` | `spa run verification/verify_es -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: es`) |
-| 13 | `test_13_verify_itsi` | `spa run verification/verify_itsi -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: itsi`) |
+| 12 | `test_12_verify_itsi` | `spa run verification/verify_itsi -- -e fail_on_mismatch=true` (playbook exits 0 when no installed `premium_app: itsi`) |
+| 13 | `test_13_verify_es` | `spa run verification/verify_es -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: es`) |
 
 Teardown (fixture): `spa destroy --yes`.
 
-AWS suite topologies (29 hosts when run together):
+AWS suite topologies (29 hosts when run together). `single_node.yml` stays in `topologies/` for later opt-in (not in this suite):
 
 | id | Notes | Suite OS |
 |----|--------|----------|
-| `single_node` | S1, combined SH+IDX | Ubuntu |
 | `2idx_sh_ds_hf_uf` | D1 standalone indexers, SH+MC+LM, DS, HF, UF; extra UFs Ubuntu+RHEL | Amazon Linux |
 | `cm_2idxc_3shc_ds` | C3, integer RF/SF, no site | RHEL |
-| `2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps` | Kitchen sink, `idxc_rf: 2`, ITSI apps | RHEL |
+| `single_node_itsi` | S1 lab, SH+IDX+LM, `premium_app: itsi`, Java 21 | RHEL |
+| `2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps` | Kitchen sink, `idxc_rf: 2`, clustered ITSI on `shc1` | RHEL |
 
 CCM suite topologies (ES live path; 17 hosts when run together). Do not add these to `suites/aws.yml`. Default runner is serial (`-n 1`):
 
@@ -261,7 +262,7 @@ The umbrella runs suite files under `tests/deployment/suites/`. **AWS always run
 
 ### Run Specific Topology Only
 ```bash
-./tests/run_deployment_tests.sh -k "single_node"
+./tests/run_deployment_tests.sh -k "single_node_itsi"
 ```
 
 ### Run in Parallel (override workers)
@@ -309,7 +310,7 @@ Use `-k` with test names to run only specific steps:
 ./tests/run_deployment_tests.sh -k "test_01 or test_02"
 
 # Run tests 1-3 for a specific topology
-./tests/run_deployment_tests.sh -k "(test_01 or test_02 or test_03) and single_node"
+./tests/run_deployment_tests.sh -k "(test_01 or test_02 or test_03) and single_node_itsi"
 ```
 
 ### Combine Options
