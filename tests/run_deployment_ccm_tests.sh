@@ -6,12 +6,13 @@
 #   spa validate / spa deploy --yes / spa run verification/... / spa destroy --yes
 #
 # This script does not create CCM resources by itself; pytest live steps do.
-# Slice 7 is the live-run owner. Default -n 1 so stages run one at a time.
+# Default -n is the suite topology count (three today, one worker per topology).
+# Pass -n 1 for serial (debug / quota).
 #
 # Usage:
-#   ./run_deployment_ccm_tests.sh                      # -n 1 --dist=loadgroup
+#   ./run_deployment_ccm_tests.sh                      # -n <topology count> --dist=loadgroup
 #   ./run_deployment_ccm_tests.sh -k single_node_es    # one topology
-#   ./run_deployment_ccm_tests.sh -n 1                 # explicit worker count
+#   ./run_deployment_ccm_tests.sh -n 1                 # serial
 #   ./run_deployment_ccm_tests.sh -s                   # show spa stdout
 # ==============================================================================
 
@@ -30,33 +31,15 @@ if [[ -z "${CCM_TOKEN:-}" ]]; then
     echo "Set CCM_TOKEN before running CCM live tests."
 fi
 
+source "$SCRIPT_DIR/run_deployment_common.sh"
 # Pass -- so pytest -k args are not inherited as pip package specs.
 source "$SCRIPT_DIR/run_venv.sh" --
 
-PYTEST_ARGS=()
-HAS_PARALLEL=false
-HAS_DIST=false
-for arg in "$@"; do
-    PYTEST_ARGS+=("$arg")
-    if [[ "$arg" == "-n" ]] || [[ "$arg" =~ ^-n[0-9]+ ]]; then
-        HAS_PARALLEL=true
-    fi
-    if [[ "$arg" == "--dist" ]] || [[ "$arg" == --dist=* ]]; then
-        HAS_DIST=true
-    fi
-done
-
-if [[ "$HAS_PARALLEL" == false ]]; then
-    PYTEST_ARGS+=("-n" "1")
-    HAS_PARALLEL=true
-    echo -e "${YELLOW}Default parallel: -n 1 (CCM stages run one at a time)${NC}"
-fi
-if [[ "$HAS_PARALLEL" == true && "$HAS_DIST" == false ]]; then
-    PYTEST_ARGS+=("--dist=loadgroup")
-    echo -e "${YELLOW}Parallel mode: each topology stays on one worker (loadgroup)${NC}"
-fi
+parse_worker_args "$@"
+PYTEST_ARGS=("$@")
+apply_suite_worker_defaults ccm
 
 echo -e "${GREEN}Running CCM suite...${NC}"
-pytest -m aws tests/test_deployment.py --deployment-suite ccm "${PYTEST_ARGS[@]}"
+SPA_TEST_SUITE=ccm pytest -m aws tests/test_deployment.py --deployment-suite ccm "${PYTEST_ARGS[@]}"
 
 echo -e "${GREEN}=== CCM deployment suite complete ===${NC}"

@@ -28,6 +28,154 @@ os.environ["PYTHONPATH"] = _LIB + (
 _TESTS_DIR = Path(__file__).resolve().parent
 _DEPLOYMENT_ROOT = _TESTS_DIR / "deployment"
 
+_FAILED_RUNLOG_STATUSES = ("failed", "unreachable")
+_FAILED_RUNLOG_KINDS = ("host_result", "phase_end")
+_RUNLOG_MSG_LIMIT = 800
+
+
+def failure_archive_root(project_root) -> Path:
+    return Path(project_root) / "tests" / ".deployment_failures"
+
+
+def failure_archive_dir(project_root, topology_id, env_id) -> Path:
+    return failure_archive_root(project_root) / f"{topology_id}_{env_id}"
+
+
+def iter_failed_runlog_lines(logs_dir: Path, limit: int = 50):
+    """Yield redacted host/task/msg lines for failed or unreachable jsonl events."""
+    from spa.runlog import redact
+
+    if not logs_dir or not logs_dir.is_dir():
+        return
+    yielded = 0
+    for path in sorted(logs_dir.glob("*.jsonl")):
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("status") not in _FAILED_RUNLOG_STATUSES:
+                continue
+            if event.get("kind") not in _FAILED_RUNLOG_KINDS:
+                continue
+            task = event.get("task") or event.get("phase_title") or event.get("kind")
+            host = event.get("host") or ""
+            msg = str(event.get("msg") or event.get("text") or "")[:_RUNLOG_MSG_LIMIT]
+            text = redact(f"{path.name} {event.get('status')} {host} {task}: {msg}")
+            yield text
+            yielded += 1
+            if yielded >= limit:
+                return
+
+
+def _copy_env_logs_and_config(dest: Path, env_dir) -> None:
+    if not env_dir:
+        return
+    env_path = Path(env_dir)
+    logs = env_path / "logs"
+    if logs.is_dir():
+        shutil.copytree(logs, dest / "logs", dirs_exist_ok=True)
+    config = env_path / "config" / "splunk_config.yml"
+    if config.is_file():
+        config_dest = dest / "config"
+        config_dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(config, config_dest / "splunk_config.yml")
+
+
+def rebuild_failure_summary(dest: Path, topology_id, env_id) -> None:
+    commands = []
+    spa_output = dest / "spa_output.txt"
+    if spa_output.is_file():
+        for line in spa_output.read_text(encoding="utf-8").splitlines():
+            if line.startswith("=== spa ") and line.endswith(" ==="):
+                commands.append(line[4:-4].strip())
+    parts = [
+        f"topology_id: {topology_id}",
+        f"env_id: {env_id}",
+        "failed commands:",
+    ]
+    if commands:
+        parts.extend(f"  {item}" for item in commands)
+    else:
+        parts.append("  (none recorded)")
+    parts.append("failed tasks:")
+    task_lines = list(iter_failed_runlog_lines(dest / "logs"))
+    if task_lines:
+        parts.extend(f"  {item}" for item in task_lines)
+    else:
+        parts.append("  (none recorded)")
+    from spa.runlog import redact
+
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / "summary.txt").write_text(redact("\n".join(parts) + "\n"), encoding="utf-8")
+
+
+def archive_failed_run(project_root, topology_id, env_id, env_dir, args, result) -> Path:
+    from spa.runlog import redact
+
+    dest = failure_archive_dir(project_root, topology_id, env_id)
+    dest.mkdir(parents=True, exist_ok=True)
+    header = f"=== spa {' '.join(args)} (exit {result.returncode}) ===\n"
+    chunks = [header]
+    if result.stdout:
+        chunks.append(result.stdout if result.stdout.endswith("\n") else result.stdout + "\n")
+    if result.stderr:
+        chunks.append(result.stderr if result.stderr.endswith("\n") else result.stderr + "\n")
+    section = redact("".join(chunks))
+    if not section.endswith("\n"):
+        section += "\n"
+    spa_output = dest / "spa_output.txt"
+    with spa_output.open("a", encoding="utf-8") as handle:
+        if spa_output.stat().st_size:
+            handle.write("\n")
+        handle.write(section)
+    _copy_env_logs_and_config(dest, env_dir)
+    rebuild_failure_summary(dest, topology_id, env_id)
+    return dest
+
+
+def refresh_failure_archive(project_root, topology_id, env_id, env_dir) -> Path:
+    dest = failure_archive_dir(project_root, topology_id, env_id)
+    dest.mkdir(parents=True, exist_ok=True)
+    _copy_env_logs_and_config(dest, env_dir)
+    rebuild_failure_summary(dest, topology_id, env_id)
+    return dest
+
+
+def workspace_is_green(manager, request) -> bool:
+    if isinstance(manager, LocalWorkspaceManager):
+        return False
+    if getattr(manager, "_spa_failed", False) or getattr(manager, "_keep_workspace", False):
+        return False
+    node = getattr(request, "node", None)
+    store = getattr(node, "_previousfailed_by_key", None) or {}
+    if store.get(getattr(manager, "topology_id", None)) is not None:
+        return False
+    return True
+
+
+def prune_stale_archives(manager, request) -> int:
+    if not workspace_is_green(manager, request):
+        return 0
+    root = failure_archive_root(manager.project_root)
+    if not root.is_dir():
+        return 0
+    prefix = f"{manager.topology_id}_"
+    removed = 0
+    for path in list(root.iterdir()):
+        if path.is_dir() and path.name.startswith(prefix):
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+    if removed:
+        print(
+            f"[TEARDOWN] Removed {removed} stale failure archive(s) for {manager.topology_id}"
+        )
+    return removed
+
 
 def pytest_generate_tests(metafunc):
     """Parametrize live tests from --deployment-suite (not tests/configs/*.yml)."""
@@ -82,6 +230,7 @@ class WorkspaceManager:
         self.is_splunk_configured = False
         self.is_apps_deployed = False
         self._keep_workspace = False
+        self._spa_failed = False
 
     def setup(self) -> dict:
         self._workspace_root = tempfile.mkdtemp(
@@ -195,6 +344,7 @@ class WorkspaceManager:
             env=self.get_spa_env(),
         )
         if result.returncode != 0:
+            self._spa_failed = True
             logs = os.path.join(self.env_dir, "logs")
             print(f"\n--- spa {' '.join(args)} FAILED (exit {result.returncode}) ---")
             print(f"Run log directory: {logs}")
@@ -207,48 +357,20 @@ class WorkspaceManager:
         return result
 
     def _archive_failed_run(self, args: list, result: subprocess.CompletedProcess) -> None:
-        dest = (
-            Path(self.project_root)
-            / "tests"
-            / ".deployment_failures"
-            / f"{self.topology_id}_{self.splunk_env_id}_{args[0]}"
+        dest = archive_failed_run(
+            self.project_root,
+            self.topology_id,
+            self.splunk_env_id,
+            self.env_dir,
+            args,
+            result,
         )
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "stdout.txt").write_text(result.stdout or "", encoding="utf-8")
-        (dest / "stderr.txt").write_text(result.stderr or "", encoding="utf-8")
-        logs = Path(self.env_dir) / "logs" if self.env_dir else None
-        if logs and logs.is_dir():
-            shutil.copytree(logs, dest / "logs", dirs_exist_ok=True)
-        print(f"[TEST] Archived failure output: {dest}")
+        print(f"[TEST] Failure summary: {dest / 'summary.txt'}")
 
     def _print_failed_runlog(self) -> None:
         logs = Path(self.env_dir) / "logs" if self.env_dir else None
-        if not logs or not logs.is_dir():
-            return
-        printed = 0
-        for path in sorted(logs.glob("*.jsonl")):
-            try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except OSError:
-                continue
-            for line in lines:
-                try:
-                    event = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                status = event.get("status")
-                kind = event.get("kind")
-                if status not in ("failed", "unreachable"):
-                    continue
-                if kind not in ("host_result", "phase_end"):
-                    continue
-                task = event.get("task") or event.get("phase_title") or kind
-                host = event.get("host") or ""
-                msg = str(event.get("msg") or event.get("text") or "")[:800]
-                print(f"[RUNLOG] {path.name} {status} {host} {task}: {msg}")
-                printed += 1
-                if printed >= 20:
-                    return
+        for text in iter_failed_runlog_lines(logs, limit=20):
+            print(f"[RUNLOG] {text}")
 
     def destroy_infrastructure(self):
         if not self.is_provisioned:
@@ -376,14 +498,33 @@ def pytest_addoption(parser):
     )
 
 
-def _ensure_local_test_env() -> None:
-    """Writable per-worker ansible tmp so xdist workers do not share files."""
-    from pathlib import Path
+def _live_suite_for_ansible_tmp(config):
+    """Suite id for ansible tmp isolation; local (non-aws) runs keep the old layout."""
+    suite = os.environ.get("SPA_TEST_SUITE")
+    if suite:
+        return suite
+    if config is None:
+        return None
+    from spa_testutil import selects_local_tests
 
+    markexpr = (config.option.markexpr or "").strip()
+    if not markexpr or selects_local_tests(markexpr):
+        return None
+    if "aws" not in markexpr:
+        return None
+    return config.getoption("--deployment-suite") or "aws"
+
+
+def _ensure_local_test_env(config=None) -> None:
+    """Writable per-worker ansible tmp so xdist workers do not share files."""
     from spa_testutil import worker_local_dir
 
     tests_dir = Path(os.path.dirname(os.path.abspath(__file__)))
-    ansible_tmp = worker_local_dir(tests_dir / ".ansible_tmp")
+    base = tests_dir / ".ansible_tmp"
+    suite = _live_suite_for_ansible_tmp(config)
+    if suite:
+        base = base / suite
+    ansible_tmp = worker_local_dir(base)
     ansible_tmp.mkdir(parents=True, exist_ok=True)
     os.environ["ANSIBLE_LOCAL_TMP"] = str(ansible_tmp)
     os.environ["ANSIBLE_LOCAL_TEMP"] = str(ansible_tmp)
@@ -397,7 +538,7 @@ def pytest_configure(config):
     if markexpr and selects_local_tests(markexpr):
         for name in INHERITED_PATH_VARS:
             os.environ.pop(name, None)
-    _ensure_local_test_env()
+    _ensure_local_test_env(config)
 
 
 @pytest.fixture(autouse=True)
@@ -467,7 +608,16 @@ def workspace_manager(request, worker_id, topology_id):
     manager.setup()
     _workspaces[topology_id] = manager
     yield manager
+    if getattr(manager, "_spa_failed", False):
+        dest = refresh_failure_archive(
+            manager.project_root,
+            manager.topology_id,
+            manager.splunk_env_id,
+            manager.env_dir,
+        )
+        print(f"[TEST] Failure summary: {dest / 'summary.txt'}")
     manager.destroy_infrastructure()
+    prune_stale_archives(manager, request)
     manager.cleanup()
     _workspaces.pop(topology_id, None)
 
@@ -490,6 +640,14 @@ def get_workspace_for_config(topology_id: str) -> WorkspaceManager:
 # See https://docs.pytest.org/en/latest/example/simple.html#incremental-testing-test-steps
 # ============================================================================
 
+def _incremental_param_key(item):
+    """Isolate incremental fail-fast per live topology_id (class parent is shared)."""
+    callspec = getattr(item, "callspec", None)
+    if callspec is None:
+        return None
+    return callspec.params.get("topology_id")
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     """Mark subsequent tests as xfail if a previous incremental test failed."""
@@ -498,7 +656,11 @@ def pytest_runtest_makereport(item, call):
     
     if "incremental" in item.keywords:
         if rep.when == "call" and rep.failed:
-            item.parent._previousfailed = item
+            store = getattr(item.parent, "_previousfailed_by_key", None)
+            if store is None:
+                store = {}
+                item.parent._previousfailed_by_key = store
+            store[_incremental_param_key(item)] = item
 
 
 def pytest_runtest_setup(item):
@@ -508,7 +670,8 @@ def pytest_runtest_setup(item):
         if "always_run" in item.keywords:
             return
 
-        previousfailed = getattr(item.parent, "_previousfailed", None)
+        store = getattr(item.parent, "_previousfailed_by_key", None) or {}
+        previousfailed = store.get(_incremental_param_key(item))
         if previousfailed is not None:
             pytest.xfail(f"Previous test failed: {previousfailed.name}")
 
