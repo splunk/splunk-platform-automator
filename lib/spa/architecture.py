@@ -10,6 +10,18 @@ from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional,
 
 from spa.hosts import allowed_role_names
 
+
+def _splunk_software_roles() -> set:
+    import sys
+
+    plugin = Path(__file__).resolve().parents[2] / "ansible" / "plugins" / "inventory"
+    if str(plugin) not in sys.path:
+        sys.path.insert(0, str(plugin))
+    from schema import SPLUNK_SOFTWARE_ROLES
+
+    return set(SPLUNK_SOFTWARE_ROLES)
+
+
 SUPPORTED_ARCHITECTURE_VERSION = 1
 ARCHITECTURE_KIND = "splunk.architecture"
 # Older architecture schema_version → callable(doc). Empty: no 0.4.0 migrator.
@@ -161,7 +173,7 @@ def occupied_names(hosts: Sequence[Mapping[str, Any]]) -> List[str]:
 
 def spa_role_for(sva_role: str) -> Optional[str]:
     mapped = SVA_TO_SPA_ROLE.get(sva_role)
-    if mapped and mapped in set(allowed_role_names()):
+    if mapped and mapped in _splunk_software_roles():
         return mapped
     return None
 
@@ -230,7 +242,7 @@ def parse_architecture(doc: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[str
         errors.append("deployment.roles must be a non-empty list")
         roles_in = []
     roles: List[Dict[str, Any]] = []
-    allowed = allowed_role_names()
+    allowed = [name for name in allowed_role_names() if name in _splunk_software_roles()]
     for index, row in enumerate(roles_in):
         if not isinstance(row, Mapping) or not row.get("role"):
             errors.append("deployment.roles[%s] needs role and count" % index)

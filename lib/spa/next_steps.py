@@ -6,7 +6,7 @@ import json
 import re
 import shlex
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence
 
 from spa.apps import CONTENT_LIBRARY_ID, ES_ID, ITSI_ID
 
@@ -54,16 +54,29 @@ def suggested_roles_for_app(app_id: Optional[int]) -> List[str]:
     return []
 
 
+def _splunk_software_roles() -> FrozenSet[str]:
+    import sys
+    from pathlib import Path
+
+    plugin = Path(__file__).resolve().parents[2] / "ansible" / "plugins" / "inventory"
+    if str(plugin) not in sys.path:
+        sys.path.insert(0, str(plugin))
+    from schema import SPLUNK_SOFTWARE_ROLES
+
+    return SPLUNK_SOFTWARE_ROLES
+
+
 def roles_on_hosts(config: Any) -> List[str]:
     if not isinstance(config, Mapping):
         return []
+    software = _splunk_software_roles()
     seen = []
     for host in config.get("splunk_hosts") or []:
         if not isinstance(host, Mapping):
             continue
         for role in host.get("roles") or []:
             name = str(role).strip()
-            if name and name not in seen:
+            if name and name in software and name not in seen:
                 seen.append(name)
     return seen
 

@@ -217,6 +217,8 @@ def test_unmapped_architecture_role_is_an_error():
     assert plan["ok"] is False
     assert any("kvstore_server" in error for error in plan["errors"])
     assert any("cluster_manager" in error for error in plan["errors"])
+    joined = " ".join(plan["errors"])
+    assert "ldap_server" not in joined
 
 
 def test_missing_kind_or_schema_version_is_an_error():

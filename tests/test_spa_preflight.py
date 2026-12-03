@@ -360,6 +360,19 @@ def test_host_with_no_roles_does_not_require_an_archive(tmp_path):
     assert check_controller_data(paths).ok is True
 
 
+def test_helper_only_host_does_not_require_an_archive(tmp_path):
+    software = _baseconfig_software(
+        tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")
+    )
+    paths = _paths(
+        tmp_path,
+        "splunk_hosts:\n  - name: ldap1\n    roles: [ldap_server]\n",
+        software=software,
+        baseconfig=software,
+    )
+    assert check_controller_data(paths).ok is True
+
+
 def test_required_archives_one_glob_per_distinct_combo():
     config = {
         "splunk_defaults": {"splunk_version": "10.1.0", "splunk_architecture": "amd64"},
@@ -371,11 +384,25 @@ def test_required_archives_one_glob_per_distinct_combo():
                 "roles": ["universal_forwarder"],
                 "splunk_architecture": "arm64",
             },
+            {"name": "ldap1", "roles": ["ldap_server"]},
         ],
     }
     assert required_splunk_archives(config) == (
         ("splunk", "10.1.0", "amd64"),
         ("splunkforwarder", "10.1.0", "arm64"),
+    )
+
+
+def test_required_archives_skips_non_software_roles():
+    config = {
+        "splunk_defaults": {"splunk_version": "10.1.0", "splunk_architecture": "amd64"},
+        "splunk_hosts": [
+            {"name": "ldap1", "roles": ["ldap_server"]},
+            {"name": "uf1", "roles": ["universal_forwarder"]},
+        ],
+    }
+    assert required_splunk_archives(config) == (
+        ("splunkforwarder", "10.1.0", "amd64"),
     )
 
 

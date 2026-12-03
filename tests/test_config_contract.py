@@ -904,7 +904,7 @@ class TestTransactionContract:
         path = _config(tmp_path)
         before = path.read_bytes()
         with pytest.raises(ConfigEditError, match="validation"):
-            config_set(path, PROJECT_ROOT, "splunk_hosts[name=sh].roles", "[]")
+            config_set(path, PROJECT_ROOT, "splunk_hosts[name=sh].roles", '["not_a_role"]')
         assert path.read_bytes() == before
         link = tmp_path / "config" / "linked.yml"
         link.symlink_to(path)
@@ -3996,3 +3996,17 @@ splunk_hosts: []
 """,
     )
     _assert_header_rejected(path, {"aws": marker})
+
+
+def test_roles_on_hosts_omits_helper_roles():
+    """App target_roles hints list Splunk software roles, not helper roles."""
+    from spa.next_steps import roles_on_hosts
+
+    assert roles_on_hosts(
+        {
+            "splunk_hosts": [
+                {"name": "idx1", "roles": ["indexer"]},
+                {"name": "ldap1", "roles": ["ldap_server"]},
+            ]
+        }
+    ) == ["indexer"]

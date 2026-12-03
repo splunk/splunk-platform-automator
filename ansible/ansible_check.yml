@@ -85,3 +85,4 @@
       ansible.builtin.include_role:
         name: splunk_common
         tasks_from: check_policykit.yml
+      when: "'splunk_software' in group_names"

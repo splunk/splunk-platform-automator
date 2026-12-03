@@ -11,7 +11,7 @@
 # remove the splunk installation
 
 - name: Remove the complete splunk installation
-  hosts: all
+  hosts: splunk_software
   become: true
   become_user: root
 

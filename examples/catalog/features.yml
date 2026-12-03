@@ -1452,12 +1452,11 @@ features:
     kind: setting
     when_to_use: >-
       The host list spa deploy uses. Each entry is one host (name), an
-      explicit list of names, or an iter range (prefix + 1..N + postfix). roles is required
-      (cluster_manager, indexer, search_head, deployer, universal_forwarder,
-      universal_forwarder_windows, heavy_forwarder, license_manager, and so on). Cluster
-      managers must set idxcluster; deployers must set shcluster. site is only for indexer,
-      search_head, or cluster_manager. Other catalog settings can override per host under
-      the same entry.
+      explicit list of names, or an iter range (prefix + 1..N + postfix). Omit roles when
+      the host has no Splunk software and no helper role; ldap_server does not install
+      Splunk. Cluster managers must set idxcluster; deployers must set shcluster. site is
+      only for indexer, search_head, or cluster_manager. Other catalog settings can
+      override per host under the same entry.
     keys:
       - splunk_hosts
       - "splunk_hosts[].name"

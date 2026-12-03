@@ -621,7 +621,7 @@ splunk_systemd: {}
 | `splunk_hosts[].os.ssh_keys` | list[string] | optional; default=[] | Per-host override of `os.ssh_keys`: Public key files on the Ansible controller, appended to the login user's authorized_keys. |
 | `splunk_hosts[].os.time_zone` | string | optional | Per-host override of `os.time_zone`: IANA time zone set on the guest. Default is the Ansible controller's zone. Omit the key to keep that. |
 | `splunk_hosts[].os.update_hosts_file` | boolean | optional; default=True | Per-host override of `os.update_hosts_file`: When true, write every lab host into /etc/hosts. |
-| `splunk_hosts[].roles` | list[enum] | optional; allowed=cluster_manager\|deployer\|deployment_server\|heavy_forwarder\|indexer\|license_manager\|monitoring_console\|search_head\|universal_forwarder\|universal_forwarder_windows | Splunk roles for this host. Each role at most once. Required unless the host is external. No default. Omit the key when an external host has no Splunk role. Windows UF is a schema role; VirtualBox Windows images are not a documented lab. |
+| `splunk_hosts[].roles` | list[enum] | optional; allowed=cluster_manager\|deployer\|deployment_server\|heavy_forwarder\|indexer\|license_manager\|monitoring_console\|search_head\|universal_forwarder\|universal_forwarder_windows\|ldap_server | Splunk software and helper roles for this host. Each role at most once. ldap_server does not install Splunk. No default. Omit the key when the host has no Splunk software and no helper role. Windows UF is a schema role; VirtualBox Windows images are not a documented lab. |
 | `splunk_hosts[].shcluster` | string | optional | Search head cluster name. Required when roles includes deployer. No default for other roles. Omit the key when the host is not in a search head cluster. Also associates search heads with that cluster. |
 | `splunk_hosts[].site` | string | optional; pattern=^site\d+$ | Multisite label such as site1. Allowed only for indexer, search_head, or cluster_manager. No default. Omit the key for a single-site lab. |
 | `splunk_hosts[].splunk_admin_password` | string | optional | Per-host override of splunk_defaults.splunk_admin_password. No default. Omit the key to inherit the global password. Use an env lookup when you set it. |
@@ -662,7 +662,7 @@ splunk_systemd: {}
 
 `splunk_hosts[].name`
 
-The host list spa deploy uses. Each entry is one host (name), an explicit list of names, or an iter range (prefix + 1..N + postfix). roles is required (cluster_manager, indexer, search_head, deployer, universal_forwarder, universal_forwarder_windows, heavy_forwarder, license_manager, and so on). Cluster managers must set idxcluster; deployers must set shcluster. site is only for indexer, search_head, or cluster_manager. Other catalog settings can override per host under the same entry.
+The host list spa deploy uses. Each entry is one host (name), an explicit list of names, or an iter range (prefix + 1..N + postfix). Omit roles when the host has no Splunk software and no helper role; ldap_server does not install Splunk. Cluster managers must set idxcluster; deployers must set shcluster. site is only for indexer, search_head, or cluster_manager. Other catalog settings can override per host under the same entry.
 
 ```yaml
 splunk_hosts:

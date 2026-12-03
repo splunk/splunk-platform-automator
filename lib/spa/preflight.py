@@ -8,7 +8,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from spa.paths import (
     DEFAULT_APPS_REL,
@@ -199,6 +199,16 @@ def guest_tarball_architecture(machine: str) -> str:
     return _GUEST_TARBALL_ARCH.get(str(machine or "").strip(), "")
 
 
+def _software_roles() -> FrozenSet[str]:
+    plugin = Path(__file__).resolve().parents[2] / "ansible" / "plugins" / "inventory"
+    plugin_dir = str(plugin)
+    if plugin_dir not in sys.path:
+        sys.path.insert(0, plugin_dir)
+    from schema import SPLUNK_SOFTWARE_ROLES
+
+    return SPLUNK_SOFTWARE_ROLES
+
+
 def _role_arch_type(role: str) -> Optional[str]:
     if not role:
         return None
@@ -206,7 +216,9 @@ def _role_arch_type(role: str) -> Optional[str]:
         return "splunkforwarder"
     if role == "universal_forwarder_windows":
         return "windowsforwarder"
-    return "splunk"
+    if role in _software_roles():
+        return "splunk"
+    return None
 
 
 def _named_environment(config: Dict[str, Any], host: Dict[str, Any]) -> Dict[str, Any]:

@@ -32,7 +32,24 @@ class AllowedRole(str, Enum):
     search_head = "search_head"
     universal_forwarder = "universal_forwarder"
     universal_forwarder_windows = "universal_forwarder_windows"
+    ldap_server = "ldap_server"
 
+
+SPLUNK_SOFTWARE_ROLES = frozenset(
+    {
+        AllowedRole.cluster_manager.value,
+        AllowedRole.deployer.value,
+        AllowedRole.deployment_server.value,
+        AllowedRole.heavy_forwarder.value,
+        AllowedRole.indexer.value,
+        AllowedRole.license_manager.value,
+        AllowedRole.monitoring_console.value,
+        AllowedRole.search_head.value,
+        AllowedRole.universal_forwarder.value,
+        AllowedRole.universal_forwarder_windows.value,
+    }
+)
+HELPER_ROLES = frozenset({AllowedRole.ldap_server.value})
 
 # Roles that are allowed to have a 'site' variable
 ROLES_WITH_SITE = {AllowedRole.indexer, AllowedRole.search_head, AllowedRole.cluster_manager}
@@ -803,7 +820,7 @@ class SplunkAppDeploymentConfig(BaseModel):
         """
         if not self.apps:
             return self
-        allowed_roles = {r.value for r in AllowedRole}
+        allowed_roles = set(SPLUNK_SOFTWARE_ROLES)
         for i, app in enumerate(self.apps):
             if not isinstance(app, dict):
                 raise ValueError(f"splunk_app_deployment.apps[{i}] must be a dictionary")
@@ -1543,10 +1560,10 @@ class SplunkHost(BaseModel):
         description="Generated hostnames from a numeric range. Each generated name is letters, digits, hyphens, and dots (for an FQDN); not underscores. Holds no value itself.",
     )
     
-    # Required for a managed host. External hosts may omit it.
+    # Missing or empty roles coerce to [] on every provider.
     roles: Optional[List[AllowedRole]] = Field(
         None,
-        description="Splunk roles for this host. Each role at most once. Required unless the host is external. No default. Omit the key when an external host has no Splunk role.",
+        description="Splunk software and helper roles for this host. Each role at most once. ldap_server does not install Splunk. No default. Omit the key when the host has no Splunk software and no helper role.",
     )
     
     # Optional settings
@@ -1687,7 +1704,7 @@ class SplunkHost(BaseModel):
 
     @model_validator(mode='after')
     def validate_external_connection(self) -> 'SplunkHost':
-        """External hosts use a name. SSH lives in inventory/hosts. Managed hosts still need roles."""
+        """External hosts use a name. SSH lives in inventory/hosts. Missing or empty roles coerce to []."""
         extra = dict(self.__pydantic_extra__ or {})
         rejected = bool(extra.pop("__spa_reject_password", False))
         if "__spa_reject_password" in (self.__pydantic_extra__ or {}):
@@ -1697,13 +1714,10 @@ class SplunkHost(BaseModel):
                 raise ValueError("external requires name, not list or iter")
             if rejected:
                 raise ValueError("passwords are not accepted")
-            if not self.roles:
-                self.roles = []
-            return self
-        if rejected:
+        elif rejected:
             raise ValueError("passwords are not accepted")
         if not self.roles:
-            raise ValueError("roles is required")
+            self.roles = []
         return self
 
     @field_validator("name")

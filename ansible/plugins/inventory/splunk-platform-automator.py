@@ -44,7 +44,12 @@ plugin_dir = os.path.dirname(os.path.abspath(__file__))
 if plugin_dir not in sys.path:
     sys.path.insert(0, plugin_dir)
 try:
-    from schema import validate_config, ConfigValidationError, AllowedRole
+    from schema import (
+        validate_config,
+        ConfigValidationError,
+        AllowedRole,
+        SPLUNK_SOFTWARE_ROLES,
+    )
 except ImportError as e:
     raise ImportError(
         "Schema validation requires pydantic. Install with: pip install pydantic>=2.4.0. "
@@ -317,6 +322,26 @@ class InventoryModule(BaseInventoryPlugin):
             #print("Adding var: ", var)
             self.inventory.set_variable(groupname, var, vardict[var])
 
+    def _add_role_groups(self, roles):
+        """Create role_* groups and the splunk_software union of Splunk software roles."""
+        allowed_roles = [r.value for r in AllowedRole]
+        for role in allowed_roles:
+            members = roles.get(role) or []
+            if not members:
+                continue
+            groupname = "role_" + role
+            self.inventory.add_group(groupname)
+            for hostname in members:
+                self.inventory.add_host(host=hostname, group=groupname)
+        self.inventory.add_group("splunk_software")
+        seen = set()
+        for role in SPLUNK_SOFTWARE_ROLES:
+            for hostname in roles.get(role) or []:
+                if hostname in seen:
+                    continue
+                seen.add(hostname)
+                self.inventory.add_host(host=hostname, group="splunk_software")
+
     def _populate(self):
         '''Populates the inventory with the hosts and groups and all the settings'''
         # Deal with the settings for the all group
@@ -507,6 +532,9 @@ class InventoryModule(BaseInventoryPlugin):
 
                 # Work through the given roles (validation handled by schema.py)
                 for role in splunkhost.get("roles") or []:
+                    if role not in SPLUNK_SOFTWARE_ROLES:
+                        roles[role].append(hostname)
+                        continue
                     # Check license file exists for license_manager role (runtime filesystem check)
                     # Note: The required splunk_license_file variable check is handled by schema.py
                     if role == "license_manager":
@@ -653,13 +681,7 @@ class InventoryModule(BaseInventoryPlugin):
                 splunk_architecture = versions_values['splunk_architecture']
                 self._check_splunk_archive(arch_type,splunk_architecture,splunk_version,directory)
 
-        # Add hosts to role_ ansible groups
-        for role in allowed_roles:
-            if len(roles[role]) > 0:
-                groupname = "role_" + role
-                self.inventory.add_group(groupname)
-                for hostname in roles[role]:
-                    self.inventory.add_host(host=hostname, group=groupname)
+        self._add_role_groups(roles)
 
         # Create output and search_peer groups
         for splunk_env, env_values in self.environments.items():

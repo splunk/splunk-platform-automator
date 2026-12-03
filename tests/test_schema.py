@@ -599,7 +599,7 @@ class TestValidConfigurations:
             "cluster_manager", "deployer", "deployment_server",
             "heavy_forwarder", "indexer", "license_manager",
             "monitoring_console", "search_head", "universal_forwarder",
-            "universal_forwarder_windows"
+            "universal_forwarder_windows", "ldap_server",
         ]
         hosts = []
         for i, role in enumerate(all_roles):
@@ -803,28 +803,37 @@ class TestInvalidConfigurations:
         assert "roles" in str(exc_info.value).lower() or "invalid_role" in str(exc_info.value).lower()
 
     def test_missing_roles(self):
-        """Test that host without roles raises error."""
+        """A host may omit roles; missing roles coerce to [] on every provider."""
         config = {
             "plugin": "splunk-platform-automator",
             "splunk_hosts": [
                 {"name": "idx1"}  # Missing roles
             ]
         }
-        with pytest.raises(ConfigValidationError) as exc_info:
-            validate_config(config)
-        assert "roles" in str(exc_info.value).lower()
+        result = validate_config(config)
+        assert result.splunk_hosts[0].roles == []
 
     def test_empty_roles(self):
-        """Test that empty roles list raises error."""
+        """An empty roles list coerces to [] and validates."""
         config = {
             "plugin": "splunk-platform-automator",
             "splunk_hosts": [
                 {"name": "idx1", "roles": []}
             ]
         }
-        with pytest.raises(ConfigValidationError) as exc_info:
-            validate_config(config)
-        assert "roles" in str(exc_info.value).lower()
+        result = validate_config(config)
+        assert result.splunk_hosts[0].roles == []
+
+    def test_helper_only_ldap_server_host_validates(self):
+        """A host with only ldap_server is valid; that role is not Splunk software."""
+        config = {
+            "plugin": "splunk-platform-automator",
+            "splunk_hosts": [
+                {"name": "ldap1", "roles": ["ldap_server"]}
+            ]
+        }
+        result = validate_config(config)
+        assert [role.value for role in result.splunk_hosts[0].roles] == ["ldap_server"]
 
     def test_host_with_no_identifier(self):
         """Test that host without name/list/iter raises error."""
@@ -2515,6 +2524,21 @@ class TestAppDeploymentConfig:
             validate_config(config)
         msg = str(exc_info.value).lower()
         assert "target_roles" in msg and "invalid" in msg
+
+    def test_app_target_roles_rejects_helper_role(self):
+        """Helper roles such as ldap_server do not receive Splunk apps."""
+        config = {
+            "plugin": "splunk-platform-automator",
+            "splunk_hosts": [{"name": "h1", "roles": ["indexer"]}],
+            "splunk_app_deployment": {
+                "apps": [{"name": "MyApp", "source": "local", "target_roles": ["ldap_server"]}]
+            },
+        }
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(config)
+        msg = str(exc_info.value).lower()
+        assert "target_roles" in msg
+        assert "ldap_server" in msg
 
     def test_app_deployment_target_invalid_value_raises(self):
         """deployment_target must be 'direct' or 'auto'."""
