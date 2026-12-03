@@ -4677,6 +4677,24 @@ class TestInstallRequiredPackages:
         )
         assert "spa config set os.install_required_packages false --yes" in msg
 
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(
+                self._config(
+                    hosts=[
+                        {
+                            "list": ["uf1", "uf2"],
+                            "roles": ["universal_forwarder"],
+                            "os": {"packages": ["acl", "sysstat"]},
+                        }
+                    ]
+                )
+            )
+        msg = str(exc_info.value)
+        assert "splunk_hosts[]" not in msg
+        assert "uf1, uf2" in msg
+        assert "spa config merge --file FILE.yml --yes" in msg
+        assert "spa config set os.install_required_packages false --yes" in msg
+
     def test_reserved_names_allowed_when_flag_off(self):
         result = validate_config(
             self._config(

@@ -509,7 +509,7 @@ class SplunkDefaultsConfig(BaseModel):
     )
     splunk_use_policykit: Optional[bool] = Field(
         None,
-        description="When true, require polkit so Ansible can become root. Default true. Omit the key to keep that.",
+        description="When true, Splunk systemd units use PolicyKit so the splunk user can start and stop the service. Default true. Omit the key to keep that.",
     )
     splunk_kv_store_engine_wiredtiger: Optional[bool] = Field(
         None,
@@ -3370,6 +3370,13 @@ class SplunkConfig(BaseModel):
             )
             if not host_flag:
                 continue
+            if host.list:
+                _raise_reserved_os_packages(
+                    "splunk_hosts entry for %s: os.packages" % ", ".join(host.list),
+                    host.os,
+                    fix="author that host entry with spa config merge --file FILE.yml --yes",
+                )
+                continue
             selector = _config_host_selector(host)
             _raise_reserved_os_packages("%s.os.packages" % selector, host.os)
         return self
@@ -3384,9 +3391,7 @@ def _install_required_packages_on(os_config: Optional[OsConfig]) -> bool:
 def _config_host_selector(host: SplunkHost) -> str:
     if host.name:
         return "splunk_hosts[name=%s]" % host.name
-    if host.iter is not None and host.iter.prefix:
-        return "splunk_hosts[iter.prefix=%s]" % host.iter.prefix
-    return "splunk_hosts[]"
+    return "splunk_hosts[iter.prefix=%s]" % host.iter.prefix
 
 
 def _quote_config_path(path: str) -> str:
@@ -3395,22 +3400,24 @@ def _quote_config_path(path: str) -> str:
     return path
 
 
-def _raise_reserved_os_packages(packages_path: str, os_config: Optional[OsConfig]) -> None:
+def _raise_reserved_os_packages(
+    packages_path: str, os_config: Optional[OsConfig], fix: Optional[str] = None
+) -> None:
     packages = list((os_config.packages if os_config is not None else None) or [])
     reserved = [name for name in packages if name in RESERVED_OS_PACKAGES]
     if not reserved:
         return
     remaining = [name for name in packages if name not in RESERVED_OS_PACKAGES]
-    raise ValueError(
-        "%s lists names SPA installs when os.install_required_packages is true: %s. "
-        "Remove them with spa config set %s '%s' --yes, "
-        "or spa config set os.install_required_packages false --yes."
-        % (
-            packages_path,
-            ", ".join(reserved),
+    if fix is None:
+        fix = "spa config set %s '%s' --yes" % (
             _quote_config_path(packages_path),
             json.dumps(remaining),
         )
+    raise ValueError(
+        "%s lists names SPA installs when os.install_required_packages is true: %s. "
+        "Remove them with %s, "
+        "or spa config set os.install_required_packages false --yes."
+        % (packages_path, ", ".join(reserved), fix)
     )
 
 

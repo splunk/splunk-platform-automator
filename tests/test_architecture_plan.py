@@ -79,8 +79,9 @@ def test_c3_example_plans_ok_and_scales_indexers():
     assert "apps.by_role" in plan["skipped"]
     assert plan.get("skipped_app_folders") == []
     assert "provider" in plan["remaining"]
-    for name in ("hardware", "os", "apps", "licenses"):
+    for name in ("hardware", "apps", "licenses"):
         assert name in plan["remaining"]
+    assert "os" not in plan["remaining"]
     assert "aws" not in plan["remaining"]
 
 
@@ -88,7 +89,7 @@ def test_remaining_questions_skips_settled_hardware_os_aws_apps_licenses():
     from spa.architecture import remaining_questions
 
     unset = remaining_questions(None, has_provider=True)
-    assert unset == ["hardware", "os", "apps", "licenses"]
+    assert unset == ["hardware", "apps", "licenses"]
     assert remaining_questions(None, has_provider=False)[0] == "provider"
 
     aws = {
@@ -111,7 +112,6 @@ def test_remaining_questions_skips_settled_hardware_os_aws_apps_licenses():
     aws_only = {"terraform": {"aws": {"region": "eu-central-1", "ami_id": "ami-0123456789abcdef0"}}}
     assert remaining_questions(aws_only, has_provider=True) == [
         "hardware",
-        "os",
         "aws",
         "apps",
         "licenses",
@@ -142,8 +142,16 @@ def test_remaining_os_is_aws_only_and_per_host_values_settle():
 
     per_host["splunk_hosts"][1] = hosts[1]
     remaining = remaining_questions(per_host, has_provider=True)
-    assert "os" in remaining
+    assert "os" not in remaining
     assert "aws" in remaining
+
+    per_host["os"] = {"install_required_packages": False}
+    remaining = remaining_questions(per_host, has_provider=True)
+    assert "os" in remaining
+
+    per_host["os"]["packages"] = ["sysstat"]
+    remaining = remaining_questions(per_host, has_provider=True)
+    assert "os" not in remaining
 
 
 def test_remaining_next_follows_real_remaining_gaps():
@@ -452,11 +460,12 @@ def test_agent_init_architecture_attaches_remaining_next(tmp_path):
     payload = json.loads(result.stdout)
     data = payload["data"]
     assert data["remaining"] == data["architecture"]["remaining"]
-    assert data["remaining"][:4] == ["os", "aws", "apps", "licenses"]
+    assert data["remaining"][:3] == ["aws", "apps", "licenses"]
+    assert "os" not in data["remaining"]
     assert "license_manager" in data["remaining"]
     assert "hardware" not in data["remaining"]
     ids = [row["id"] for row in data["next"]]
-    assert ids[:5] == ["os", "aws.region", "aws", "apps.search", "licenses.list"]
+    assert ids[:4] == ["aws.region", "aws", "apps.search", "licenses.list"]
     assert "license_manager.placement" in ids
     aws = next(row for row in data["next"] if row["id"] == "aws")
     assert aws["command"] == "spa --agent provider aws latest-ami"

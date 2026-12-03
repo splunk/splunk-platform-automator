@@ -638,7 +638,6 @@ def test_omit_default_is_a_payload_field():
     assert "default" not in by_path["splunk_hosts[].iter.prefix"]
     assert "default" not in by_path["splunk_defaults.splunk_admin_password"]
     assert "default" not in by_path["terraform.aws.ssh_private_key_file"]
-
     shown = json.loads(
         run_spa(["--json", "config", "explain", "splunk_defaults.splunk_env_name"]).stdout
     )

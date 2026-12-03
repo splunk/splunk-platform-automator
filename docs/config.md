@@ -306,7 +306,7 @@ splunk_hosts:
 | `splunk_defaults.splunk_ssl.web.config` | map[string, any] | optional | Extra conf keys for Splunk Web. Default points at Splunk's generated certificate paths. Omit the key to keep that. |
 | `splunk_defaults.splunk_ssl.web.enable` | boolean | optional; default=False | When true, turn on TLS for Splunk Web. |
 | `splunk_defaults.splunk_ssl.web.own_certs` | boolean | optional; default=False | When true, use certificate files you provide for Splunk Web instead of Splunk's generated certs. When true, provide host-matching web certificate files under auth; verify expiration, key strength, signature algorithm, and trust. Web private-key basename must match the inventory hostname (cm -> cm.pem). |
-| `splunk_defaults.splunk_use_policykit` | boolean | optional; default=True | When true, require polkit so Ansible can become root. |
+| `splunk_defaults.splunk_use_policykit` | boolean | optional; default=True | When true, Splunk systemd units use PolicyKit so the splunk user can start and stop the service. |
 | `splunk_defaults.splunk_user` | string | optional; default='splunk' | OS account that runs Splunk. |
 | `splunk_defaults.splunk_version` | string | optional; default='latest'; pattern=^(latest\|\d+(\.\d+)*)$ | Installer tarball version under Software: latest or a dotted version. |
 | `splunk_defaults.splunk_volume_defaults` | object | optional | Path and size defaults applied to indexer volumes. Holds no value itself. |

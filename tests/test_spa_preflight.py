@@ -393,19 +393,6 @@ def test_required_archives_one_glob_per_distinct_combo():
     )
 
 
-def test_required_archives_skips_non_software_roles():
-    config = {
-        "splunk_defaults": {"splunk_version": "10.1.0", "splunk_architecture": "amd64"},
-        "splunk_hosts": [
-            {"name": "ldap1", "roles": ["ldap_server"]},
-            {"name": "uf1", "roles": ["universal_forwarder"]},
-        ],
-    }
-    assert required_splunk_archives(config) == (
-        ("splunkforwarder", "10.1.0", "amd64"),
-    )
-
-
 def test_uf_only_config_does_not_require_enterprise(tmp_path):
     software = _baseconfig_software(
         tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")

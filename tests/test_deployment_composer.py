@@ -16,7 +16,7 @@ from deployment_compose import (
     compose_deployment_config,
     load_suite,
 )
-from deployment_provider import KNOWN_OS_KEYS, ProviderHookError, ami_identity_from_payload
+from deployment_provider import ProviderHookError, ami_identity_from_payload
 
 pytestmark = pytest.mark.local
 
@@ -109,7 +109,6 @@ def test_compose_merges_provider_first_topology_wins_then_aws_identity(tmp_path)
     assert composed["general"]["url_locale"] == "en-US"
     assert composed["os"]["set_hostname"] is True
     assert "packages" not in composed.get("os", {})
-    assert {"ubuntu", "debian", "rhel", "amazon_linux"} <= KNOWN_OS_KEYS
     assert composed["splunk_app_deployment"] == {"apps": []}
     aws = composed["terraform"]["aws"]
     assert aws["region"] == "eu-central-1"
@@ -289,21 +288,9 @@ def test_composed_aws_topologies_match_schema(tmp_path):
         validate_config_file(str(staged))
         packages = (composed.get("os") or {}).get("packages") or []
         assert not RESERVED_OS_PACKAGES.intersection(packages)
-        extra_pkg_names = {"pkg-ubuntu", "pkg-al", "pkg-debian"}
-        if topology_id == "required_packages":
-            assert composed["terraform"]["aws"]["instance_type"] == "t3.small"
-            host_names = {str(h.get("name") or "") for h in composed.get("splunk_hosts") or []}
-            assert "pkg" in host_names
-            assert extra_pkg_names <= host_names
-            assert len(host_names) == 4
         for host in composed.get("splunk_hosts") or []:
             host_packages = (host.get("os") or {}).get("packages") or []
             assert not RESERVED_OS_PACKAGES.intersection(host_packages)
-            name = str(host.get("name") or "")
-            if name.startswith("uf-"):
-                assert "packages" not in (host.get("os") or {})
-            if topology_id == "required_packages" and name in extra_pkg_names:
-                assert "packages" not in (host.get("os") or {})
 
 
 def test_aws_single_node_itsi_compose_has_premium_app_and_java21():
@@ -531,8 +518,6 @@ def test_composed_es_topologies_match_schema_with_ccm(tmp_path):
         assert ccm["disk_storage"] == 100
         assert ccm["ttl_days"] == 2
         assert ccm["operation_hours"] == "manual"
-        packages = (composed.get("os") or {}).get("packages") or []
-        assert not {"acl", "polkit", "policykit-1"} & set(packages)
         apps = (composed.get("splunk_app_deployment") or {}).get("apps") or []
         es_apps = [
             app

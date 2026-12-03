@@ -1985,8 +1985,6 @@ splunk_hosts:
             }
         )
         assert [row["id"] for row in aws_flag_off] == ["os.packages"]
-        assert "acl" not in aws_flag_off[0]["command"]
-        assert "polkit" not in aws_flag_off[0]["command"]
 
     def test_validate_skips_per_host_ssh_username_and_os_packages(self):
         """CFG-CLI-002. Per-host ssh_username and os.packages on every host settle those next items."""

@@ -8,19 +8,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, Optional, Sequence, Tuple
 
-from spa.hosts import allowed_role_names
-
-
-def _splunk_software_roles() -> set:
-    import sys
-
-    plugin = Path(__file__).resolve().parents[2] / "ansible" / "plugins" / "inventory"
-    if str(plugin) not in sys.path:
-        sys.path.insert(0, str(plugin))
-    from schema import SPLUNK_SOFTWARE_ROLES
-
-    return set(SPLUNK_SOFTWARE_ROLES)
-
+from spa.hosts import splunk_software_role_names
 
 SUPPORTED_ARCHITECTURE_VERSION = 1
 ARCHITECTURE_KIND = "splunk.architecture"
@@ -173,7 +161,7 @@ def occupied_names(hosts: Sequence[Mapping[str, Any]]) -> List[str]:
 
 def spa_role_for(sva_role: str) -> Optional[str]:
     mapped = SVA_TO_SPA_ROLE.get(sva_role)
-    if mapped and mapped in _splunk_software_roles():
+    if mapped and mapped in set(splunk_software_role_names()):
         return mapped
     return None
 
@@ -242,7 +230,7 @@ def parse_architecture(doc: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[str
         errors.append("deployment.roles must be a non-empty list")
         roles_in = []
     roles: List[Dict[str, Any]] = []
-    allowed = [name for name in allowed_role_names() if name in _splunk_software_roles()]
+    allowed = splunk_software_role_names()
     for index, row in enumerate(roles_in):
         if not isinstance(row, Mapping) or not row.get("role"):
             errors.append("deployment.roles[%s] needs role and count" % index)
@@ -464,8 +452,17 @@ def _non_aws_provider(config: Optional[Mapping[str, Any]]) -> bool:
     return any(key in config for key in ("virtualbox", "ccm", "external"))
 
 
+def _os_install_required_on(config: Optional[Mapping[str, Any]]) -> bool:
+    flag = _mapping_at(config, "os").get("install_required_packages")
+    if flag is None:
+        return True
+    return bool(flag)
+
+
 def _os_settled(config: Optional[Mapping[str, Any]]) -> bool:
     if _non_aws_provider(config):
+        return True
+    if _os_install_required_on(config):
         return True
     if _mapping_at(config, "os").get("packages"):
         return True
