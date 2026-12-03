@@ -8,3 +8,12 @@ topologies:
     os: rhel
   - id: cm_2idxc_sh_3shc_es_ds
     os: rhel
+  - id: required_packages_rhel
+    topology: required_packages
+    os: rhel
+  - id: required_packages_ubuntu
+    topology: required_packages
+    os: ubuntu
+  - id: required_packages_amazon_linux
+    topology: required_packages
+    os: amazon_linux

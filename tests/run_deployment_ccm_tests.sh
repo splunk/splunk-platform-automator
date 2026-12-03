@@ -1,12 +1,12 @@
 #!/bin/bash
 # ==============================================================================
-# Run the CCM live deployment suite (ES topologies)
+# Run the CCM live deployment suite (ES topologies plus guest-package UFs)
 # ==============================================================================
 # Composes tests/deployment topologies with providers/ccm.yml, then:
 #   spa validate / spa deploy --yes / spa run verification/... / spa destroy --yes
 #
 # This script does not create CCM resources by itself; pytest live steps do.
-# Default -n is the suite topology count (three today, one worker per topology).
+# Default -n is the suite topology count (one worker per topology).
 # Pass -n 1 for serial (debug / quota).
 #
 # Usage:

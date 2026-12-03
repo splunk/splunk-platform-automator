@@ -1,6 +1,7 @@
 ---
 # Provider-free live topology. UF-only proof for guest required packages.
-# One UF here; extra OS UFs come from the suite. AWS suite: RHEL, t3.small.
+# One UF here; extra OS UFs come from the AWS suite. CCM reuses this file
+# once per OS family (suite topology: alias). AWS suite: RHEL, t3.small.
 # No clusters, apps, or licenses. Deploy fails if acl or PolicyKit is missing.
 
 os:
@@ -24,6 +25,6 @@ splunk_defaults:
       enable: true
 
 splunk_hosts:
-  - name: pkg-rhel
+  - name: pkg
     roles:
       - universal_forwarder

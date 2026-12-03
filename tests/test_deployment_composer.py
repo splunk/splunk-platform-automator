@@ -228,6 +228,43 @@ def test_suite_instance_type_aws_writes_omit_leaves_default_ccm_rejects(tmp_path
         )
 
 
+def test_suite_topology_alias_loads_named_yaml(tmp_path):
+    tests_root = _write_layout(tmp_path)
+    suites = tests_root / "deployment" / "suites" / "aws.yml"
+    data = yaml.safe_load(suites.read_text(encoding="utf-8"))
+    data["topologies"].append(
+        {"id": "lab_rhel", "topology": "lab", "os": "rhel"}
+    )
+    suites.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    composed = compose_deployment_config(
+        tests_root,
+        suite_id="aws",
+        topology_id="lab_rhel",
+        ami_resolver=_ami_resolver,
+    )
+    aws = composed["terraform"]["aws"]
+    assert aws["ami_id"] == MOCK_AMIS["rhel"]["ami_id"]
+    assert aws["ssh_username"] == MOCK_AMIS["rhel"]["suggested_ssh_username"]
+    names = [host["name"] for host in composed["splunk_hosts"]]
+    assert names == ["shidx", "uf"]
+
+
+def test_suite_topology_alias_rejects_nested_path(tmp_path):
+    tests_root = _write_layout(tmp_path)
+    suites = tests_root / "deployment" / "suites" / "aws.yml"
+    data = yaml.safe_load(suites.read_text(encoding="utf-8"))
+    data["topologies"][0]["topology"] = "../providers/aws"
+    suites.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ComposeError, match="invalid topology"):
+        compose_deployment_config(
+            tests_root,
+            suite_id="aws",
+            topology_id="lab",
+            ami_resolver=_ami_resolver,
+        )
+
+
 def test_composed_aws_topologies_match_schema(tmp_path):
     plugin_dir = str(PROJECT_ROOT / "ansible" / "plugins" / "inventory")
     if plugin_dir not in sys.path:
@@ -256,7 +293,9 @@ def test_composed_aws_topologies_match_schema(tmp_path):
         if topology_id == "required_packages":
             assert composed["terraform"]["aws"]["instance_type"] == "t3.small"
             host_names = {str(h.get("name") or "") for h in composed.get("splunk_hosts") or []}
+            assert "pkg" in host_names
             assert extra_pkg_names <= host_names
+            assert len(host_names) == 4
         for host in composed.get("splunk_hosts") or []:
             host_packages = (host.get("os") or {}).get("packages") or []
             assert not RESERVED_OS_PACKAGES.intersection(host_packages)
@@ -417,6 +456,13 @@ ES_TOPOLOGY_IDS = (
     "cm_2idxc_sh_3shc_es_ds",
 )
 
+PKG_CCM_ROWS = (
+    ("required_packages_rhel", "rhel", "rhel_9"),
+    ("required_packages_ubuntu", "ubuntu", "ubuntu_24.04"),
+    ("required_packages_amazon_linux", "amazon_linux", "amazon_linux_2023"),
+)
+PKG_CCM_IDS = tuple(row[0] for row in PKG_CCM_ROWS)
+
 MOCK_CCM_OS = (
     "amazon_linux_2",
     "ubuntu_24.04",
@@ -439,11 +485,18 @@ def test_ccm_suite_file_lists_es_topologies():
     assert suite["provider"] == "ccm"
     assert suite["pytest_mark"] == "aws"
     ids = [row["id"] for row in suite["topologies"]]
-    assert ids == list(ES_TOPOLOGY_IDS)
+    assert ids == list(ES_TOPOLOGY_IDS) + list(PKG_CCM_IDS)
     by_id = {row["id"]: row for row in suite["topologies"]}
     for topology_id in ES_TOPOLOGY_IDS:
         assert by_id[topology_id]["os"] == "rhel"
         assert "extra_ufs" not in by_id[topology_id]
+        assert "topology" not in by_id[topology_id]
+    for topology_id, os_key, _os_id in PKG_CCM_ROWS:
+        row = by_id[topology_id]
+        assert row["os"] == os_key
+        assert row["topology"] == "required_packages"
+        assert "extra_ufs" not in row
+        assert "instance_type" not in row
 
 
 def test_ccm_hook_is_registered_and_os_family_matches_survey_ids():
@@ -516,6 +569,36 @@ def test_composed_es_topologies_match_schema_with_ccm(tmp_path):
         validate_config_file(str(staged))
         packages = (composed.get("os") or {}).get("packages") or []
         assert not RESERVED_OS_PACKAGES.intersection(packages)
+
+
+def test_composed_required_packages_ccm_one_host_per_os_family(tmp_path):
+    plugin_dir = str(PROJECT_ROOT / "ansible" / "plugins" / "inventory")
+    if plugin_dir not in sys.path:
+        sys.path.insert(0, plugin_dir)
+    from schema import validate_config_file
+
+    for topology_id, _os_key, os_id in PKG_CCM_ROWS:
+        composed = compose_deployment_config(
+            PROJECT_ROOT / "tests",
+            suite_id="ccm",
+            topology_id=topology_id,
+            os_resolver=_os_resolver,
+        )
+        assert "terraform" not in composed
+        ccm = composed["ccm"]
+        assert ccm["operating_system"] == os_id
+        assert ccm["ssh_username"] == "splunker"
+        assert ccm["instance_type"] == "c5a.4xlarge"
+        hosts = composed.get("splunk_hosts") or []
+        assert len(hosts) == 1
+        assert hosts[0]["name"] == "pkg"
+        assert hosts[0]["roles"] == ["universal_forwarder"]
+        packages = (composed.get("os") or {}).get("packages") or []
+        assert packages == ["sysstat"]
+        assert not RESERVED_OS_PACKAGES.intersection(packages)
+        staged = tmp_path / ("%s.yml" % topology_id)
+        staged.write_text(yaml.safe_dump(composed, sort_keys=False), encoding="utf-8")
+        validate_config_file(str(staged))
 
 
 def test_ccm_hook_never_writes_terraform_aws():
@@ -649,7 +732,7 @@ def test_ccm_deployment_collection_parametrizes_es_topology_ids():
     )
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
-    for topology_id in ES_TOPOLOGY_IDS:
+    for topology_id in list(ES_TOPOLOGY_IDS) + list(PKG_CCM_IDS):
         assert topology_id in out
     assert "single_node]" not in out and "single_node[" not in out
     assert "NO_CONFIGS_FOUND" not in out
