@@ -231,6 +231,8 @@ class CallbackModule(CallbackBase):
         for host in hosts:
             if hasattr(stats, "summarize"):
                 recap[str(host)] = stats.summarize(host)
+        custom = getattr(stats, "custom", None)
+        custom_stats = custom if isinstance(custom, dict) and custom else None
         self._emit(
             kind="recap",
             playbook=self._playbook,
@@ -239,4 +241,5 @@ class CallbackModule(CallbackBase):
             status="ok",
             task="PLAY RECAP",
             recap=recap or None,
+            custom_stats=custom_stats,
         )

@@ -12,12 +12,39 @@
 #   requires_binary: cup
 #   examples:
 #     - spa cup connect
+- name: Prepare cup connect
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Classify selected hosts and prune stale cup profiles
+      ansible.builtin.include_role:
+        name: cup_connect
+        tasks_from: prepare
+
+- name: Mint cup tokens
+  hosts: cup_mint
+  become: "{{ false if (cup_mint_placeholder | default(false) | bool) else true }}"
+  become_user: root
+  gather_facts: false
+  tasks:
+    - name: Skip placeholder mint host
+      ansible.builtin.meta: end_host
+      when: cup_mint_placeholder | default(false) | bool
+
+    - name: Enable token auth and mint a cup token
+      ansible.builtin.include_role:
+        name: cup_connect
+        tasks_from: mint
+
 - name: Register cup profiles
   hosts: localhost
   connection: local
   gather_facts: false
   become: false
   tasks:
-    - name: Cup connect playbook body is implemented in a later slice
-      ansible.builtin.debug:
-        msg: Use spa cup connect
+    - name: Login cup profiles and emit per-host stats
+      ansible.builtin.include_role:
+        name: cup_connect
+        tasks_from: login

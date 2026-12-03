@@ -130,6 +130,23 @@ def test_token_expire_publishes_omit_safe_default():
     assert detail["default"] == 999
 
 
+def test_cup_role_defaults_match_python_defaults():
+    import yaml
+
+    from spa.cup import CUP_DEFAULTS
+
+    defaults = yaml.safe_load(
+        (PROJECT_ROOT / "ansible" / "roles" / "cup_connect" / "defaults" / "main.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert defaults["cup_connect"] == CUP_DEFAULTS["connect"]
+    assert defaults["cup_user"] == CUP_DEFAULTS["user"]
+    assert defaults["cup_token_expire"] == CUP_DEFAULTS["token_expire"]
+    assert defaults["cup_insecure"] == CUP_DEFAULTS["insecure"]
+    assert defaults["cup_name_prefix"] == CUP_DEFAULTS["name_prefix"]
+
+
 def test_require_cup_binary_none_when_connect_false_or_omitted(monkeypatch):
     from spa.cup import require_cup_binary
 
@@ -243,6 +260,8 @@ def test_cup_list_data_absent_when_cup_missing_and_present_from_auth_list():
     text = format_cup_list_text(missing)
     assert "cup: not installed" in text
     assert "spa-lab-sh1" in text
+    assert "not connected" in text
+    assert "absent" not in text
     for row in missing["hosts"]:
         assert set(row) <= {
             "host",
@@ -262,6 +281,24 @@ def test_cup_list_data_absent_when_cup_missing_and_present_from_auth_list():
     assert listed["sh1"]["profile"] == "present"
     assert listed["idx1"]["profile"] == "absent"
     assert listed["sh2"]["profile"] == "absent"
+    present_text = format_cup_list_text(present)
+    statuses = [line.rsplit("  ", 1)[-1] for line in present_text.splitlines() if line.strip()]
+    assert "(connected)" in statuses
+    assert "(not connected)" in statuses
+    from spa.next_steps import cup_list_next
+
+    follow = cup_list_next(present)
+    assert follow
+    assert "not connected" in follow[0]["ask"]
+    all_connected = cup_list_data(
+        SELECTION_CONFIG,
+        profiles={"spa-lab-sh1", "spa-lab-idx1", "other-lab-sh2"},
+        installed=True,
+    )
+    assert cup_list_next(all_connected) == []
+    connected_text = format_cup_list_text(all_connected)
+    assert "(not connected)" not in connected_text
+    assert "(connected)" in connected_text
 
 
 LIST_CONFIG = """\
@@ -291,6 +328,8 @@ def test_cup_list_cli_shows_selection_when_cup_missing(tmp_path, monkeypatch):
     assert human.returncode == 0, human.stderr
     assert "cup: not installed" in human.stdout
     assert "spa-lab-sh1" in human.stdout
+    assert "not connected" in human.stdout
+    assert "absent" not in human.stdout
     assert "uf1" not in human.stdout
     assert "Next:" not in human.stderr
     agent = run_spa_inprocess(["--agent", "cup", "list"], extra_env=env)
@@ -320,3 +359,314 @@ def test_cup_connect_skipped_when_cup_missing(tmp_path, monkeypatch):
     assert payload["ok"] is False
     assert payload["error"] == "cup not installed"
     assert "data" not in payload
+
+
+CUP_CONNECT_SENTINEL = "tok_sentinel_value_not_for_output"
+_CUP_CONNECT_YML = PROJECT_ROOT / "ansible" / "cup_connect.yml"
+_CUP_CONNECT_ROLE = PROJECT_ROOT / "ansible" / "roles" / "cup_connect" / "tasks"
+
+
+def _walk_tasks(node, ancestors_no_log=False):
+    if isinstance(node, list):
+        for item in node:
+            yield from _walk_tasks(item, ancestors_no_log)
+        return
+    if not isinstance(node, dict):
+        return
+    no_log = ancestors_no_log or node.get("no_log") is True
+    yield node, no_log
+    for key in ("block", "rescue", "always"):
+        yield from _walk_tasks(node.get(key) or [], no_log)
+
+
+def _include_role_task_file(task):
+    spec = task.get("ansible.builtin.include_role") or task.get("include_role")
+    if not isinstance(spec, dict) or spec.get("name") != "cup_connect":
+        return None
+    stem = spec.get("tasks_from") or "main"
+    return _CUP_CONNECT_ROLE / ("%s.yml" % stem)
+
+
+def _include_tasks_file(task, current):
+    spec = task.get("ansible.builtin.include_tasks") or task.get("include_tasks")
+    if spec is None:
+        return None
+    raw = spec if isinstance(spec, str) else spec.get("file")
+    if not raw:
+        return None
+    path = (current.parent / raw).resolve()
+    if _CUP_CONNECT_ROLE.resolve() not in path.parents and path.parent != _CUP_CONNECT_ROLE.resolve():
+        return None
+    return path
+
+
+def _role_tasks_from(path, seen=None):
+    import yaml
+
+    seen = seen if seen is not None else set()
+    resolved = path.resolve()
+    if resolved in seen or not path.is_file():
+        return []
+    seen.add(resolved)
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    tasks = []
+    for task, no_log in _walk_tasks(loaded):
+        tasks.append((task, no_log))
+        nested = _include_tasks_file(task, path)
+        if nested is not None:
+            tasks.extend(_role_tasks_from(nested, seen))
+    return tasks
+
+
+def _cup_connect_plays_and_tasks():
+    import yaml
+
+    plays = yaml.safe_load(_CUP_CONNECT_YML.read_text(encoding="utf-8")) or []
+    tasks = []
+    for play in plays:
+        if not isinstance(play, dict):
+            continue
+        for task in play.get("tasks") or []:
+            tasks.extend(_walk_tasks(task))
+            included = _include_role_task_file(task if isinstance(task, dict) else {})
+            if included is not None:
+                tasks.extend(_role_tasks_from(included))
+        for role in play.get("roles") or []:
+            name = role if isinstance(role, str) else (role.get("role") or role.get("name"))
+            if name != "cup_connect":
+                continue
+            stem = "main"
+            if isinstance(role, dict):
+                stem = role.get("tasks_from") or "main"
+            tasks.extend(_role_tasks_from(_CUP_CONNECT_ROLE / ("%s.yml" % stem)))
+    return plays, tasks
+
+
+def test_shape_cup_connect_result_failed_row_is_not_ok():
+    from spa.cup import cup_connect_error, shape_cup_connect_result
+
+    data = shape_cup_connect_result(
+        [
+            {
+                "host": "sh1",
+                "login": "spa-lab-sh1",
+                "user": "admin",
+                "status": "created",
+            },
+            {
+                "host": "idx1",
+                "login": "spa-lab-idx1",
+                "user": "admin",
+                "status": "failed",
+                "reason": "mint failed",
+                "token": CUP_CONNECT_SENTINEL,
+            },
+        ]
+    )
+    assert [row["status"] for row in data["hosts"]] == ["created", "failed"]
+    assert data["hosts"][1]["reason"] == "mint failed"
+    for row in data["hosts"]:
+        assert set(row) <= {"host", "login", "user", "status", "reason"}
+        assert CUP_CONNECT_SENTINEL not in str(row)
+    assert cup_connect_error(data["hosts"]) == "cup connect failed (idx1: mint failed)"
+
+
+def test_shape_cup_connect_result_unreachable_is_skipped():
+    from spa.cup import cup_connect_error, shape_cup_connect_result
+
+    data = shape_cup_connect_result(
+        [
+            {
+                "host": "sh1",
+                "login": "spa-lab-sh1",
+                "user": "admin",
+                "status": "skipped",
+                "reason": "ansible_host:8089 unreachable from operator machine",
+            }
+        ]
+    )
+    assert data["hosts"][0]["status"] == "skipped"
+    assert "unreachable" in data["hosts"][0]["reason"]
+    assert cup_connect_error(data["hosts"]) is None
+
+
+def test_format_cup_connect_text_omits_token():
+    from spa.cup import format_cup_connect_text, shape_cup_connect_result
+
+    data = shape_cup_connect_result(
+        [
+            {
+                "host": "sh1",
+                "login": "spa-lab-sh1",
+                "user": "admin",
+                "status": "created",
+                "token": CUP_CONNECT_SENTINEL,
+            }
+        ]
+    )
+    text = format_cup_connect_text(data)
+    assert "spa-lab-sh1" in text
+    assert "created" in text
+    assert CUP_CONNECT_SENTINEL not in text
+    assert "token" not in text.lower()
+
+
+def test_cup_connect_rows_from_run_reads_custom_stats():
+    from spa.cup import cup_connect_rows_from_run
+
+    rows = cup_connect_rows_from_run(
+        {
+            "playbook": "cup_connect",
+            "custom_stats": {
+                "cup_connect_hosts": [
+                    {
+                        "host": "sh1",
+                        "login": "spa-lab-sh1",
+                        "user": "admin",
+                        "status": "skipped",
+                        "reason": "cup auth test passed",
+                    }
+                ]
+            },
+        }
+    )
+    assert rows[0]["host"] == "sh1"
+    assert rows[0]["status"] == "skipped"
+
+
+def test_cup_connect_secret_tasks_use_no_log_and_cup_login_uses_argv():
+    _plays, tasks = _cup_connect_plays_and_tasks()
+    secret_tasks = []
+    cup_login_tasks = []
+    for task, no_log in tasks:
+        uri = task.get("ansible.builtin.uri") or task.get("uri") or {}
+        command = task.get("ansible.builtin.command") or task.get("command") or {}
+        if uri.get("password") is not None or "token" in str(uri.get("body") or "").lower():
+            secret_tasks.append((task, no_log))
+        argv = command.get("argv") if isinstance(command, dict) else None
+        cmd = command.get("cmd") if isinstance(command, dict) else None
+        argv_text = " ".join(str(part) for part in argv) if isinstance(argv, list) else str(argv or "")
+        is_login = "cup_login_argv" in argv_text or (
+            "auth" in argv_text
+            and "login" in argv_text
+            and "--help" not in argv_text
+            and ("--token" in argv_text or "--token-file" in argv_text)
+        )
+        if is_login:
+            cup_login_tasks.append((task, no_log, command))
+        elif isinstance(cmd, str) and "auth login" in cmd:
+            cup_login_tasks.append((task, no_log, command))
+    assert secret_tasks, "expected credentialed uri tasks"
+    for task, no_log in secret_tasks:
+        assert no_log is True, task.get("name")
+    assert cup_login_tasks, "expected cup auth login command"
+    for task, no_log, command in cup_login_tasks:
+        assert no_log is True, task.get("name")
+        assert "argv" in command, task.get("name")
+        assert "cmd" not in command, task.get("name")
+        argv = command.get("argv") or []
+        joined = " ".join(str(part) for part in argv)
+        assert "/bin/sh" not in joined
+        assert "bash" not in joined
+
+
+def test_cup_connect_session_shapes_mocked_playbook_stats(tmp_path, monkeypatch):
+    import json
+
+    from spa.api import CommandResult, open_session
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    dest = write_min_env(tmp_path / "env")
+    (dest / "config" / "splunk_config.yml").write_text(LIST_CONFIG, encoding="utf-8")
+    monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
+    monkeypatch.setenv("SPA_ENV_DIR", str(dest))
+
+    def fake_run(self, name, **kwargs):
+        assert name == "cup_connect"
+        return CommandResult(
+            ok=True,
+            data={
+                "playbook": "cup_connect",
+                "log": str(dest / "logs" / "fake.jsonl"),
+                "custom_stats": {
+                    "cup_connect_hosts": [
+                        {
+                            "host": "sh1",
+                            "login": "spa-lab-sh1",
+                            "user": "admin",
+                            "status": "failed",
+                            "reason": "mint failed",
+                            "token": CUP_CONNECT_SENTINEL,
+                        }
+                    ]
+                },
+            },
+        )
+
+    monkeypatch.setattr("spa.api.LocalSpaSession.run", fake_run)
+    session = open_session(start_dir=str(dest))
+    result = session.cup_connect(confirm=True, agent=True)
+    assert result.ok is False
+    assert result.code == 1
+    assert "idx1" not in (result.error or "")
+    assert "sh1" in (result.error or "")
+    assert CUP_CONNECT_SENTINEL not in json.dumps(result.to_dict())
+    assert result.data["hosts"][0]["status"] == "failed"
+    assert "token" not in result.data["hosts"][0]
+
+    env = {"SPA_HOME": str(PROJECT_ROOT), "SPA_ENV_DIR": str(dest)}
+    human = run_spa_inprocess(["--no-agent", "cup", "connect", "--yes"], extra_env=env)
+    assert human.returncode == 1
+    assert "spa-lab-sh1" in human.stdout
+    assert CUP_CONNECT_SENTINEL not in human.stdout + human.stderr
+    agent = run_spa_inprocess(["--agent", "cup", "connect", "--yes"], extra_env=env)
+    payload = json.loads(agent.stdout)
+    assert payload["ok"] is False
+    assert CUP_CONNECT_SENTINEL not in agent.stdout
+    assert payload["data"]["hosts"][0]["status"] == "failed"
+
+
+def test_runlog_envelope_keeps_cup_connect_custom_stats(tmp_path):
+    from io import StringIO
+
+    from spa.cup import cup_connect_rows_from_run
+    from spa.paths import resolve_spa_paths
+    from spa.runlog import RunLog
+    from spa_testutil import min_env_vars
+
+    extra = min_env_vars(tmp_path)
+    paths = resolve_spa_paths(environ={**extra})
+    log = RunLog(
+        paths,
+        "run",
+        "ansible/cup_connect.yml",
+        agent=True,
+        heartbeat_seconds=0,
+        stream=StringIO(),
+    )
+    log.emit(
+        {
+            "kind": "recap",
+            "custom_stats": {
+                "_run": {
+                    "cup_connect_hosts": [
+                        {
+                            "host": "sh1",
+                            "login": "spa-lab-sh1",
+                            "user": "admin",
+                            "status": "created",
+                        }
+                    ]
+                }
+            },
+        }
+    )
+    fields = log.envelope_fields()
+    rows = cup_connect_rows_from_run(fields)
+    assert rows[0]["login"] == "spa-lab-sh1"
+    assert rows[0]["status"] == "created"
+    assert CUP_CONNECT_SENTINEL not in log.jsonl_path.read_text(encoding="utf-8")
+

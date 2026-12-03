@@ -255,6 +255,153 @@ def cup_list_data(
     return data
 
 
+CUP_CONNECT_ROW_KEYS = ("host", "login", "user", "status", "reason")
+CUP_CONNECT_EXTRA_KEYS = (
+    "log",
+    "run_id",
+    "playbook",
+    "path",
+    "notes",
+    "default_profile",
+    "default_restored",
+)
+
+
+def _cup_connect_row(row: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(row, Mapping):
+        return None
+    cleaned: Dict[str, Any] = {}
+    for key in CUP_CONNECT_ROW_KEYS:
+        value = row.get(key)
+        if value is None or value == "":
+            continue
+        cleaned[key] = value
+    if "host" not in cleaned and "login" not in cleaned:
+        return None
+    return cleaned
+
+
+def shape_cup_connect_rows(rows: Any) -> List[Dict[str, Any]]:
+    """Public per-host cup connect rows. Never includes a token value."""
+    out: List[Dict[str, Any]] = []
+    if not isinstance(rows, list):
+        return out
+    for row in rows:
+        cleaned = _cup_connect_row(row)
+        if cleaned is not None:
+            out.append(cleaned)
+    return out
+
+
+def cup_connect_error(rows: Any) -> Optional[str]:
+    """Error string when any row failed. Never includes a token value."""
+    failed = [
+        row
+        for row in shape_cup_connect_rows(rows)
+        if row.get("status") == "failed"
+    ]
+    if not failed:
+        return None
+    parts = []
+    for row in failed:
+        name = str(row.get("host") or row.get("login") or "host")
+        reason = str(row.get("reason") or "failed")
+        parts.append("%s: %s" % (name, reason))
+    return "cup connect failed (%s)" % "; ".join(parts)
+
+
+def _cup_connect_custom_stats(data: Mapping[str, Any]) -> Mapping[str, Any]:
+    custom = data.get("custom_stats")
+    if not isinstance(custom, Mapping):
+        return {}
+    run_stats = custom.get("_run")
+    if isinstance(run_stats, Mapping):
+        return run_stats
+    return custom
+
+
+def cup_connect_rows_from_run(data: Any) -> List[Dict[str, Any]]:
+    """Read set_stats cup_connect_hosts from a playbook CommandResult.data."""
+    if not isinstance(data, Mapping):
+        return []
+    custom = _cup_connect_custom_stats(data)
+    candidates: List[Any] = []
+    if isinstance(custom.get("cup_connect_hosts"), list):
+        candidates.append(custom.get("cup_connect_hosts"))
+    raw_custom = data.get("custom_stats")
+    if isinstance(raw_custom, Mapping):
+        if isinstance(raw_custom.get("cup_connect_hosts"), list):
+            candidates.append(raw_custom.get("cup_connect_hosts"))
+        for value in raw_custom.values():
+            if isinstance(value, Mapping) and isinstance(value.get("cup_connect_hosts"), list):
+                candidates.append(value.get("cup_connect_hosts"))
+    if isinstance(data.get("cup_connect_hosts"), list):
+        candidates.append(data.get("cup_connect_hosts"))
+    for rows in candidates:
+        shaped = shape_cup_connect_rows(rows)
+        if shaped:
+            return shaped
+    return []
+
+
+def cup_connect_extra_from_run(data: Any) -> Dict[str, Any]:
+    """Copy log/run_id and set_stats notes into the public connect payload."""
+    extra: Dict[str, Any] = {}
+    if not isinstance(data, Mapping):
+        return extra
+    for key in CUP_CONNECT_EXTRA_KEYS:
+        if data.get(key) is not None:
+            extra[key] = data[key]
+    custom = _cup_connect_custom_stats(data)
+    notes = custom.get("cup_connect_notes")
+    if notes:
+        extra["notes"] = notes
+    if "cup_default_restored" in custom:
+        extra["default_restored"] = custom.get("cup_default_restored")
+    if custom.get("cup_default_profile"):
+        extra["default_profile"] = custom.get("cup_default_profile")
+    return extra
+
+
+def shape_cup_connect_result(rows: Any, extra: Any = None) -> Dict[str, Any]:
+    """Mutation payload for spa cup connect. Host/login/status/reason only."""
+    data: Dict[str, Any] = {"hosts": shape_cup_connect_rows(rows)}
+    if isinstance(extra, Mapping):
+        for key in CUP_CONNECT_EXTRA_KEYS:
+            if extra.get(key) is not None:
+                data[key] = extra[key]
+    return data
+
+
+def format_cup_connect_text(data: Any) -> str:
+    """Human stdout for spa cup connect. No secrets."""
+    if not isinstance(data, dict):
+        return str(data) + "\n"
+    hosts = data.get("hosts") or []
+    if not hosts:
+        return "No hosts selected for cup connect.\n"
+    lines: List[str] = []
+    width = max((len(str(row.get("host") or "")) for row in hosts if isinstance(row, dict)), default=4)
+    login_width = max(
+        (len(str(row.get("login") or "")) for row in hosts if isinstance(row, dict)),
+        default=5,
+    )
+    for row in hosts:
+        if not isinstance(row, dict):
+            continue
+        reason = str(row.get("reason") or "").strip()
+        line = "%s  %s  user=%s  %s" % (
+            str(row.get("host") or "").ljust(width),
+            str(row.get("login") or "").ljust(login_width),
+            row.get("user") or "",
+            row.get("status") or "",
+        )
+        if reason:
+            line += "  %s" % reason
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
 def format_cup_list_text(data: Any) -> str:
     """Human stdout for spa cup list. No secrets."""
     if not isinstance(data, dict):
@@ -272,6 +419,9 @@ def format_cup_list_text(data: Any) -> str:
             if not isinstance(row, dict):
                 continue
             insecure = "insecure" if row.get("insecure") else "verify-tls"
+            connected = (
+                "(connected)" if row.get("profile") == "present" else "(not connected)"
+            )
             lines.append(
                 "%s  %s  user=%s  expire=%sd  %s  %s"
                 % (
@@ -280,7 +430,7 @@ def format_cup_list_text(data: Any) -> str:
                     row.get("user"),
                     row.get("token_expire"),
                     insecure,
-                    row.get("profile") or "absent",
+                    connected,
                 )
             )
     return "\n".join(lines) + "\n"

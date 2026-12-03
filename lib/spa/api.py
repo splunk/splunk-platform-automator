@@ -2634,11 +2634,34 @@ class LocalSpaSession:
         blocked = self._env_gate()
         if blocked:
             return blocked
-        from spa.cup import CUP_NOT_INSTALLED, cup_is_installed
+        from spa.cup import (
+            CUP_NOT_INSTALLED,
+            cup_connect_error,
+            cup_connect_extra_from_run,
+            cup_connect_rows_from_run,
+            cup_is_installed,
+            shape_cup_connect_result,
+        )
 
         if not cup_is_installed():
             return CommandResult(ok=False, error=CUP_NOT_INSTALLED, code=1)
-        return self.run("cup_connect", confirm=confirm, agent=agent)
+        result = self.run("cup_connect", confirm=confirm, agent=agent)
+        payload = result.data if isinstance(result.data, dict) else None
+        rows = cup_connect_rows_from_run(payload)
+        if not rows and not result.ok:
+            return result
+        data = shape_cup_connect_result(rows, extra=cup_connect_extra_from_run(payload))
+        error = cup_connect_error(data.get("hosts") or [])
+        if error:
+            return CommandResult(ok=False, error=error, code=1, data=data)
+        if not result.ok:
+            return CommandResult(
+                ok=False,
+                error=result.error or "playbook failed",
+                code=result.code or 1,
+                data=data,
+            )
+        return CommandResult(ok=True, data=data)
 
     def architecture_plan(self, path: str) -> CommandResult:
         """Read a splunk.architecture file and plan the overlay. Read-only."""

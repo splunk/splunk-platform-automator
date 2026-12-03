@@ -1,0 +1,129 @@
+---
+- name: Read token-auth state
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/admin/token-auth/tokens_auth?output_mode=json"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: GET
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200]
+  register: cup_token_auth_state
+  no_log: true
+  ignore_errors: true
+
+- name: Enable token authentication
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/admin/token-auth/tokens_auth"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      disabled: "false"
+      output_mode: json
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200, 201]
+  register: cup_token_auth_enable
+  no_log: true
+  ignore_errors: true
+  when: >-
+    cup_token_auth_state is failed
+    or (cup_token_auth_state.json.entry[0].content.disabled | default(true) | bool)
+
+- name: Restart splunkd after enabling token auth
+  ansible.builtin.service:
+    name: "{{ splunk_service_name | default('splunk') }}"
+    state: restarted
+  when:
+    - cup_token_auth_enable is not skipped
+    - cup_token_auth_enable is succeeded
+
+- name: Wait for splunkd after token-auth restart
+  ansible.builtin.wait_for:
+    port: "{{ splunkd_port | default(cup_splunkd_port) }}"
+    delay: "{{ cup_token_auth_wait_delay }}"
+    timeout: "{{ cup_token_auth_wait_timeout }}"
+    state: started
+  when:
+    - cup_token_auth_enable is not skipped
+    - cup_token_auth_enable is succeeded
+
+- name: List existing tokens for cup.user
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/authorization/tokens?username={{ cup_user | urlencode }}&output_mode=json"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: GET
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200]
+  register: cup_existing_tokens
+  no_log: true
+  ignore_errors: true
+
+- name: Collect older audience=cup token ids
+  ansible.builtin.set_fact:
+    cup_old_token_ids: "{{ cup_old_token_ids | default([]) + [item.content.id] }}"
+  loop: "{{ (cup_existing_tokens.json.entry | default([])) if cup_existing_tokens is succeeded else [] }}"
+  when:
+    - item.content is defined
+    - item.content.id is defined
+    - >
+      (item.content.audience | default('') == cup_audience)
+      or (item.content.claims.aud | default('') == cup_audience)
+      or (cup_audience in (item.content.claims.aud | default([])))
+
+- name: Delete older audience=cup tokens
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/authorization/tokens/{{ cup_user }}?id={{ item }}&output_mode=json"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: DELETE
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200, 404]
+  loop: "{{ cup_old_token_ids | default([]) }}"
+  no_log: true
+  ignore_errors: true
+
+- name: Mint a token for cup.user
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/authorization/tokens"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      name: "{{ cup_user }}"
+      audience: "{{ cup_audience }}"
+      expires_on: "+{{ cup_token_expire }}d"
+      output_mode: json
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200, 201]
+  register: cup_mint_result
+  no_log: true
+  ignore_errors: true
+
+- name: Store minted token
+  ansible.builtin.set_fact:
+    cup_token: "{{ cup_mint_result.json.entry[0].content.token }}"
+    cup_mint_status: created
+  no_log: true
+  when:
+    - cup_mint_result is succeeded
+    - cup_mint_result.json.entry[0].content.token is defined
+
+- name: Record mint failure
+  ansible.builtin.set_fact:
+    cup_mint_status: failed
+    cup_mint_reason: "{{ 'user ' ~ cup_user ~ ' not found' if ('not found' in ((cup_mint_result.msg | default('')) | lower)) else 'mint failed' }}"
+  no_log: true
+  when: cup_mint_status is not defined

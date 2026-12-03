@@ -1,0 +1,49 @@
+---
+- name: Detect cup auth login --token-file support
+  ansible.builtin.command:
+    argv:
+      - cup
+      - --no-agent
+      - auth
+      - login
+      - --help
+  register: cup_login_help
+  changed_when: false
+
+- name: Record whether cup supports --token-file
+  ansible.builtin.set_fact:
+    cup_has_token_file: "{{ '--token-file' in (cup_login_help.stdout | default('')) }}"
+
+- name: Login each minted cup profile
+  ansible.builtin.include_tasks: login_one.yml
+  loop: "{{ cup_mint_hosts | default([]) }}"
+  loop_control:
+    loop_var: cup_host
+
+- name: Restore previous cup default profile
+  ansible.builtin.command:
+    argv:
+      - cup
+      - --no-agent
+      - auth
+      - use
+      - "{{ cup_previous_default }}"
+      - --yes
+  when: (cup_previous_default | default('') | length) > 0
+  register: cup_default_restore
+  failed_when: false
+  changed_when: cup_default_restore.rc | default(1) | int == 0
+
+- name: Record default-profile restore
+  ansible.builtin.set_fact:
+    cup_default_restored: "{{ (cup_previous_default | default('') | length) > 0 and (cup_default_restore.rc | default(1) | int == 0) }}"
+    cup_connect_notes: "{{ ['Left last-created profile as cup default'] if (cup_previous_default | default('') | length) == 0 and (cup_mint_hosts | default([]) | length) > 0 else [] }}"
+
+- name: Publish per-host cup connect stats
+  ansible.builtin.set_stats:
+    data:
+      cup_connect_hosts: "{{ cup_connect_rows }}"
+      cup_default_profile: "{{ cup_previous_default | default('') }}"
+      cup_default_restored: "{{ cup_default_restored | default(false) }}"
+      cup_connect_notes: "{{ cup_connect_notes | default([]) }}"
+    per_host: false

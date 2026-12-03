@@ -3051,7 +3051,7 @@ def _run(argv: Sequence[str]) -> int:
     p_cup_list = _add_action(
         cup_sub,
         "list",
-        help="List selected hosts, intended profile names, and present/absent status",
+        help="List selected hosts, intended profile names, and whether each is connected",
     )
     _add_mode_flags(p_cup_list)
     p_cup_connect = _add_action(
@@ -4212,6 +4212,9 @@ def _run(argv: Sequence[str]) -> int:
                 return _emit_result(result, True)
             if result.error:
                 print(result.error, file=sys.stderr)
+            if result.data is not None:
+                sys.stdout.write(cup_mod.format_cup_connect_text(result.data or {}))
+                _print_next(result.data if isinstance(result.data, dict) else {})
             return result.code
         result = session.cup_list()
         if as_agent:

@@ -107,6 +107,7 @@ GROUP_TITLES: Dict[str, str] = {
     "ccm_ready": "CCM wait for ready",
     "power": "Instance power",
     VAGRANT_GROUP: "Vagrant",
+    "cup_connect": "Cup connect",
 }
 
 PLAYBOOK_GROUP = {
@@ -122,6 +123,7 @@ PLAYBOOK_GROUP = {
     "aws_destroy": "tf_apply",
     "aws_wait_hosts": "wait_ssh",
     "upgrade_splunk": "upgrade_splunk",
+    "cup_connect": "cup_connect",
 }
 
 ROLE_PLAY_GROUP = (
@@ -1279,6 +1281,7 @@ class RunLog:
         self._up_queue: List[str] = []
         self._phase_hosts_said: set = set()
         self._pending_summary_host = ""
+        self._custom_stats: Optional[Dict[str, Any]] = None
         self._write_meta(rc=None, ended=None)
 
     @property
@@ -1310,6 +1313,8 @@ class RunLog:
             payload["host"] = self._last_failure["host"]
         if self._last_failure.get("task"):
             payload["task"] = self._last_failure["task"]
+        if self._custom_stats:
+            payload["custom_stats"] = self._custom_stats
         return payload
 
     def counters(self) -> Dict[str, Any]:
@@ -1395,6 +1400,8 @@ class RunLog:
     def emit(self, raw: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
             event = redact(self._normalize(raw))
+            if event.get("kind") == "recap" and isinstance(event.get("custom_stats"), dict):
+                self._custom_stats = event["custom_stats"]
             line = json.dumps(event, default=str, ensure_ascii=False)
             self._handle.write(line + "\n")
             self._handle.flush()
@@ -1735,6 +1742,7 @@ class RunLog:
             "handler": bool(raw.get("handler")),
             "task_uuid": raw.get("task_uuid") or None,
             "recap": raw.get("recap") if raw.get("recap") else None,
+            "custom_stats": raw.get("custom_stats") if raw.get("custom_stats") else None,
             "tf_summary": raw.get("tf_summary") if raw.get("tf_summary") else None,
             "tasks": raw.get("tasks", len(self._tasks)),
             "hosts_n": len(self._hosts),

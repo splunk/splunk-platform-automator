@@ -1,0 +1,30 @@
+---
+- name: Compute stale cup profile names
+  ansible.builtin.set_fact:
+    cup_prune_names: "{{ (cup_owned_logins | intersect(cup_existing_names | default([]))) | difference(cup_selected_logins) | list }}"
+
+- name: Remove stale spa-managed cup profiles
+  ansible.builtin.command:
+    argv:
+      - cup
+      - --no-agent
+      - auth
+      - remove
+      - "{{ item }}"
+      - --yes
+      - --no-skills
+  loop: "{{ cup_prune_names }}"
+  register: cup_prune_result
+  failed_when: false
+  changed_when: cup_prune_result.rc | default(1) | int == 0
+
+- name: Record removed cup profiles
+  ansible.builtin.set_fact:
+    cup_connect_rows: "{{ cup_connect_rows + [cup_removed_row] }}"
+  vars:
+    cup_removed_row:
+      host: "{{ cup_login_to_host[item] | default(item) }}"
+      login: "{{ item }}"
+      status: removed
+  loop: "{{ cup_prune_names }}"
+  when: cup_prune_names | length > 0

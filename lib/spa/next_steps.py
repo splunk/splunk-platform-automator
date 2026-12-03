@@ -444,15 +444,18 @@ def licenses_add_next(
 
 
 def cup_list_next(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """Advertise spa cup connect only when cup is on PATH and hosts are selected."""
+    """Advertise spa cup connect when cup is on PATH and a selected host is not connected."""
     if not data.get("cup_installed"):
         return []
-    if not (data.get("hosts") or []):
+    hosts = [row for row in (data.get("hosts") or []) if isinstance(row, dict)]
+    if not hosts:
+        return []
+    if all(row.get("profile") == "present" for row in hosts):
         return []
     return [
         item(
             "cup.connect",
-            "Register cup profiles for selected hosts?",
+            "Connect cup for hosts that are not connected yet?",
             "spa --agent cup connect --yes",
         )
     ]
