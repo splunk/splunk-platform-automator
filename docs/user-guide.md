@@ -225,7 +225,7 @@ spa deploy --yes
 spa cup list
 ```
 
-Re-run `spa cup connect --yes` on an existing lab without deploying again. Profile name is `spa-{env}-{hostname}` unless `cup.name_prefix` is set. Changing `name_prefix` or `splunk_env_name` orphans the old names; remove them with `cup auth remove OLD_NAME`. `spa destroy --yes` removes the exact profiles this config owns; it does not glob `spa-{env}-*`.
+Re-run `spa cup connect --yes` on an existing lab without deploying again. `spa deploy --hosts NAME` connects only the named hosts. A host is skipped when its profile passes `cup auth test` and `cup auth whoami` reports that profile, target `enterprise`, and `cup.user`; otherwise SPA mints a new token. After each login SPA runs the same `whoami` check and reports the host as failed when the user does not match. Profile name is `spa-{env}-{hostname}`, where `{env}` is the SPA environment name that `spa init` registered (the directory name when init was given no name; never `splunk_env_name`), unless `cup.name_prefix` is set. Changing `name_prefix` or re-registering the environment under another name orphans the old names; remove them with `cup auth remove OLD_NAME`. `spa destroy --yes` removes the exact profiles this config owns; it does not glob `spa-{env}-*`.
 
 Cup stores the Splunk auth token in the operator's cup profile store. SPA never prints the token. Cup's permissions on that host are `cup.user`'s Splunk roles (default `admin`). Copy files with `spa hosts copy` and open a shell with `spa hosts ssh`; do not use cup's SSH stack for a SPA host.
 

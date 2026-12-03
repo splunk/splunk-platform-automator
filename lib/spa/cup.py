@@ -78,40 +78,61 @@ def cup_is_selected(roles: Optional[Iterable[Any]], resolved: Mapping[str, Any])
     return bool(names & CUP_ENTERPRISE_ROLES)
 
 
-def cup_hostvars(config: Any, host: Any) -> Dict[str, Any]:
-    """Flattened cup_* hostvars from host-over-root inheritance."""
+def cup_hostvars(config: Any, host: Any, env_name: Optional[str] = None) -> Dict[str, Any]:
+    """Flattened cup_* hostvars from host-over-root inheritance.
+
+    cup_login is the finished profile name; the playbook reads it instead of
+    rebuilding the name. It is only published when env_name is known.
+    """
     resolved = resolve_cup(
         _mapping(config).get("cup") if isinstance(config, Mapping) else None,
         _mapping(host).get("cup") if isinstance(host, Mapping) else None,
     )
-    return {
+    out = {
         "cup_connect": resolved["connect"],
         "cup_user": resolved["user"],
         "cup_token_expire": resolved["token_expire"],
         "cup_insecure": resolved["insecure"],
         "cup_name_prefix": resolved["name_prefix"],
     }
+    name = _mapping(host).get("name") if isinstance(host, Mapping) else None
+    if env_name and name:
+        out["cup_login"] = cup_profile_name(str(resolved["name_prefix"]), env_name, str(name))
+    return out
 
 
-def cup_connect_is_enabled(config: Any) -> bool:
-    """True when any authored cup.connect is true (root or host)."""
+def cup_connect_paths(config: Any) -> Set[str]:
+    """Config paths where cup.connect is authored true (root or host)."""
+    paths: Set[str] = set()
     if not isinstance(config, Mapping):
-        return False
+        return paths
     cup = config.get("cup")
     if isinstance(cup, Mapping) and cup.get("connect") is True:
-        return True
+        paths.add("cup.connect")
     for host in config.get("splunk_hosts") or []:
         if not isinstance(host, Mapping):
             continue
         host_cup = host.get("cup")
         if isinstance(host_cup, Mapping) and host_cup.get("connect") is True:
-            return True
-    return False
+            paths.add("splunk_hosts[name=%s].cup.connect" % host.get("name"))
+    return paths
 
 
-def require_cup_binary(config: Any) -> Optional[str]:
-    """Error string when connect is true and cup is not on PATH. Else None."""
-    if not cup_connect_is_enabled(config):
+def cup_connect_is_enabled(config: Any) -> bool:
+    """True when any authored cup.connect is true (root or host)."""
+    return bool(cup_connect_paths(config))
+
+
+def require_cup_binary(config: Any, before: Any = None) -> Optional[str]:
+    """Error string when connect is true and cup is not on PATH. Else None.
+
+    With before, only a write that turns on a new connect: true is refused, so
+    unrelated writes to a file that already has one still succeed.
+    """
+    enabled = cup_connect_paths(config)
+    if before is not None:
+        enabled = enabled - cup_connect_paths(before)
+    if not enabled:
         return None
     if shutil.which("cup"):
         return None
@@ -123,16 +144,19 @@ def cup_is_installed() -> bool:
     return shutil.which("cup") is not None
 
 
-def cup_env_name(config: Any = None, env_dir: Any = None) -> str:
-    """splunk_env_name, else the environment directory basename."""
-    mapping = _mapping(config)
-    defaults = _mapping(mapping.get("splunk_defaults"))
-    name = defaults.get("splunk_env_name")
-    if name:
-        return str(name)
-    if env_dir:
-        return Path(str(env_dir)).name
-    return "splk"
+def cup_env_name(env_dir: Any, environ: Optional[Mapping[str, str]] = None) -> str:
+    """SPA environment name from spa init (registry), else the env directory basename.
+
+    Never splunk_env_name: it defaults to splk in every env, so profile names
+    from different envs would collide and destroy would prune the wrong ones.
+    """
+    from spa.registry import env_name_for_path
+
+    try:
+        registered = env_name_for_path(env_dir, dict(environ) if environ is not None else None)
+    except Exception:
+        registered = None
+    return registered or Path(str(env_dir)).name
 
 
 def cup_profile_name(name_prefix: str, env_name: str, hostname: str) -> str:
@@ -146,17 +170,14 @@ def _host_rows(config: Any) -> List[Mapping[str, Any]]:
     return [host for host in hosts if isinstance(host, Mapping)]
 
 
-def _resolved_for_host(
-    config: Any, host: Mapping[str, Any], env_name: Optional[str] = None
-) -> Dict[str, Any]:
+def _resolved_for_host(config: Any, host: Mapping[str, Any], env_name: str) -> Dict[str, Any]:
     mapping = _mapping(config)
     resolved = resolve_cup(mapping.get("cup"), host.get("cup"))
     name = str(host.get("name") or "")
-    env = env_name if env_name is not None else cup_env_name(config)
     return {
         "host": name,
         "roles": list(host.get("roles") or []),
-        "login": cup_profile_name(str(resolved["name_prefix"]), env, name),
+        "login": cup_profile_name(str(resolved["name_prefix"]), env_name, name),
         "user": resolved["user"],
         "token_expire": resolved["token_expire"],
         "insecure": resolved["insecure"],
@@ -165,47 +186,37 @@ def _resolved_for_host(
     }
 
 
-def enterprise_cup_hosts(
-    config: Any, env_name: Optional[str] = None
-) -> List[Dict[str, Any]]:
+def enterprise_cup_hosts(config: Any, env_name: str) -> List[Dict[str, Any]]:
     """Every Enterprise-role host, selected or not. UF and ldap never appear."""
     rows: List[Dict[str, Any]] = []
-    env = env_name if env_name is not None else cup_env_name(config)
     for host in _host_rows(config):
         names = _role_names(host.get("roles"))
         if names & CUP_FORBIDDEN_ROLES:
             continue
         if not (names & CUP_ENTERPRISE_ROLES):
             continue
-        rows.append(_resolved_for_host(config, host, env))
+        rows.append(_resolved_for_host(config, host, env_name))
     return rows
 
 
-def selected_cup_hosts(
-    config: Any, env_name: Optional[str] = None
-) -> List[Dict[str, Any]]:
+def selected_cup_hosts(config: Any, env_name: str) -> List[Dict[str, Any]]:
     """Hosts that should get a cup profile (resolved connect plus Enterprise role)."""
-    env = env_name if env_name is not None else cup_env_name(config)
     mapping = _mapping(config)
     rows: List[Dict[str, Any]] = []
     for host in _host_rows(config):
         resolved = resolve_cup(mapping.get("cup"), host.get("cup"))
         if not cup_is_selected(host.get("roles"), resolved):
             continue
-        rows.append(_resolved_for_host(config, host, env))
+        rows.append(_resolved_for_host(config, host, env_name))
     return rows
 
 
-def prune_profile_names(config: Any, env_name: Optional[str] = None) -> Set[str]:
+def prune_profile_names(config: Any, env_name: str) -> Set[str]:
     """Exact profile names this config owns. Never glob spa-{env}-*."""
     return {row["login"] for row in enterprise_cup_hosts(config, env_name)}
 
 
-def prune_set(
-    config: Any,
-    existing: Iterable[str],
-    env_name: Optional[str] = None,
-) -> Set[str]:
+def prune_set(config: Any, existing: Iterable[str], env_name: str) -> Set[str]:
     """Owned names that already exist in cup auth list. Exact match only."""
     return prune_profile_names(config, env_name) & set(existing)
 
@@ -225,19 +236,17 @@ def live_command_schema(commands: Iterable[Mapping[str, Any]]) -> List[Dict[str,
 
 def cup_list_data(
     config: Any,
+    env_name: str,
     profiles: Optional[Iterable[str]] = None,
     installed: Optional[bool] = None,
-    env_name: Optional[str] = None,
-    env_dir: Any = None,
 ) -> Dict[str, Any]:
     """Catalog payload for spa cup list. Never includes a token value."""
     present = set(profiles or ())
     known = profiles is not None
     if installed is None:
         installed = cup_is_installed()
-    env = env_name if env_name is not None else cup_env_name(config, env_dir=env_dir)
     hosts: List[Dict[str, Any]] = []
-    for row in selected_cup_hosts(config, env_name=env):
+    for row in selected_cup_hosts(config, env_name):
         login = row["login"]
         hosts.append(
             {
@@ -496,8 +505,8 @@ def remove_cup_profile(name: str) -> Optional[str]:
 
 def prune_cup_auth_profiles(
     config: Any,
+    env_name: str,
     existing: Optional[Iterable[str]] = None,
-    env_name: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Remove owned profiles present in cup auth list. Exact names only."""
     present: Iterable[str]

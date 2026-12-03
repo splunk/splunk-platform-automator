@@ -91,6 +91,33 @@ def test_inventory_emits_resolved_cup_hostvars():
     assert hostvars["cup_token_expire"] == 30
     assert hostvars["cup_insecure"] is True
     assert hostvars["cup_name_prefix"] == "lab"
+    assert "cup_login" not in hostvars
+
+
+def test_inventory_cup_login_uses_env_dir_not_splunk_env_name():
+    module = _inventory_module()
+    inventory = _Inventory()
+    config = {
+        "splunk_defaults": {"splunk_env_name": "splk"},
+        "cup": {"connect": True},
+        "splunk_hosts": [
+            {"name": "sh1", "roles": ["search_head"]},
+            {"name": "sh2", "roles": ["search_head"], "cup": {"name_prefix": "other"}},
+        ],
+    }
+    for host in config["splunk_hosts"]:
+        module.publish_host_vars(
+            inventory, host["name"], host, config=config, env_dir="/labs/my-lab"
+        )
+    assert inventory.hosts["sh1"]["cup_login"] == "spa-my-lab-sh1"
+    assert inventory.hosts["sh2"]["cup_login"] == "other-my-lab-sh2"
+    from spa.cup import selected_cup_hosts
+
+    listed = {row["host"]: row["login"] for row in selected_cup_hosts(config, "my-lab")}
+    assert listed == {
+        "sh1": inventory.hosts["sh1"]["cup_login"],
+        "sh2": inventory.hosts["sh2"]["cup_login"],
+    }
 
 
 def test_inventory_optional_sections_include_cup():
@@ -181,7 +208,7 @@ splunk_hosts:
 
 
 SELECTION_CONFIG = {
-    "splunk_defaults": {"splunk_env_name": "lab"},
+    "splunk_defaults": {"splunk_env_name": "splk"},
     "cup": {"connect": True},
     "splunk_hosts": [
         {"name": "sh1", "roles": ["search_head"]},
@@ -200,7 +227,7 @@ SELECTION_CONFIG = {
 def test_selected_hosts_default_profile_name_and_host_prefix_override():
     from spa.cup import selected_cup_hosts
 
-    rows = selected_cup_hosts(SELECTION_CONFIG)
+    rows = selected_cup_hosts(SELECTION_CONFIG, "lab")
     by_host = {row["host"]: row for row in rows}
     assert set(by_host) == {"sh1", "idx1", "sh2"}
     assert by_host["sh1"]["login"] == "spa-lab-sh1"
@@ -216,40 +243,59 @@ def test_selected_hosts_default_profile_name_and_host_prefix_override():
 def test_prune_set_uses_exact_profile_names_only():
     from spa.cup import prune_profile_names, prune_set
 
-    names = prune_profile_names(SELECTION_CONFIG)
+    names = prune_profile_names(SELECTION_CONFIG, "lab")
     assert names == {"spa-lab-sh1", "spa-lab-idx1", "other-lab-sh2"}
     assert "spa-lab-uf1" not in names
     existing = {"spa-lab-sh1", "spa-lab-2-sh1", "other-lab-sh2", "hand-made"}
-    assert prune_set(SELECTION_CONFIG, existing) == {"spa-lab-sh1", "other-lab-sh2"}
-    assert "spa-lab-2-sh1" not in prune_set(SELECTION_CONFIG, existing)
+    assert prune_set(SELECTION_CONFIG, existing, "lab") == {"spa-lab-sh1", "other-lab-sh2"}
+    assert "spa-lab-2-sh1" not in prune_set(SELECTION_CONFIG, existing, "lab")
 
 
 def test_host_only_connect_selects_without_root_cup_block():
     from spa.cup import selected_cup_hosts
 
     config = {
-        "splunk_defaults": {"splunk_env_name": "lab"},
+        "splunk_defaults": {"splunk_env_name": "splk"},
         "splunk_hosts": [
             {"name": "sh1", "roles": ["search_head"], "cup": {"connect": True}},
             {"name": "idx1", "roles": ["indexer"]},
         ],
     }
-    rows = selected_cup_hosts(config)
+    rows = selected_cup_hosts(config, "lab")
     assert [row["host"] for row in rows] == ["sh1"]
     assert rows[0]["login"] == "spa-lab-sh1"
 
 
-def test_env_name_falls_back_to_env_dir_basename():
+def test_env_name_is_registered_init_name_else_dir_basename(tmp_path, monkeypatch):
     from spa.cup import cup_env_name
+    from spa.registry import register_environment
 
-    assert cup_env_name({"splunk_defaults": {"splunk_env_name": "lab"}}) == "lab"
-    assert cup_env_name({}, env_dir="/tmp/my-lab") == "my-lab"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    named = tmp_path / "lab-dir"
+    named.mkdir()
+    unnamed = tmp_path / "my-lab"
+    unnamed.mkdir()
+    register_environment("blue", named)
+    assert cup_env_name(named) == "blue"
+    assert cup_env_name(str(named) + "/") == "blue"
+    assert cup_env_name(unnamed) == "my-lab"
+
+    module = _inventory_module()
+    inventory = _Inventory()
+    host = {"name": "sh1", "roles": ["search_head"]}
+    config = {
+        "splunk_defaults": {"splunk_env_name": "splk"},
+        "cup": {"connect": True},
+        "splunk_hosts": [host],
+    }
+    module.publish_host_vars(inventory, "sh1", host, config=config, env_dir=named)
+    assert inventory.hosts["sh1"]["cup_login"] == "spa-blue-sh1"
 
 
 def test_cup_list_data_absent_when_cup_missing_and_present_from_auth_list():
     from spa.cup import CUP_NOT_INSTALLED, cup_list_data, format_cup_list_text
 
-    missing = cup_list_data(SELECTION_CONFIG, profiles=None, installed=False)
+    missing = cup_list_data(SELECTION_CONFIG, "lab", profiles=None, installed=False)
     assert missing["cup_installed"] is False
     assert missing["reason"] == CUP_NOT_INSTALLED
     assert "next" not in missing
@@ -273,7 +319,7 @@ def test_cup_list_data_absent_when_cup_missing_and_present_from_auth_list():
         }
 
     present = cup_list_data(
-        SELECTION_CONFIG, profiles={"spa-lab-sh1", "spa-lab-2-sh1"}, installed=True
+        SELECTION_CONFIG, "lab", profiles={"spa-lab-sh1", "spa-lab-2-sh1"}, installed=True
     )
     assert present["cup_installed"] is True
     assert "reason" not in present
@@ -292,6 +338,7 @@ def test_cup_list_data_absent_when_cup_missing_and_present_from_auth_list():
     assert "not connected" in follow[0]["ask"]
     all_connected = cup_list_data(
         SELECTION_CONFIG,
+        "lab",
         profiles={"spa-lab-sh1", "spa-lab-idx1", "other-lab-sh2"},
         installed=True,
     )
@@ -305,7 +352,7 @@ LIST_CONFIG = """\
 plugin: splunk-platform-automator
 schema_version: 1
 splunk_defaults:
-  splunk_env_name: lab
+  splunk_env_name: splk
   splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
 cup:
   connect: true
@@ -321,7 +368,7 @@ def test_cup_list_cli_shows_selection_when_cup_missing(tmp_path, monkeypatch):
     import json
 
     monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
-    dest = write_min_env(tmp_path / "env")
+    dest = write_min_env(tmp_path / "lab")
     (dest / "config" / "splunk_config.yml").write_text(LIST_CONFIG, encoding="utf-8")
     env = {"SPA_HOME": str(PROJECT_ROOT), "SPA_ENV_DIR": str(dest)}
     human = run_spa_inprocess(["--no-agent", "cup", "list"], extra_env=env)
@@ -346,7 +393,7 @@ def test_cup_list_cli_shows_selection_when_cup_missing(tmp_path, monkeypatch):
 
 def test_cup_connect_skipped_when_cup_missing(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
-    dest = write_min_env(tmp_path / "env")
+    dest = write_min_env(tmp_path / "lab")
     (dest / "config" / "splunk_config.yml").write_text(LIST_CONFIG, encoding="utf-8")
     env = {"SPA_HOME": str(PROJECT_ROOT), "SPA_ENV_DIR": str(dest)}
     human = run_spa_inprocess(["--no-agent", "cup", "connect", "--yes"], extra_env=env)
@@ -579,7 +626,7 @@ def test_cup_connect_session_shapes_mocked_playbook_stats(tmp_path, monkeypatch)
         "spa.cup.shutil.which",
         lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
     )
-    dest = write_min_env(tmp_path / "env")
+    dest = write_min_env(tmp_path / "lab")
     (dest / "config" / "splunk_config.yml").write_text(LIST_CONFIG, encoding="utf-8")
     monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
     monkeypatch.setenv("SPA_ENV_DIR", str(dest))
@@ -680,7 +727,7 @@ terraform:
 cup:
   connect: true
 splunk_defaults:
-  splunk_env_name: lab
+  splunk_env_name: splk
 splunk_hosts:
   - name: idx1
     roles: [indexer]
@@ -695,7 +742,7 @@ terraform:
   aws:
     region: eu-central-1
 splunk_defaults:
-  splunk_env_name: lab
+  splunk_env_name: splk
 splunk_hosts:
   - name: idx1
     roles: [indexer]
@@ -739,6 +786,7 @@ def test_prune_cup_auth_profiles_removes_exact_owned_names_only(monkeypatch):
     )
     rows = prune_cup_auth_profiles(
         SELECTION_CONFIG,
+        "lab",
         existing={"spa-lab-sh1", "spa-lab-2-sh1", "hand-made", "other-lab-sh2"},
     )
     assert set(removed) == {"spa-lab-sh1", "other-lab-sh2"}
@@ -758,7 +806,7 @@ def test_deploy_succeeds_without_cup_when_connect_not_true(tmp_path, monkeypatch
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_NO_CUP_CONFIG, monkeypatch)
     called = []
 
-    def fake_connect(self, confirm=False, agent=False):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
         called.append((confirm, agent))
         return CommandResult(ok=True, data={"hosts": []})
 
@@ -802,7 +850,7 @@ def test_deploy_runs_cup_connect_after_site_when_hosts_selected(tmp_path, monkey
     )
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
 
-    def fake_connect(self, confirm=False, agent=False):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
         order.append(("cup_connect", confirm, agent))
         return CommandResult(
             ok=True,
@@ -844,7 +892,7 @@ def test_deploy_skips_cup_connect_when_site_fails(tmp_path, monkeypatch):
     )
     called = []
 
-    def fake_connect(self, confirm=False, agent=False):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
         called.append(True)
         return CommandResult(ok=True, data={"hosts": []})
 
@@ -866,7 +914,7 @@ def test_deploy_failed_cup_connect_is_not_ok_hosts_stay(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
 
-    def fake_connect(self, confirm=False, agent=False):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
         return CommandResult(
             ok=False,
             error="cup connect failed (idx1: mint failed)",
@@ -918,7 +966,7 @@ def test_destroy_prunes_owned_profiles_when_connect_true(tmp_path, monkeypatch):
             return 0
 
     monkeypatch.setattr("spa.providers.get_provider", lambda _paths: FakeProvider())
-    dest = write_min_env(tmp_path / "env")
+    dest = write_min_env(tmp_path / "lab")
     (dest / "config" / "splunk_config.yml").write_text(DEPLOY_CUP_CONFIG, encoding="utf-8")
     monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
     monkeypatch.setenv("SPA_ENV_DIR", str(dest))
@@ -953,7 +1001,7 @@ def test_destroy_succeeds_without_cup_when_connect_not_true(tmp_path, monkeypatc
             return 0
 
     monkeypatch.setattr("spa.providers.get_provider", lambda _paths: FakeProvider())
-    dest = write_min_env(tmp_path / "env")
+    dest = write_min_env(tmp_path / "lab")
     (dest / "config" / "splunk_config.yml").write_text(
         DEPLOY_NO_CUP_CONFIG, encoding="utf-8"
     )
@@ -986,7 +1034,7 @@ def test_destroy_succeeds_without_cup_when_connect_true(tmp_path, monkeypatch):
             return 0
 
     monkeypatch.setattr("spa.providers.get_provider", lambda _paths: FakeProvider())
-    dest = write_min_env(tmp_path / "env")
+    dest = write_min_env(tmp_path / "lab")
     (dest / "config" / "splunk_config.yml").write_text(DEPLOY_CUP_CONFIG, encoding="utf-8")
     monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
     monkeypatch.setenv("SPA_ENV_DIR", str(dest))
@@ -996,3 +1044,55 @@ def test_destroy_succeeds_without_cup_when_connect_true(tmp_path, monkeypatch):
     assert result.ok, result.error
     assert removed == []
 
+
+
+def test_cup_connect_tasks_that_touch_the_token_use_no_log():
+    import re
+
+    secret = re.compile(r"\bcup_token\b")
+    _plays, tasks = _cup_connect_plays_and_tasks()
+    touching = [
+        (task, no_log)
+        for task, no_log in tasks
+        if "block" not in task
+        and secret.search(str({k: v for k, v in task.items() if k not in ("name", "when")}))
+    ]
+    assert touching, "expected tasks that reference the minted token"
+    for task, no_log in touching:
+        assert no_log is True, task.get("name")
+
+
+def test_cup_connect_mint_play_ignores_unreachable_hosts():
+    plays, _tasks = _cup_connect_plays_and_tasks()
+    mint = [play for play in plays if play.get("hosts") == "cup_mint"]
+    assert len(mint) == 1
+    assert mint[0].get("ignore_unreachable") is True
+
+
+def test_deploy_hosts_limit_reaches_cup_connect(tmp_path, monkeypatch):
+    from spa.api import CommandResult
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
+    monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
+    paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
+    monkeypatch.setattr(
+        "spa.api.LocalSpaSession._resolve_hosts", lambda self, hosts: list(hosts or []) or None
+    )
+    seen = {}
+
+    def fake_run(self, name, extra=None, confirm=False, agent=False, **_k):
+        seen["name"] = name
+        seen["extra"] = extra
+        return CommandResult(ok=True, data={"custom_stats": {"cup_connect_hosts": []}})
+
+    monkeypatch.setattr("spa.api.LocalSpaSession.run", fake_run)
+    result = session.deploy(hosts=["idx1"], confirm=True, agent=True)
+    assert result.ok, result.error
+    assert seen["name"] == "cup_connect"
+    assert seen["extra"][0] == "-e"
+    assert __import__("json").loads(seen["extra"][1]) == {"cup_limit_hosts": ["idx1"]}
+    assert "--limit" not in seen["extra"]

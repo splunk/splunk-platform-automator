@@ -268,7 +268,7 @@ splunk_hosts:
 | `cup` | object | optional | Optional cup login to Splunk Enterprise hosts after deploy. Holds no value itself. |
 | `cup.connect` | boolean | optional; default=False | When true, mint a Splunk auth token and register a cup enterprise profile for selected Splunk Enterprise hosts. Requires the cup binary on PATH when true. |
 | `cup.insecure` | boolean | optional; default=True | When true, cup skips certificate verification for lab hosts. |
-| `cup.name_prefix` | string | optional; default='spa'; pattern=^[A-Za-z0-9][A-Za-z0-9_.-]*$ | First label of the cup profile name, joined as prefix-env-host. |
+| `cup.name_prefix` | string | optional; default='spa'; pattern=^[A-Za-z0-9][A-Za-z0-9_.-]*$ | First label of the cup profile name, joined as prefix-env-host, where env is the SPA environment name from spa init. |
 | `cup.token_expire` | integer | optional; default=999; ge=1 | Token lifetime in days, sent as expires_on=+Nd. Minimum 1. |
 | `cup.user` | string | optional; default='admin'; min_length=1 | Splunk user the minted token is issued to. |
 
@@ -626,7 +626,7 @@ splunk_systemd: {}
 | `splunk_hosts[].cup` | object | optional | Per-host override of `cup`: Optional cup login to Splunk Enterprise hosts after deploy. Holds no value itself. |
 | `splunk_hosts[].cup.connect` | boolean | optional; default=False | Per-host override of `cup.connect`: When true, mint a Splunk auth token and register a cup enterprise profile for selected Splunk Enterprise hosts. Requires the cup binary on PATH when true. |
 | `splunk_hosts[].cup.insecure` | boolean | optional; default=True | Per-host override of `cup.insecure`: When true, cup skips certificate verification for lab hosts. |
-| `splunk_hosts[].cup.name_prefix` | string | optional; default='spa'; pattern=^[A-Za-z0-9][A-Za-z0-9_.-]*$ | Per-host override of `cup.name_prefix`: First label of the cup profile name, joined as prefix-env-host. |
+| `splunk_hosts[].cup.name_prefix` | string | optional; default='spa'; pattern=^[A-Za-z0-9][A-Za-z0-9_.-]*$ | Per-host override of `cup.name_prefix`: First label of the cup profile name, joined as prefix-env-host, where env is the SPA environment name from spa init. |
 | `splunk_hosts[].cup.token_expire` | integer | optional; default=999; ge=1 | Per-host override of `cup.token_expire`: Token lifetime in days, sent as expires_on=+Nd. Minimum 1. |
 | `splunk_hosts[].cup.user` | string | optional; default='admin'; min_length=1 | Per-host override of `cup.user`: Splunk user the minted token is issued to. |
 | `splunk_hosts[].custom` | CustomConfig | optional | Extra Ansible variables for this host only, such as ansible_port. No default. Address, user, and key for an external host belong in inventory/hosts. |

@@ -5,17 +5,17 @@
   vars:
     cup_failed_row:
       host: "{{ cup_host }}"
-      login: "{{ hostvars[cup_host].cup_profile_name | default(hostvars[cup_host].cup_name_prefix | default(cup_name_prefix) ~ '-' ~ cup_env_name ~ '-' ~ cup_host) }}"
+      login: "{{ hostvars[cup_host].cup_login }}"
       user: "{{ hostvars[cup_host].cup_user | default(cup_user) }}"
       status: failed
-      reason: "{{ hostvars[cup_host].cup_mint_reason | default('mint failed') }}"
+      reason: "{{ hostvars[cup_host].cup_mint_reason | default('mint did not complete on host') }}"
   when: hostvars[cup_host].cup_token is not defined
 
 - name: Login cup profile from minted token
   when: hostvars[cup_host].cup_token is defined
   vars:
     cup_login_url: "https://{{ hostvars[cup_host].ansible_host }}:{{ hostvars[cup_host].splunkd_port | default(cup_splunkd_port) }}"
-    cup_login_name: "{{ hostvars[cup_host].cup_profile_name | default(hostvars[cup_host].cup_name_prefix | default(cup_name_prefix) ~ '-' ~ cup_env_name ~ '-' ~ cup_host) }}"
+    cup_login_name: "{{ hostvars[cup_host].cup_login }}"
     cup_login_insecure: "{{ hostvars[cup_host].cup_insecure | default(cup_insecure) | bool }}"
   block:
     - name: Create a 0600 token file when cup supports --token-file
@@ -38,64 +38,53 @@
 
     - name: Register cup enterprise profile
       ansible.builtin.command:
-        argv:
-          - cup
-          - --no-agent
-          - auth
-          - login
-          - --target
-          - enterprise
-          - --url
-          - "{{ cup_login_url }}"
-          - --name
-          - "{{ cup_login_name }}"
-          - "{{ '--token-file' if (cup_has_token_file | bool) else '--token' }}"
-          - "{{ cup_token_file.path if (cup_has_token_file | bool) else hostvars[cup_host].cup_token }}"
-          - --yes
-          - --no-skills
-      register: cup_login_secure
+        argv: "{{ cup_login_argv }}"
+      vars:
+        cup_login_argv: >-
+          {{ ['cup', '--no-agent', 'auth', 'login', '--target', 'enterprise',
+              '--url', cup_login_url, '--name', cup_login_name]
+             + (['--token-file', cup_token_file.path] if (cup_has_token_file | bool)
+                else ['--token', hostvars[cup_host].cup_token])
+             + (['--insecure'] if (cup_login_insecure | bool) else [])
+             + ['--yes', '--no-skills'] }}
+      register: cup_login_cmd
       no_log: true
       failed_when: false
+      changed_when: cup_login_cmd.rc | default(1) | int == 0
       environment: "{{ {'SPLUNK_INSECURE': '1'} if (cup_login_insecure | bool) else {} }}"
-      when: not (cup_login_insecure | bool)
 
-    - name: Register cup enterprise profile with --insecure
-      ansible.builtin.command:
-        argv:
-          - cup
-          - --no-agent
-          - auth
-          - login
-          - --target
-          - enterprise
-          - --url
-          - "{{ cup_login_url }}"
-          - --name
-          - "{{ cup_login_name }}"
-          - "{{ '--token-file' if (cup_has_token_file | bool) else '--token' }}"
-          - "{{ cup_token_file.path if (cup_has_token_file | bool) else hostvars[cup_host].cup_token }}"
-          - --insecure
-          - --yes
-          - --no-skills
-      register: cup_login_insecure_result
-      no_log: true
-      failed_when: false
-      environment:
-        SPLUNK_INSECURE: "1"
-      when: cup_login_insecure | bool
+    - name: Reset identity check for this host
+      ansible.builtin.set_fact:
+        cup_verify_ok: false
+        cup_verify_reason: ""
 
+    - name: Verify the new profile signs in as cup.user
+      ansible.builtin.include_tasks: verify.yml
+      vars:
+        cup_verify_name: "{{ cup_login_name }}"
+        cup_verify_user: "{{ hostvars[cup_host].cup_user | default(cup_user) }}"
+        cup_verify_insecure: "{{ cup_login_insecure }}"
+      when: cup_login_cmd.rc | default(1) | int == 0
+
+    # Reads only rc and the first stderr line; never copy cup_login_cmd into a fact (its cmd holds the token).
     - name: Record cup login result
       ansible.builtin.set_fact:
         cup_connect_rows: "{{ cup_connect_rows + [cup_login_row] }}"
-        cup_login_result: "{{ cup_login_insecure_result if (cup_login_insecure | bool) else cup_login_secure }}"
       vars:
-        cup_login_rc: "{{ (cup_login_insecure_result.rc if (cup_login_insecure | bool) else cup_login_secure.rc) | default(1) | int }}"
+        cup_login_rc: "{{ cup_login_cmd.rc | default(1) | int }}"
+        cup_login_error: >-
+          {{ ((((cup_login_cmd.stderr | default('') | trim) or (cup_login_cmd.stdout | default('') | trim)
+               or 'no output').splitlines() | first)
+              | replace(hostvars[cup_host].cup_token, '***') | truncate(200)) }}
         cup_login_row:
           host: "{{ cup_host }}"
           login: "{{ cup_login_name }}"
           user: "{{ hostvars[cup_host].cup_user | default(cup_user) }}"
-          status: "{{ 'created' if (cup_login_rc | int == 0) else 'failed' }}"
-          reason: "{{ '' if (cup_login_rc | int == 0) else 'cup auth login failed' }}"
+          status: "{{ 'created' if (cup_login_rc | int == 0 and cup_verify_ok | bool) else 'failed' }}"
+          reason: >-
+            {{ ('cup auth login failed: ' ~ cup_login_error) if (cup_login_rc | int != 0)
+               else ('' if (cup_verify_ok | bool) else cup_verify_reason) }}
+      no_log: true
   always:
     - name: Delete cup token tempfile
       ansible.builtin.file:

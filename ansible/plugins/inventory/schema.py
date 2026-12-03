@@ -149,7 +149,8 @@ class CupConfig(BaseModel):
         None,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$",
         description=(
-            "First label of the cup profile name, joined as prefix-env-host. "
+            "First label of the cup profile name, joined as prefix-env-host, where env is "
+            "the SPA environment name from spa init. "
             "Default spa. Omit the key to keep that."
         ),
     )

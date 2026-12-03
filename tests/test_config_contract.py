@@ -919,7 +919,7 @@ class TestTransactionContract:
         path.chmod(0o640)
         before = path.read_bytes()
 
-        def fail_validation(candidate, spa_home):
+        def fail_validation(candidate, spa_home, **_kwargs):
             raise ConfigEditError("injected validation failure")
 
         monkeypatch.setattr(editor, "_validate", fail_validation)
@@ -1311,6 +1311,21 @@ class TestCupConnectGate:
         )
         assert host["changed"] is True
         assert _load(path)["splunk_hosts"][0]["cup"]["token_expire"] == 7
+
+    def test_unrelated_write_succeeds_when_connect_already_true_without_cup(
+        self, tmp_path, monkeypatch
+    ):
+        path = _config(tmp_path)
+        monkeypatch.setattr(
+            "spa.cup.shutil.which", lambda name, **_k: "/usr/bin/cup" if name == "cup" else None
+        )
+        config_set(path, PROJECT_ROOT, "cup.connect", "true")
+        monkeypatch.setattr("spa.cup.shutil.which", self._no_cup)
+        result = config_set(path, PROJECT_ROOT, "cup.user", "cup_reader")
+        assert result["changed"] is True
+        assert _load(path)["cup"] == {"connect": True, "user": "cup_reader"}
+        with pytest.raises(ConfigEditError, match="Install cup"):
+            config_set(path, PROJECT_ROOT, "splunk_hosts[name=sh].cup.connect", "true")
 
 
 class TestAddContract:

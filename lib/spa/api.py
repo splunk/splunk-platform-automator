@@ -401,7 +401,12 @@ class SpaSession(Protocol):
 
     def cup_list(self) -> CommandResult: ...
 
-    def cup_connect(self, confirm: bool = False, agent: bool = False) -> CommandResult: ...
+    def cup_connect(
+        self,
+        confirm: bool = False,
+        agent: bool = False,
+        limit_hosts: Optional[Sequence[str]] = None,
+    ) -> CommandResult: ...
 
     def hosts_list(
         self, status: bool = False, hosts: Optional[Sequence[str]] = None
@@ -2245,7 +2250,7 @@ class LocalSpaSession:
         if resolved:
             data["hosts"] = resolved
         if rc == 0:
-            cup_result = self._connect_cup_after_deploy(config, agent=agent)
+            cup_result = self._connect_cup_after_deploy(config, agent=agent, hosts=resolved)
             if cup_result is not None:
                 data["cup"] = cup_result.data or {}
                 if not cup_result.ok:
@@ -2631,17 +2636,24 @@ class LocalSpaSession:
         return _mutation_result("licenses add", data)
 
     def _connect_cup_after_deploy(
-        self, config: Any, agent: bool
+        self, config: Any, agent: bool, hosts: Optional[Sequence[str]] = None
     ) -> Optional[CommandResult]:
-        from spa.cup import selected_cup_hosts
+        from spa.cup import cup_env_name, selected_cup_hosts
 
-        if not selected_cup_hosts(config):
+        selected = {
+            row["host"]
+            for row in selected_cup_hosts(config, cup_env_name(self.paths.spa_env_dir))
+        }
+        if hosts:
+            selected &= set(hosts)
+        if not selected:
             return None
-        return self.cup_connect(confirm=True, agent=agent)
+        return self.cup_connect(confirm=True, agent=agent, limit_hosts=hosts)
 
     def _prune_cup_after_destroy(self, result: CommandResult) -> CommandResult:
         from spa.cup import (
             cup_connect_is_enabled,
+            cup_env_name,
             cup_is_installed,
             prune_cup_auth_profiles,
         )
@@ -2653,7 +2665,7 @@ class LocalSpaSession:
             return result
         if not cup_connect_is_enabled(config) or not cup_is_installed():
             return result
-        rows = prune_cup_auth_profiles(config)
+        rows = prune_cup_auth_profiles(config, cup_env_name(self.paths.spa_env_dir))
         if not rows:
             return result
         data = dict(result.data or {})
@@ -2669,7 +2681,12 @@ class LocalSpaSession:
         blocked = self._env_gate()
         if blocked:
             return blocked
-        from spa.cup import cup_is_installed, cup_list_data, list_cup_auth_profiles
+        from spa.cup import (
+            cup_env_name,
+            cup_is_installed,
+            cup_list_data,
+            list_cup_auth_profiles,
+        )
         from spa.next_steps import cup_list_next
         from spa.preflight import load_config_mapping
 
@@ -2678,9 +2695,9 @@ class LocalSpaSession:
         profiles = list_cup_auth_profiles() if installed else None
         data = cup_list_data(
             config,
+            cup_env_name(self.paths.spa_env_dir),
             profiles=profiles,
             installed=installed,
-            env_dir=self.paths.spa_env_dir,
         )
         if installed:
             follow = cup_list_next(data)
@@ -2688,7 +2705,12 @@ class LocalSpaSession:
                 data["next"] = follow
         return CommandResult(ok=True, data=data)
 
-    def cup_connect(self, confirm: bool = False, agent: bool = False) -> CommandResult:
+    def cup_connect(
+        self,
+        confirm: bool = False,
+        agent: bool = False,
+        limit_hosts: Optional[Sequence[str]] = None,
+    ) -> CommandResult:
         blocked = self._env_gate()
         if blocked:
             return blocked
@@ -2703,7 +2725,10 @@ class LocalSpaSession:
 
         if not cup_is_installed():
             return CommandResult(ok=False, error=CUP_NOT_INSTALLED, code=1)
-        result = self.run("cup_connect", confirm=confirm, agent=agent)
+        extra = None
+        if limit_hosts:
+            extra = ["-e", json.dumps({"cup_limit_hosts": list(limit_hosts)})]
+        result = self.run("cup_connect", extra=extra, confirm=confirm, agent=agent)
         payload = result.data if isinstance(result.data, dict) else None
         rows = cup_connect_rows_from_run(payload)
         if not rows and not result.ok:

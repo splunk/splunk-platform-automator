@@ -1,0 +1,47 @@
+---
+# Inputs: cup_verify_name (profile), cup_verify_user (expected Splunk user), cup_verify_insecure.
+# Outputs: cup_verify_ok, cup_verify_reason.
+# whoami exits 0 and prints the default profile when --profile is unknown, so the
+# profile name in the output is checked too, not only the exit code.
+- name: Ask cup which identity the profile uses
+  ansible.builtin.command:
+    argv:
+      - cup
+      - --no-agent
+      - auth
+      - whoami
+      - --profile
+      - "{{ cup_verify_name }}"
+      - --output
+      - json
+  register: cup_whoami
+  failed_when: false
+  changed_when: false
+  environment: "{{ {'SPLUNK_INSECURE': '1'} if (cup_verify_insecure | bool) else {} }}"
+
+- name: Compare cup identity with the configured cup.user
+  ansible.builtin.set_fact:
+    cup_verify_ok: >-
+      {{ cup_whoami_rc | int == 0
+         and cup_whoami_identity.profile | default('') == cup_verify_name
+         and cup_whoami_identity.target | default('') == 'enterprise'
+         and cup_whoami_identity.username | default('') == cup_verify_user }}
+    cup_verify_reason: >-
+      {%- if cup_whoami_rc | int != 0 -%}
+      cup auth whoami failed
+      {%- elif cup_whoami_identity.profile | default('') != cup_verify_name -%}
+      cup auth whoami reports profile {{ cup_whoami_identity.profile | default('none', true) }}, expected {{ cup_verify_name }}
+      {%- elif cup_whoami_identity.target | default('') != 'enterprise' -%}
+      cup auth whoami reports target {{ cup_whoami_identity.target | default('none', true) }}, expected enterprise
+      {%- elif cup_whoami_identity.username | default('') != cup_verify_user -%}
+      cup auth whoami reports user {{ cup_whoami_identity.username | default('none', true) }}, expected {{ cup_verify_user }}
+      {%- endif -%}
+  vars:
+    cup_whoami_rc: "{{ cup_whoami.rc | default(1) }}"
+    cup_whoami_parsed: >-
+      {{ (cup_whoami.stdout | from_json)
+         if ((cup_whoami.stdout | default('') | trim).startswith('{')) else {} }}
+    cup_whoami_identity: >-
+      {{ cup_whoami_parsed.data
+         if (cup_whoami_parsed.data is defined and cup_whoami_parsed.data is mapping)
+         else cup_whoami_parsed }}

@@ -361,6 +361,22 @@ def test_config_cup_connect_ignores_comments_and_connect_false():
     )
 
 
+def test_config_cup_connect_reads_flow_style_and_list_item_cup():
+    from spa.doctor import _config_cup_connect
+
+    assert _config_cup_connect("cup: {connect: true}\n") is True
+    assert _config_cup_connect("cup: {user: admin, connect: false}\n") is False
+    assert _config_cup_connect("splunk_hosts:\n  - name: sh1\n    cup: {connect: yes}\n") is True
+    assert _config_cup_connect("splunk_hosts:\n  - cup:\n      connect: true\n    name: sh1\n") is True
+    assert (
+        _config_cup_connect(
+            "splunk_hosts:\n  - name: sh1\n    cup:\n      connect: false\n"
+            "  - name: sh2\n    connect: true\n"
+        )
+        is False
+    )
+
+
 def _cup_doctor_env(tmp_path, body):
     dest = tmp_path / "env"
     dest.mkdir()

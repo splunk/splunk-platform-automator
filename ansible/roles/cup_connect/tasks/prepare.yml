@@ -1,9 +1,9 @@
 ---
-- name: Resolve cup environment name
+- name: Reset cup connect state
   ansible.builtin.set_fact:
-    cup_env_name: "{{ splunk_env_name | default(spa_env_dir | basename, true) }}"
     cup_connect_rows: []
     cup_mint_hosts: []
+    cup_selected_hosts: []
     cup_selected_logins: []
     cup_owned_logins: []
     cup_login_to_host: {}
@@ -14,21 +14,33 @@
     cup_enterprise_hosts: "{{ cup_enterprise_hosts + (groups[item] | default([])) }}"
   loop: "{{ cup_enterprise_groups }}"
 
-- name: Deduplicate Enterprise-role hosts
+# spa deploy --hosts passes cup_limit_hosts; --limit would drop the localhost plays.
+- name: Deduplicate and limit Enterprise-role hosts
   ansible.builtin.set_fact:
-    cup_enterprise_hosts: "{{ cup_enterprise_hosts | unique | list }}"
+    cup_enterprise_hosts: >-
+      {{ (cup_enterprise_hosts | unique | list) | intersect(cup_limit_hosts)
+         if (cup_limit_hosts | default([]) | length) > 0
+         else (cup_enterprise_hosts | unique | list) }}
+
+- name: Require the inventory cup_login profile name
+  ansible.builtin.assert:
+    that: hostvars[item].cup_login is defined
+    fail_msg: "{{ item }} has no cup_login hostvar; the SPA inventory plugin could not import spa.cup"
+    quiet: true
+  loop: "{{ cup_enterprise_hosts }}"
+  when: item in hostvars
 
 - name: Record owned cup profile names
   ansible.builtin.set_fact:
-    cup_owned_logins: "{{ cup_owned_logins + [hostvars[item].cup_name_prefix | default(cup_name_prefix) ~ '-' ~ cup_env_name ~ '-' ~ item] }}"
-    cup_login_to_host: "{{ cup_login_to_host | default({}) | combine({(hostvars[item].cup_name_prefix | default(cup_name_prefix) ~ '-' ~ cup_env_name ~ '-' ~ item): item}) }}"
+    cup_owned_logins: "{{ cup_owned_logins + [hostvars[item].cup_login] }}"
+    cup_login_to_host: "{{ cup_login_to_host | combine({hostvars[item].cup_login: item}) }}"
   loop: "{{ cup_enterprise_hosts }}"
   when: item in hostvars
 
 - name: Record selected cup hosts
   ansible.builtin.set_fact:
-    cup_selected_hosts: "{{ cup_selected_hosts | default([]) + [item] }}"
-    cup_selected_logins: "{{ cup_selected_logins + [hostvars[item].cup_name_prefix | default(cup_name_prefix) ~ '-' ~ cup_env_name ~ '-' ~ item] }}"
+    cup_selected_hosts: "{{ cup_selected_hosts + [item] }}"
+    cup_selected_logins: "{{ cup_selected_logins + [hostvars[item].cup_login] }}"
   loop: "{{ cup_enterprise_hosts }}"
   when:
     - item in hostvars
@@ -49,31 +61,32 @@
 
 - name: Parse cup auth list
   ansible.builtin.set_fact:
-    cup_auth_profiles: "{{ cup_auth_list.stdout | from_json }}"
+    cup_auth_raw: "{{ cup_auth_list.stdout | from_json }}"
   when:
     - cup_auth_list.rc | default(1) | int == 0
     - (cup_auth_list.stdout | default('') | trim | length) > 0
 
-- name: Default empty cup auth list
+- name: Normalize cup auth list
   ansible.builtin.set_fact:
-    cup_auth_profiles: []
-  when: cup_auth_profiles is not defined
+    cup_auth_profiles: >-
+      {{ (cup_auth_raw.data | default([])) if (cup_auth_raw is mapping)
+         else (cup_auth_raw | default([])) }}
 
 - name: Record previous cup default profile
   ansible.builtin.set_fact:
-    cup_previous_default: "{{ (cup_auth_profiles | selectattr('default', 'equalto', true) | map(attribute='name') | list | first) | default('') }}"
-    cup_existing_names: "{{ cup_auth_profiles | map(attribute='name') | list }}"
+    cup_previous_default: "{{ (cup_auth_profiles | selectattr('default', 'defined') | selectattr('default', 'equalto', true) | map(attribute='name') | list | first) | default('') }}"
+    cup_existing_names: "{{ cup_auth_profiles | selectattr('name', 'defined') | map(attribute='name') | list }}"
 
 - name: Classify each selected cup host
   ansible.builtin.include_tasks: classify.yml
-  loop: "{{ cup_selected_hosts | default([]) }}"
+  loop: "{{ cup_selected_hosts }}"
   loop_control:
     loop_var: cup_host
 
 - name: Prune stale spa-managed cup profiles
   ansible.builtin.include_tasks: prune.yml
 
-- name: Add a local placeholder when no host needs a token
+- name: Add a local placeholder so the mint play never loses every host
   ansible.builtin.add_host:
     name: "{{ cup_mint_placeholder_host }}"
     groups: cup_mint
@@ -82,4 +95,3 @@
     ansible_become: false
     cup_mint_placeholder: true
   changed_when: false
-  when: cup_mint_hosts | length == 0

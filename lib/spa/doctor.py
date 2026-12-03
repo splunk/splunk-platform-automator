@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -215,6 +216,12 @@ def _config_providers(text: str) -> set:
     return providers
 
 
+_INLINE_CONNECT_TRUE = re.compile(
+    r"(?:^|[{,\s])connect\s*:\s*['\"]?(?:true|yes|on)['\"]?\s*(?:[,}]|$)",
+    re.IGNORECASE,
+)
+
+
 def _config_cup_connect(text: str) -> bool:
     """True when any authored cup.connect is true (root or host). No PyYAML."""
     cup_indent = None
@@ -226,8 +233,16 @@ def _config_cup_connect(text: str) -> bool:
         if cup_indent is not None and indent <= cup_indent:
             cup_indent = None
         stripped = line.strip()
+        if stripped.startswith("- "):
+            stripped = stripped[2:].lstrip()
+            indent = len(line) - len(stripped)
         key = stripped.split(":", 1)[0].strip()
         if key == "cup":
+            inline = stripped.split(":", 1)[1].strip()
+            if inline.startswith("{"):
+                if _INLINE_CONNECT_TRUE.search(inline):
+                    return True
+                continue
             cup_indent = indent
             continue
         if cup_indent is not None and indent > cup_indent and key == "connect":

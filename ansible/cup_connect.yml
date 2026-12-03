@@ -28,6 +28,9 @@
   become: "{{ false if (cup_mint_placeholder | default(false) | bool) else true }}"
   become_user: root
   gather_facts: false
+  # With the always-present placeholder host, a play where every real host fails
+  # does not stop the playbook, so the login play still reports failed rows.
+  ignore_unreachable: true
   tasks:
     - name: Skip placeholder mint host
       ansible.builtin.meta: end_host

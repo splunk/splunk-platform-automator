@@ -24,10 +24,11 @@ cup_audience: cup
 cup_splunkd_port: 8089
 # TCP probe timeout (seconds) before classifying a host as unreachable.
 cup_probe_timeout: 5
-# After enabling token auth, wait this many seconds between splunkd checks.
-cup_token_auth_wait_delay: 5
-# Give up waiting for token auth / splunkd after this many seconds.
-cup_token_auth_wait_timeout: 300
+# Inventory hostnames to connect; empty means every selected host. spa deploy --hosts sets it.
+cup_limit_hosts: []
+# KV store readiness poll before minting (token auth needs KV store; it lags splunkd restart).
+cup_kvstore_wait_retries: 40
+cup_kvstore_wait_delay: 15
 # Dummy inventory host so the mint play can run when no host needs a token.
 cup_mint_placeholder_host: cup_mint_none
 # Inventory groups treated as Splunk Enterprise (UF/Windows UF/LDAP are skipped).
