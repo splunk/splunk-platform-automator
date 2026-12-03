@@ -121,7 +121,7 @@ def test_catalog_recommended_values_match_schema_type_and_allowed():
     assert "terraform.aws.instance_type" in found
     assert found["terraform.aws.instance_type"] == "t3.medium"
     assert found["terraform.aws.root_volume_size"] == 50
-    assert found["os.packages"] == ["acl", "polkit"]
+    assert found["os.packages"] == ["sysstat", "lsof", "net-tools"]
 
 
 def test_catalog_discover_is_human_spa_commands():
@@ -632,6 +632,8 @@ def test_omit_default_is_a_payload_field():
     assert by_path["os.enable_time_sync_cron"]["default"] is False
     assert by_path["splunk_hosts[].os.enable_time_sync_cron"]["default"] is False
     assert by_path["os.packages"]["default"] == []
+    assert by_path["os.install_required_packages"]["default"] is True
+    assert by_path["splunk_hosts[].os.install_required_packages"]["default"] is True
     assert by_path["virtualbox.memory"]["default"] == 512
     assert "default" not in by_path["splunk_hosts[].iter.prefix"]
     assert "default" not in by_path["splunk_defaults.splunk_admin_password"]

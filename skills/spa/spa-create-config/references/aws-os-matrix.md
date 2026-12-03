@@ -33,26 +33,13 @@ spa --agent provider aws survey --region eu-central-1
 | Amazon Linux | Highest `al{YYYY}` SSM pointer (`kernel-default-x86_64`) under `/aws/service/ami-amazon-linux-latest/` |
 | Debian | Highest major version from Debian Cloud Team owner (`136693071363`), latest `debian-{N}-amd64-*` image |
 
-Defaults in `defaults/os.yml`: `disable_selinux: true`, `disable_apparmor: true`.
-
-## Policykit (polkit) — required for SPA playbooks
-
-Splunk playbooks check for `/usr/bin/pkaction` when `splunk_use_policykit` is true (default). **Ubuntu minimal AMIs often omit policykit** — install it in `os.packages` or set `splunk_defaults.splunk_use_policykit: false`.
-
-| OS family | Package name in `os.packages` |
-|-----------|-------------------------------|
-| Amazon Linux / RHEL | `polkit` |
-| Ubuntu | `policykit-1` |
-| Debian | `policykit-1` |
+Defaults in `defaults/os.yml`: `disable_selinux: true`, `disable_apparmor: true`. SPA installs acl and PolicyKit from guest OS facts unless `os.install_required_packages` is false.
 
 ## Amazon Linux 2023 example
 
 ```yaml
 os:
   set_hostname: true
-  packages:
-    - acl
-    - polkit
 
 terraform:
   aws:
@@ -65,9 +52,6 @@ terraform:
 ```yaml
 os:
   set_hostname: true
-  packages:
-    - acl
-    - polkit
 
 terraform:
   aws:
@@ -80,9 +64,6 @@ terraform:
 ```yaml
 os:
   set_hostname: true
-  packages:
-    - acl
-    - policykit-1
 
 terraform:
   aws:
@@ -95,9 +76,6 @@ terraform:
 ```yaml
 os:
   set_hostname: true
-  packages:
-    - acl
-    - policykit-1
 
 terraform:
   aws:
@@ -128,6 +106,5 @@ Custom AMI search (optional): `spa provider aws amis list --region REGION --name
 ## Skill rules
 
 - Prefer API discovery when credentials are available
-- Include **polkit** (or Ubuntu `policykit-1`) in global `os.packages` for all roles including forwarders
-- Author only non-default keys: `os.packages` and `os.set_hostname` if chosen. Do not set `disable_selinux`, `update_hosts_file`, `splunk_user_create`, `splunk_group_create`, or `enable_time_sync_cron` unless the operator asked to change the default. Never `config set os '{whole map}'`; set leaf paths.
+- Author only non-default keys: `os.set_hostname` if chosen, and `os.packages` only for extras such as Java 21 or Unix TA tools. Do not set `disable_selinux`, `update_hosts_file`, `splunk_user_create`, `splunk_group_create`, or `enable_time_sync_cron` unless the operator asked to change the default. Never `config set os '{whole map}'`; set leaf paths.
 - Warn when example AMI IDs may be stale

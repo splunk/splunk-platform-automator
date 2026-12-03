@@ -5,6 +5,12 @@
   ansible.builtin.apt:
     update_cache: yes
   when: ansible_facts['os_family'] == "Debian"
+  register: spa_common_apt_update
+
+- name: Record that the Debian apt cache was updated
+  ansible.builtin.set_fact:
+    spa_apt_cache_updated: true
+  when: spa_common_apt_update is succeeded
 
 - name: Try policykit-1 when requested
   ansible.builtin.package:

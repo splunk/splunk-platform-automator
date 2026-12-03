@@ -4615,5 +4615,138 @@ class TestHecConfig:
         assert {host.hec for host in result.splunk_hosts if host.hec} == {"o11y", "syslog"}
 
 
+class TestInstallRequiredPackages:
+    """os.install_required_packages is omit-safe true; reserved names are schema-gated."""
+
+    def _config(self, os=None, hosts=None, defaults=None):
+        config = {
+            "plugin": "splunk-platform-automator",
+            "splunk_hosts": hosts or [{"name": "idx1", "roles": ["indexer"]}],
+        }
+        if os is not None:
+            config["os"] = os
+        if defaults is not None:
+            config["splunk_defaults"] = defaults
+        return config
+
+    def test_omitted_flag_stays_unset_and_rejects_reserved_names(self):
+        result = validate_config(self._config())
+        assert result.os is None or result.os.install_required_packages is None
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(self._config(os={"packages": ["acl", "polkit"]}))
+        msg = str(exc_info.value)
+        assert "acl" in msg
+        assert "polkit" in msg
+        assert "spa config set os.packages '[]' --yes" in msg
+        assert "spa config set os.install_required_packages false --yes" in msg
+
+    def test_explicit_true_rejects_reserved_names_and_keeps_extras(self):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(
+                self._config(
+                    os={
+                        "install_required_packages": True,
+                        "packages": ["vim", "policykit-1"],
+                    }
+                )
+            )
+        msg = str(exc_info.value)
+        assert "policykit-1" in msg
+        assert "spa config set os.packages '[\"vim\"]' --yes" in msg
+        assert "spa config set os.install_required_packages false --yes" in msg
+
+    def test_per_host_reserved_names_rejected_when_flag_on(self):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(
+                self._config(
+                    hosts=[
+                        {
+                            "name": "idx1",
+                            "roles": ["indexer"],
+                            "os": {"packages": ["polkitd", "pkexec", "sysstat"]},
+                        }
+                    ]
+                )
+            )
+        msg = str(exc_info.value)
+        assert "polkitd" in msg
+        assert "pkexec" in msg
+        assert (
+            "spa config set 'splunk_hosts[name=idx1].os.packages' '[\"sysstat\"]' --yes"
+            in msg
+        )
+        assert "spa config set os.install_required_packages false --yes" in msg
+
+    def test_reserved_names_allowed_when_flag_off(self):
+        result = validate_config(
+            self._config(
+                os={
+                    "install_required_packages": False,
+                    "packages": ["acl", "polkit", "policykit-1", "polkitd", "pkexec"],
+                }
+            )
+        )
+        assert result.os.install_required_packages is False
+        assert result.os.packages == [
+            "acl",
+            "polkit",
+            "policykit-1",
+            "polkitd",
+            "pkexec",
+        ]
+
+    def test_per_host_override_wins(self):
+        result = validate_config(
+            self._config(
+                os={"packages": ["sysstat"]},
+                hosts=[
+                    {
+                        "name": "uf1",
+                        "roles": ["universal_forwarder"],
+                        "os": {
+                            "install_required_packages": False,
+                            "packages": ["acl", "polkit"],
+                        },
+                    }
+                ],
+            )
+        )
+        assert result.splunk_hosts[0].os.install_required_packages is False
+        assert result.splunk_hosts[0].os.packages == ["acl", "polkit"]
+
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(
+                self._config(
+                    os={
+                        "install_required_packages": False,
+                        "packages": ["acl", "polkit"],
+                    },
+                    hosts=[
+                        {
+                            "name": "idx1",
+                            "roles": ["indexer"],
+                            "os": {
+                                "install_required_packages": True,
+                                "packages": ["polkit"],
+                            },
+                        }
+                    ],
+                )
+            )
+        msg = str(exc_info.value)
+        assert "polkit" in msg
+        assert "splunk_hosts[name=idx1].os.packages" in msg
+
+    def test_policykit_names_rejected_when_use_policykit_false(self):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(
+                self._config(
+                    os={"packages": ["polkit"]},
+                    defaults={"splunk_use_policykit": False},
+                )
+            )
+        assert "polkit" in str(exc_info.value)
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

@@ -50,6 +50,7 @@ SPLUNK_SOFTWARE_ROLES = frozenset(
     }
 )
 HELPER_ROLES = frozenset({AllowedRole.ldap_server.value})
+RESERVED_OS_PACKAGES = frozenset({"acl", "polkit", "policykit-1", "polkitd", "pkexec"})
 
 # Roles that are allowed to have a 'site' variable
 ROLES_WITH_SITE = {AllowedRole.indexer, AllowedRole.search_head, AllowedRole.cluster_manager}
@@ -307,6 +308,15 @@ class OsConfig(BaseModel):
     packages: Optional[List[str]] = Field(
         None,
         description="Extra packages installed with the guest package manager before Splunk. Default none. Omit the key to keep that.",
+    )
+    install_required_packages: Optional[bool] = Field(
+        None,
+        description=(
+            "When true, install acl on every Linux host and PolicyKit on Splunk hosts, "
+            "chosen from guest OS facts. Default true. Omit the key to keep that. "
+            "Set false to manage both through os.packages yourself "
+            "(for example to install PolicyKit while splunk_use_policykit is false)."
+        ),
     )
     ssh_keys: Optional[List[str]] = Field(
         None,
@@ -3345,6 +3355,63 @@ class SplunkConfig(BaseModel):
                     "Use ignore or strict, or pin ES to a standalone search head."
                 )
         return self
+
+    @model_validator(mode='after')
+    def validate_reserved_os_packages(self) -> 'SplunkConfig':
+        """Reject reserved package names while install_required_packages is on."""
+        global_flag = _install_required_packages_on(self.os)
+        if global_flag:
+            _raise_reserved_os_packages("os.packages", self.os)
+        for host in self.splunk_hosts:
+            host_flag = (
+                host.os.install_required_packages
+                if host.os is not None and host.os.install_required_packages is not None
+                else global_flag
+            )
+            if not host_flag:
+                continue
+            selector = _config_host_selector(host)
+            _raise_reserved_os_packages("%s.os.packages" % selector, host.os)
+        return self
+
+
+def _install_required_packages_on(os_config: Optional[OsConfig]) -> bool:
+    if os_config is None or os_config.install_required_packages is None:
+        return True
+    return bool(os_config.install_required_packages)
+
+
+def _config_host_selector(host: SplunkHost) -> str:
+    if host.name:
+        return "splunk_hosts[name=%s]" % host.name
+    if host.iter is not None and host.iter.prefix:
+        return "splunk_hosts[iter.prefix=%s]" % host.iter.prefix
+    return "splunk_hosts[]"
+
+
+def _quote_config_path(path: str) -> str:
+    if any(char in path for char in "[]"):
+        return "'%s'" % path
+    return path
+
+
+def _raise_reserved_os_packages(packages_path: str, os_config: Optional[OsConfig]) -> None:
+    packages = list((os_config.packages if os_config is not None else None) or [])
+    reserved = [name for name in packages if name in RESERVED_OS_PACKAGES]
+    if not reserved:
+        return
+    remaining = [name for name in packages if name not in RESERVED_OS_PACKAGES]
+    raise ValueError(
+        "%s lists names SPA installs when os.install_required_packages is true: %s. "
+        "Remove them with spa config set %s '%s' --yes, "
+        "or spa config set os.install_required_packages false --yes."
+        % (
+            packages_path,
+            ", ".join(reserved),
+            _quote_config_path(packages_path),
+            json.dumps(remaining),
+        )
+    )
 
 
 # =============================================================================

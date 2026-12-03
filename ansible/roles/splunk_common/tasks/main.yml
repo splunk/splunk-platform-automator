@@ -11,6 +11,13 @@
 - name: Call check_systemctl from role splunk_common
   ansible.builtin.include_tasks: check_systemctl.yml
 
+- name: Call install_policykit from role splunk_common
+  ansible.builtin.include_tasks: install_policykit.yml
+  when:
+    - install_required_packages | default(true) | bool
+    - splunk_use_policykit | default(true) | bool
+    - ansible_facts['os_family']|lower != 'windows'
+
 - name: Call check_policykit from role splunk_common
   ansible.builtin.include_tasks: check_policykit.yml
 

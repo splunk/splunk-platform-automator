@@ -43,7 +43,8 @@ exit 1, `error` naming the unmet requirements, and `data` with `ready: false`,
 planned operations, and the redacted diff so the agent can retry with
 `--resolve`. `spa validate` may include `data.next` for missing required keys
 and known catalog gaps only, not for every Ansible or schema error.
-`os.packages` is a catalog gap only on configs with `terraform.aws`.
+`os.packages` is a catalog gap only on configs with `terraform.aws` when
+`os.install_required_packages` is false and packages are unset.
 `os.packages` and `terraform.aws.ssh_username` are settled when every host
 under `splunk_hosts[]` sets them per-host.
 

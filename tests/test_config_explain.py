@@ -85,7 +85,7 @@ def test_explain_os_keeps_decisions_on_the_selected_node_only():
     assert "ssh_username" in data["when_not_to_use"]
     packages = next(item for item in data["fields"] if item["name"] == "packages")
     assert "when_to_use" not in packages
-    assert "acl" in data["example"]
+    assert "sysstat" in data["example"]
     child = explain_config("os.packages")
     assert child["path"] == "os.packages"
     assert "fields" not in child or child["fields"] == []
@@ -284,7 +284,7 @@ def test_explain_list_and_integer_examples_stay_strict_json():
     """CFG-CLI-005. Unions, lists, and integers keep JSON tokens."""
     packages = explain_config("os.packages")
     shown = packages.get("example") or packages["command"]
-    assert shown == "spa config set os.packages '[\"acl\", \"polkit\"]'"
+    assert shown == "spa config set os.packages '[\"sysstat\", \"lsof\", \"net-tools\"]'"
     disk = explain_config("terraform.aws.root_volume_size")
     shown = disk.get("example") or disk["command"]
     assert shown == "spa config set terraform.aws.root_volume_size 50"

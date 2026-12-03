@@ -8,12 +8,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
-OS_PACKAGES = {
-    "ubuntu": ["acl", "policykit-1"],
-    "debian": ["acl", "policykit-1"],
-    "rhel": ["acl", "polkit"],
-    "amazon_linux": ["acl", "polkit"],
-}
+KNOWN_OS_KEYS = {"ubuntu", "debian", "rhel", "amazon_linux"}
 
 SSH_USERNAME_FALLBACK = {
     "ubuntu": "ubuntu",
@@ -105,14 +100,6 @@ def ami_identity_from_payload(payload: Mapping[str, Any], os_key: str) -> Dict[s
     return {"ami_id": str(ami_id), "suggested_ssh_username": str(username)}
 
 
-def _merge_packages(os_block: Dict[str, Any], os_key: str) -> None:
-    packages = list(os_block.get("packages") or [])
-    for pkg in OS_PACKAGES[os_key]:
-        if pkg not in packages:
-            packages.append(pkg)
-    os_block["packages"] = packages
-
-
 def operating_system_for_family(os_key: str, catalog: Any) -> str:
     """Pick a CCM operating_system id whose name matches the suite OS family."""
     names: list[str] = []
@@ -194,7 +181,7 @@ class AwsProviderHook:
         del os_resolver
         extra_ufs = dict(extra_ufs or {})
         needed = {os_key, *extra_ufs.values()}
-        unknown = sorted(key for key in needed if key not in OS_PACKAGES)
+        unknown = sorted(key for key in needed if key not in KNOWN_OS_KEYS)
         if unknown:
             raise ProviderHookError("unknown os key(s): %s" % ", ".join(unknown))
         if not region:
@@ -213,7 +200,6 @@ class AwsProviderHook:
         primary = identities[os_key]
         aws["ami_id"] = primary["ami_id"]
         aws["ssh_username"] = primary["suggested_ssh_username"]
-        _merge_packages(config.setdefault("os", {}), os_key)
 
         hosts = config.setdefault("splunk_hosts", [])
         for name, guest_os in extra_ufs.items():
@@ -228,7 +214,6 @@ class AwsProviderHook:
                             "ssh_username": identity["suggested_ssh_username"],
                         }
                     },
-                    "os": {"packages": list(OS_PACKAGES[guest_os])},
                 }
             )
         return config
@@ -251,7 +236,7 @@ class CcmProviderHook:
         extra_ufs = dict(extra_ufs or {})
         if extra_ufs:
             raise ProviderHookError("CCM suite does not support extra_ufs")
-        if os_key not in OS_PACKAGES:
+        if os_key not in KNOWN_OS_KEYS:
             raise ProviderHookError("unknown os key(s): %s" % os_key)
         if os_resolver is not None:
             os_id = str(os_resolver(os_key))
@@ -260,7 +245,6 @@ class CcmProviderHook:
         ccm = config.setdefault("ccm", {})
         ccm["operating_system"] = os_id
         ccm["ssh_username"] = "splunker"
-        _merge_packages(config.setdefault("os", {}), os_key)
         return config
 
 

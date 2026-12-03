@@ -781,10 +781,10 @@ def _required_next(path: str) -> Dict[str, Any]:
 
 
 def os_packages_next() -> Dict[str, Any]:
-    listed = json.dumps(["acl", "polkit"], separators=(",", ":"))
+    listed = json.dumps(["sysstat", "lsof", "net-tools"], separators=(",", ":"))
     return item(
         "os.packages",
-        "Set guest OS packages (acl and polkit/policykit-1)?",
+        "Set guest OS packages?",
         "spa --agent config set os.packages '%s' --yes" % listed,
     )
 
@@ -833,9 +833,14 @@ def validate_guidance_next(
         rows.append(ssh_username_next())
         seen.add("terraform.aws.ssh_username")
     os_cfg = config.get("os") if isinstance(config.get("os"), Mapping) else {}
+    os_cfg = os_cfg or {}
+    install_required = os_cfg.get("install_required_packages")
+    if install_required is None:
+        install_required = True
     if (
         aws
-        and not (os_cfg or {}).get("packages")
+        and install_required is False
+        and not os_cfg.get("packages")
         and not _every_host_has(config, _host_os_packages)
         and "os.packages" not in seen
     ):

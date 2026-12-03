@@ -92,4 +92,4 @@ spa destroy --yes
 | Multisite without `site:` | Add `site` on CM and indexers |
 | Missing `ssh_username` | Set in `terraform.aws` per [aws-os-matrix.md](aws-os-matrix.md) |
 | AWS validate fails / no creds | Use default `spa validate` only; see [aws-without-credentials.md](aws-without-credentials.md) |
-| Policykit not installed (Ubuntu UF) | Add `policykit-1` to global `os.packages` or set `splunk_use_policykit: false` |
+| Policykit not installed (Ubuntu UF) | Keep `os.install_required_packages` true (default) so SPA installs PolicyKit on Splunk hosts, or set `splunk_use_policykit: false` |

@@ -347,9 +347,9 @@ topologies:
     os: ubuntu
 ```
 
-The AWS hook runs `spa --agent provider aws latest-ami --region REGION --os KEY` (or `--os all` when extra UFs need several guests). It writes `terraform.aws.ami_id` / `ssh_username` and `os.packages` (Ubuntu `[acl, policykit-1]`; RHEL/Amazon Linux `[acl, polkit]`). No committed `ami_id`.
+The AWS hook runs `spa --agent provider aws latest-ami --region REGION --os KEY` (or `--os all` when extra UFs need several guests). It writes `terraform.aws.ami_id` / `ssh_username`. It does not write `os.packages`. No committed `ami_id`.
 
-The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offline tests) and matches the suite `os` family to a catalog id (`rhel` → `rhel_9`). It writes `ccm.operating_system`, `ccm.ssh_username: splunker`, and the same `os.packages`. `WorkspaceManager` sets `ccm.name` to `spa-test-es-<timestamp>-<hex>` (CCM name pattern, 5–100 chars) and does not create `terraform/aws` or AWS tags. CCM instance type is `c5a.4xlarge` (16 vCPU / 32 GiB) in `providers/ccm.yml`.
+The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offline tests) and matches the suite `os` family to a catalog id (`rhel` → `rhel_9`). It writes `ccm.operating_system` and `ccm.ssh_username: splunker`. It does not write `os.packages`. `WorkspaceManager` sets `ccm.name` to `spa-test-es-<timestamp>-<hex>` (CCM name pattern, 5–100 chars) and does not create `terraform/aws` or AWS tags. CCM instance type is `c5a.4xlarge` (16 vCPU / 32 GiB) in `providers/ccm.yml`.
 
 ### Adding a VirtualBox suite later
 

@@ -100,7 +100,7 @@ def test_remaining_questions_skips_settled_hardware_os_aws_apps_licenses():
                 "ssh_username": "ec2-user",
             }
         },
-        "os": {"packages": ["acl", "polkit"]},
+        "os": {"packages": ["sysstat", "lsof", "net-tools"]},
         "splunk_defaults": {"splunk_license_file": "Splunk_Enterprise.lic"},
         "splunk_app_deployment": {
             "apps": [{"app_id": 833, "name": "Splunk_TA_nix", "target_roles": ["universal_forwarder"]}]
@@ -132,7 +132,7 @@ def test_remaining_os_is_aws_only_and_per_host_values_settle():
     per_host = {
         "terraform": {"aws": {"region": "eu-central-1", "ami_id": "ami-0123456789abcdef0"}},
         "splunk_hosts": [
-            {**host, "os": {"packages": ["acl"]}, "terraform": {"aws": {"ssh_username": "ec2-user"}}}
+            {**host, "os": {"packages": ["sysstat"]}, "terraform": {"aws": {"ssh_username": "ec2-user"}}}
             for host in hosts
         ],
     }

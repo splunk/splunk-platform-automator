@@ -16,12 +16,14 @@ from deployment_compose import (
     compose_deployment_config,
     load_suite,
 )
-from deployment_provider import OS_PACKAGES, ProviderHookError, ami_identity_from_payload
+from deployment_provider import KNOWN_OS_KEYS, ProviderHookError, ami_identity_from_payload
 
 pytestmark = pytest.mark.local
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEPLOYMENT_ROOT = PROJECT_ROOT / "tests" / "deployment"
+
+RESERVED_OS_PACKAGES = {"acl", "polkit", "policykit-1", "polkitd", "pkexec"}
 
 MOCK_AMIS = {
     "ubuntu": {"ami_id": "ami-0aa11bb22cc33dd01", "suggested_ssh_username": "ubuntu"},
@@ -106,7 +108,8 @@ def test_compose_merges_provider_first_topology_wins_then_aws_identity(tmp_path)
     assert composed["schema_version"] == 1
     assert composed["general"]["url_locale"] == "en-US"
     assert composed["os"]["set_hostname"] is True
-    assert composed["os"]["packages"] == OS_PACKAGES["ubuntu"]
+    assert "packages" not in composed.get("os", {})
+    assert {"ubuntu", "debian", "rhel", "amazon_linux"} <= KNOWN_OS_KEYS
     assert composed["splunk_app_deployment"] == {"apps": []}
     aws = composed["terraform"]["aws"]
     assert aws["region"] == "eu-central-1"
@@ -119,7 +122,7 @@ def test_compose_merges_provider_first_topology_wins_then_aws_identity(tmp_path)
     assert extra["roles"] == ["universal_forwarder"]
     assert extra["terraform"]["aws"]["ami_id"] == MOCK_AMIS["rhel"]["ami_id"]
     assert extra["terraform"]["aws"]["ssh_username"] == "ec2-user"
-    assert extra["os"]["packages"] == OS_PACKAGES["rhel"]
+    assert "packages" not in (extra.get("os") or {})
     assert sorted(set(calls)) == ["rhel", "ubuntu"]
 
 
@@ -197,6 +200,13 @@ def test_composed_aws_topologies_match_schema(tmp_path):
         staged = tmp_path / ("%s.yml" % topology_id)
         staged.write_text(yaml.safe_dump(composed, sort_keys=False), encoding="utf-8")
         validate_config_file(str(staged))
+        packages = (composed.get("os") or {}).get("packages") or []
+        assert not RESERVED_OS_PACKAGES.intersection(packages)
+        for host in composed.get("splunk_hosts") or []:
+            host_packages = (host.get("os") or {}).get("packages") or []
+            assert not RESERVED_OS_PACKAGES.intersection(host_packages)
+            if str(host.get("name") or "").startswith("uf-"):
+                assert "packages" not in (host.get("os") or {})
 
 
 def test_aws_single_node_itsi_compose_has_premium_app_and_java21():
@@ -401,7 +411,8 @@ def test_composed_es_topologies_match_schema_with_ccm(tmp_path):
         assert ccm["disk_storage"] == 100
         assert ccm["ttl_days"] == 2
         assert ccm["operation_hours"] == "manual"
-        assert composed["os"]["packages"] == OS_PACKAGES["rhel"]
+        packages = (composed.get("os") or {}).get("packages") or []
+        assert not {"acl", "polkit", "policykit-1"} & set(packages)
         apps = (composed.get("splunk_app_deployment") or {}).get("apps") or []
         es_apps = [
             app
@@ -436,6 +447,8 @@ def test_composed_es_topologies_match_schema_with_ccm(tmp_path):
         staged = tmp_path / ("%s.yml" % topology_id)
         staged.write_text(yaml.safe_dump(composed, sort_keys=False), encoding="utf-8")
         validate_config_file(str(staged))
+        packages = (composed.get("os") or {}).get("packages") or []
+        assert not RESERVED_OS_PACKAGES.intersection(packages)
 
 
 def test_ccm_hook_never_writes_terraform_aws():

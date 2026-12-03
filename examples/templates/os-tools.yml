@@ -1,5 +1,6 @@
 # Add common operating-system utility packages.
 os:
   packages:
-    - acl
-    - polkit
+    - sysstat
+    - lsof
+    - net-tools

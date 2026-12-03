@@ -1039,10 +1039,10 @@ def test_config_set_os_map_omits_schema_default_booleans(tmp_path):
         path,
         PROJECT_ROOT,
         "os",
-        '{"disable_selinux": true, "update_hosts_file": true, "packages": ["acl"]}',
+        '{"disable_selinux": true, "update_hosts_file": true, "packages": ["sysstat"]}',
     )
     authored = YAML(typ="safe").load(path.read_text(encoding="utf-8"))
-    assert authored["os"] == {"packages": ["acl"]}
+    assert authored["os"] == {"packages": ["sysstat"]}
     omitted = {item["path"] for item in result["omitted_defaults"]}
     assert "os.disable_selinux" in omitted
     assert "os.update_hosts_file" in omitted
