@@ -33,7 +33,8 @@ tests/
 │   │   ├── 2idx_sh_ds_hf_uf.yml
 │   │   ├── cm_2idxc_3shc_ds.yml
 │   │   ├── single_node_itsi.yml
-│   │   └── 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps.yml
+│   │   ├── 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps.yml
+│   │   └── required_packages.yml
 │   ├── providers/             # Cloud/lab knobs; no hosts. No committed ami_id.
 │   │   └── aws.yml
 │   └── suites/
@@ -86,7 +87,7 @@ Each topology is composed (provider YAML + topology YAML + suite OS hook), then 
 
 Teardown (fixture): `spa destroy --yes`.
 
-AWS suite topologies (29 hosts when run together). `single_node.yml` stays in `topologies/` for later opt-in (not in this suite):
+AWS suite topologies (33 hosts when run together). `single_node.yml` stays in `topologies/` for later opt-in (not in this suite):
 
 | id | Notes | Suite OS |
 |----|--------|----------|
@@ -94,16 +95,20 @@ AWS suite topologies (29 hosts when run together). `single_node.yml` stays in `t
 | `cm_2idxc_3shc_ds` | C3, integer RF/SF, no site | RHEL |
 | `single_node_itsi` | S1 lab, SH+IDX+LM, `premium_app: itsi`, Java 21 | RHEL |
 | `2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps` | Kitchen sink, `idxc_rf: 2`, clustered ITSI on `shc1` | RHEL |
+| `required_packages` | UF-only guest-package proof; extra UFs Ubuntu+Amazon Linux+Debian; `t3.small` | RHEL |
 
-CCM suite topologies (ES live path; 17 hosts when run together). Do not add these to `suites/aws.yml`. Default runner is one xdist worker per topology (three today). Pass `-n 1` for serial:
+CCM suite topologies (ES live path plus guest-package UFs; 20 hosts when run together). Do not add the ES topologies to `suites/aws.yml`. Default runner is one xdist worker per topology (six today). Pass `-n 1` for serial:
 
 | id | Notes | Suite OS |
 |----|--------|----------|
 | `single_node_es` | S1 lab, SH+IDX+LM, `premium_app: es`, TA-nix, TA-windows, Cisco ASA, Sysmon, Palo Alto | RHEL |
 | `cm_2idxc_3shc_ds_es_sh` | C3 plus standalone ES SH `es` (`hosts_whitelist`); TAs pin to `es` | RHEL |
 | `cm_2idxc_sh_3shc_es_ds` | Dedicated ES SHC `shc_es` (`shc_whitelist`); TAs pin to `shc_es` | RHEL |
+| `required_packages_rhel` | UF-only guest-package proof; shares `required_packages.yml` | RHEL |
+| `required_packages_ubuntu` | Same topology YAML; one CCM stack per OS family | Ubuntu |
+| `required_packages_amazon_linux` | Same topology YAML; CCM catalog has no Debian | Amazon Linux |
 
-One guest family for every Enterprise host in a composed config (including HF). Only extra **UF** hosts from the suite may differ. CCM rejects `extra_ufs`.
+One guest family for every Enterprise host in a composed config (including HF). Only extra **UF** hosts from the AWS suite may differ. CCM rejects `extra_ufs` (use a suite `topology:` alias and one stack per OS family instead). Debian is AWS-only: the live CCM catalog has no Debian image.
 
 ### Legacy: Standalone Verification (`test_verification.py`)
 
@@ -269,6 +274,9 @@ Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<tim
 ### Run Specific Topology Only
 ```bash
 ./tests/run_deployment_tests.sh -k "single_node_itsi"
+./tests/run_deployment_tests.sh -k required_packages
+./tests/run_deployment_aws_tests.sh -k required_packages
+./tests/run_deployment_ccm_tests.sh -k required_packages
 ```
 
 ### Run serial (one topology at a time)
@@ -322,6 +330,9 @@ Use `-k` with test names to run only specific steps:
 
 # Run tests 1-3 for a specific topology
 ./tests/run_deployment_tests.sh -k "(test_01 or test_02 or test_03) and single_node_itsi"
+
+# Guest-package topologies (AWS mixed UFs + CCM one stack per OS family)
+./tests/run_deployment_tests.sh -k required_packages
 ```
 
 ### Combine Options
@@ -347,9 +358,9 @@ topologies:
     os: ubuntu
 ```
 
-The AWS hook runs `spa --agent provider aws latest-ami --region REGION --os KEY` (or `--os all` when extra UFs need several guests). It writes `terraform.aws.ami_id` / `ssh_username` and `os.packages` (Ubuntu `[acl, policykit-1]`; RHEL/Amazon Linux `[acl, polkit]`). No committed `ami_id`.
+The AWS hook runs `spa --agent provider aws latest-ami --region REGION --os KEY` (or `--os all` when extra UFs need several guests). It writes `terraform.aws.ami_id` / `ssh_username`. It does not write `os.packages`. No committed `ami_id`.
 
-The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offline tests) and matches the suite `os` family to a catalog id (`rhel` → `rhel_9`). It writes `ccm.operating_system`, `ccm.ssh_username: splunker`, and the same `os.packages`. `WorkspaceManager` sets `ccm.name` to `spa-test-es-<timestamp>-<hex>` (CCM name pattern, 5–100 chars) and does not create `terraform/aws` or AWS tags. CCM instance type is `c5a.4xlarge` (16 vCPU / 32 GiB) in `providers/ccm.yml`.
+The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offline tests) and matches the suite `os` family to a catalog id (`rhel` → `rhel_9`). It writes `ccm.operating_system` and `ccm.ssh_username: splunker`. It does not write `os.packages`. `WorkspaceManager` sets `ccm.name` to `spa-test-es-<timestamp>-<hex>` (CCM name pattern, 5–100 chars) and does not create `terraform/aws` or AWS tags. CCM instance type is `c5a.4xlarge` (16 vCPU / 32 GiB) in `providers/ccm.yml`.
 
 ### Adding a VirtualBox suite later
 
@@ -358,12 +369,12 @@ The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offl
 3. Register a hook in `tests/deployment_provider.py` (`compose_identity`).
 4. Optionally add `run_deployment_vbox_tests.sh`. The umbrella picks up new suite files automatically; skip a suite when its credentials are unset, the same way CCM is skipped without `CCM_TOKEN`.
 
-Do not put extra UFs on the topology YAML; they belong on the suite so CCM/VBox do not inherit three forwarder AMIs. CCM rejects `extra_ufs`.
+Do not put extra UFs on the topology YAML; they belong on the suite so CCM/VBox do not inherit three forwarder AMIs. CCM rejects `extra_ufs`. Several CCM ids may share one topology YAML with `topology: STEM`.
 
 ## Adding a live topology
 
 1. Create `tests/deployment/topologies/<id>.yml` with hosts, clusters, apps, and licenses. No `terraform:` / `ccm:` / `virtualbox:`.
-2. Add the `id` under the suite that should run it, with `os:` (and `extra_ufs:` only if mixed UF guests are required).
+2. Add the `id` under the suite that should run it, with `os:` (and `extra_ufs:` only if mixed UF guests are required). To reuse one topology YAML under several ids, set `topology: STEM` on those rows (the stem of `topologies/STEM.yml`).
 3. Keep one Enterprise guest family per composed config. Extra UF hosts from the suite may differ.
 
 ## Workspace Isolation

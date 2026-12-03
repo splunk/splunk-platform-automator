@@ -46,7 +46,7 @@ Replace `<...>` with phase outcomes. Delete unused sections.
 
 Delete this section when CCM is in play.
 
-- **OS:** <AL2023 | RHEL 10 | Ubuntu 24.04> — `ssh_username`, polkit/policykit-1
+- **OS:** <AL2023 | RHEL 10 | Ubuntu 24.04> — `ssh_username`
 - **Region:** <region>
 - **AMI:** <id or “from example, verify in console”>
 - **Default instance / volume:** <type>, <GB>

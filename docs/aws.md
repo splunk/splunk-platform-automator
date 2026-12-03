@@ -21,7 +21,7 @@ Configure `terraform.aws` with a region, AMI, EC2 key pair, SSH user/key, securi
 
 AMI IDs, instance offerings, and subnets are regional and change over time, so this guide does not hardcode a catalog. Typical SSH users are `ec2-user` for Amazon Linux/RHEL-family images and `ubuntu` for Ubuntu; verify the publisher's AMI documentation.
 
-The selected image needs Python and OS packages required by Ansible/Splunk. Ubuntu environments commonly need `acl` and `policykit-1`; premium applications can add requirements such as the supported Java version. Use `os.remote_command` only for deterministic pre-deploy bootstrapping: a failure stops provisioning.
+The selected image needs Python. SPA installs acl and PolicyKit from guest OS facts unless `os.install_required_packages` is false. Premium applications can add requirements such as the supported Java version. Use `os.remote_command` only for deterministic pre-deploy bootstrapping: a failure stops provisioning.
 
 ## Network prerequisites
 

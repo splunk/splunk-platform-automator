@@ -5,10 +5,32 @@
   ansible.builtin.include_tasks: set_hostname.yml
   when: ansible_facts['os_family']|lower != 'windows'
 
-- name: Add guest packages Ansible needs
+- name: Copy authored guest packages
   ansible.builtin.set_fact:
-    packages: "{{ (((packages | default([])) + ['acl'] + ((['policykit-1'] if ansible_facts['os_family'] == 'Debian' else ['polkit']) if (splunk_use_policykit | default(true) | bool) else [])) | unique | difference(['polkit'] if ansible_facts['os_family'] == 'Debian' else ['policykit-1', 'polkitd', 'pkexec'])) }}"
+    packages: "{{ packages | default([]) }}"
   when: ansible_facts['os_family']|lower != 'windows'
+
+- name: Union acl when SPA installs required packages
+  ansible.builtin.set_fact:
+    packages: "{{ (packages + ['acl']) | unique }}"
+  when:
+    - ansible_facts['os_family']|lower != 'windows'
+    - install_required_packages | default(true) | bool
+
+- name: Remap polkit to policykit-1 on Debian
+  ansible.builtin.set_fact:
+    packages: "{{ ((packages | difference(['polkit'])) + (['policykit-1'] if 'polkit' in packages else [])) | unique }}"
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - not (install_required_packages | default(true) | bool)
+
+- name: Remap Debian PolicyKit names to polkit on other families
+  ansible.builtin.set_fact:
+    packages: "{{ ((packages | difference(['policykit-1', 'polkitd', 'pkexec'])) + (['polkit'] if (packages | intersect(['policykit-1', 'polkitd', 'pkexec'])) else [])) | unique }}"
+  when:
+    - ansible_facts['os_family'] != 'Debian'
+    - ansible_facts['os_family']|lower != 'windows'
+    - not (install_required_packages | default(true) | bool)
 
 - name: Call Install packages
   ansible.builtin.include_tasks: packages.yml

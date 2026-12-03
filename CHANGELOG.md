@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Guest required packages** ([#166](https://github.com/splunk/splunk-platform-automator/issues/166)): `os.install_required_packages` defaults true (omit the key to keep that). SPA installs acl on every Linux host and PolicyKit on Splunk hosts from guest OS facts. Existing labs that list `[acl, polkit]` (or `policykit-1`, `polkitd`, `pkexec`) fail `spa validate`. Remove the reserved names with `spa config set os.packages '[...remaining extras...]' --yes`, or `spa config set os.install_required_packages false --yes` to manage both through `os.packages`. AWS init remaining no longer asks for `os` while the flag is on; it still asks when the flag is false and packages are unset. `splunk_use_policykit` describes Splunk systemd control by the splunk user, not Ansible become.
+
 - **CLI CI jobs**: split `CLI help` and `CLI runtime` with exclusive `cli_config` and `cli_hosts` markers so PR CI runs four CLI jobs (`CLI help`, `CLI config`, `CLI runtime`, `CLI hosts`). Local `./tests/run_cli_tests.sh` still runs `local and cli`.
 
 - **Live deployment runners**: default AWS, CCM, and umbrella runs use one pytest-xdist worker per suite topology. The umbrella overlaps AWS and CCM when `CCM_TOKEN` is set. Pass `-n 1` for a fully serial debug run. Failed spa commands archive redacted controller logs under `tests/.deployment_failures/`; `tests/show_deployment_failure.sh` prints the latest summary. A green topology rerun removes its stale archives.

@@ -53,6 +53,18 @@ def _suite_row(suite: Mapping[str, Any], topology_id: str) -> Mapping[str, Any]:
     raise ComposeError("Suite does not include topology %s" % topology_id)
 
 
+def _topology_file_stem(row: Mapping[str, Any], topology_id: str) -> str:
+    if "topology" in row:
+        stem = str(row.get("topology") or "").strip()
+    else:
+        stem = str(topology_id)
+    if not stem or Path(stem).name != stem or stem in {".", ".."}:
+        raise ComposeError(
+            "Suite topology %s has invalid topology file %s" % (topology_id, stem)
+        )
+    return stem
+
+
 def compose_deployment_config(
     tests_root: Path,
     *,
@@ -67,7 +79,7 @@ def compose_deployment_config(
     suite = load_suite(deployment_root, suite_id)
     row = _suite_row(suite, topology_id)
     provider_id = str(suite["provider"])
-    topo_path = deployment_root / "topologies" / ("%s.yml" % topology_id)
+    topo_path = deployment_root / "topologies" / ("%s.yml" % _topology_file_stem(row, topology_id))
     prov_path = deployment_root / "providers" / ("%s.yml" % provider_id)
     topology = _load_mapping(topo_path)
     provider = _load_mapping(prov_path)
@@ -100,6 +112,7 @@ def compose_deployment_config(
     region = ((composed.get("terraform") or {}).get("aws") or {}).get("region")
     if provider_id == "aws" and not region:
         raise ComposeError("Provider %s must set terraform.aws.region" % prov_path.name)
+    raw_instance_type = row.get("instance_type")
     hook.compose_identity(
         composed,
         os_key=str(row["os"]),
@@ -107,5 +120,6 @@ def compose_deployment_config(
         region=str(region or ""),
         ami_resolver=ami_resolver,
         os_resolver=os_resolver,
+        instance_type=str(raw_instance_type) if raw_instance_type else None,
     )
     return composed

@@ -98,14 +98,12 @@ that block applies, then `os.packages`. That page prints `SCOPE` with the
 per-host path, and this command:
 
 ```text
-spa config set os.packages '["acl", "polkit"]'
+spa config set os.packages '["sysstat", "lsof", "net-tools"]'
 ```
 
-Leave that command unrun. This walkthrough does not put `acl` or `polkit` in
-`splunk_config.yml`. On deploy, the common role installs `acl` on every
-non-Windows host and the PolicyKit package for the OS (`polkit` on this RHEL
-image, `policykit-1` on Debian-family). Those packages are added beside any
-`os.packages` you set.
+Leave that command unrun. Extra `os.packages` are optional tools. On deploy,
+SPA installs acl on every Linux host and PolicyKit on Splunk hosts from guest
+OS facts unless `os.install_required_packages` is false.
 
 `splunk_hosts` is the host entry. Choose one identity, `name`, `list`, or
 `iter`, then set shared fields such as `roles` and `os`.

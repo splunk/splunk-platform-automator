@@ -1,0 +1,81 @@
+---
+- name: Check whether pkaction is already present
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.stat:
+    path: /usr/bin/pkaction
+  register: policykit_pkaction
+
+- name: Update Debian apt cache for PolicyKit when common did not
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.apt:
+    update_cache: yes
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - not (spa_apt_cache_updated | default(false) | bool)
+    - not policykit_pkaction.stat.exists
+
+- name: Try policykit-1 on Debian
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.package:
+    name: policykit-1
+    state: present
+  failed_when: false
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - not policykit_pkaction.stat.exists
+
+- name: Recheck pkaction after policykit-1
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.stat:
+    path: /usr/bin/pkaction
+  register: policykit_pkaction
+
+- name: Try polkitd and pkexec on Debian
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.package:
+    name:
+      - polkitd
+      - pkexec
+    state: present
+  failed_when: false
+  when:
+    - ansible_facts['os_family'] == 'Debian'
+    - not policykit_pkaction.stat.exists
+
+- name: Recheck pkaction after polkitd and pkexec
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.stat:
+    path: /usr/bin/pkaction
+  register: policykit_pkaction
+
+- name: Try polkit
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.package:
+    name: polkit
+    state: present
+  failed_when: false
+  when:
+    - ansible_facts['os_family'] != 'Debian'
+    - not policykit_pkaction.stat.exists
+
+- name: Recheck pkaction after polkit
+  tags:
+    - splunk
+    - splunk_common
+  ansible.builtin.stat:
+    path: /usr/bin/pkaction
+  register: policykit_pkaction

@@ -355,25 +355,23 @@ features:
     kind: setting
     when_to_use: >-
       Everything the Linux guest needs before Splunk installs, applied by the common role:
-      extra packages (acl and polkit/policykit-1 are prerequisites), hostname, time zone and
-      time-sync cron, SELinux/AppArmor, /etc/hosts entries for the env, operator SSH keys in
-      authorized_keys, a pre-Ansible bootstrap command, and whether SPA creates the splunk
-      user and group. Write it after init and pair the values with the AMI or box you chose;
-      OS settings are deliberately not part of the topology or provider files.
+      extra packages (Unix TA tools such as sysstat, or Java 21 on search hosts), hostname,
+      time zone and time-sync cron, SELinux/AppArmor, /etc/hosts entries for the env,
+      operator SSH keys in authorized_keys, a pre-Ansible bootstrap command, and whether SPA
+      creates the splunk user and group. Write it after init and pair the values with the AMI
+      or box you chose; OS settings are deliberately not part of the topology or provider files.
     when_not_to_use: >-
       Not for the AWS login user (terraform.aws.ssh_username), Ansible connection vars (custom),
       or any Splunk-side setting (splunk_defaults.*). Ignored for Windows hosts.
-    suggest: "Write an os: block from this snippet (RHEL/AL vs Ubuntu packages)."
+    suggest: "Write an os: block from this snippet (Unix TA extras; AppArmor vs SELinux on Ubuntu)."
     keys:
       - os
       - os.remote_command
       - os.time_zone
       - os.enable_time_sync_cron
       - path: os.packages
-        note: >-
-          acl is required (Ansible become fails without setfacl). polkit on RHEL and Amazon
-          Linux, or policykit-1 on Ubuntu and Debian, is required unless
-          splunk_use_policykit is false.
+        note: Optional extras such as sysstat, lsof, and net-tools.
+      - os.install_required_packages
       - path: os.ssh_keys
         note: Existing authorized_keys entries are kept. Apply on its own with spa run ssh_keys.
       - os.set_hostname
@@ -390,6 +388,7 @@ features:
       - "splunk_hosts[].os.time_zone"
       - "splunk_hosts[].os.enable_time_sync_cron"
       - "splunk_hosts[].os.packages"
+      - "splunk_hosts[].os.install_required_packages"
       - "splunk_hosts[].os.ssh_keys"
       - "splunk_hosts[].os.set_hostname"
       - "splunk_hosts[].os.disable_selinux"
@@ -399,25 +398,25 @@ features:
       - "splunk_hosts[].os.splunk_user_create"
     related: ["setting.os.ubuntu", "setting.ssh_username"]
     recommended:
-      os.packages: [acl, polkit]
+      os.packages: [sysstat, lsof, net-tools]
     snippet: |
       os:
         set_hostname: true
-        packages: [acl, polkit]
+        packages: [sysstat, lsof, net-tools]
 
   - id: setting.os.ubuntu
     selector: os.disable_apparmor
     title: Ubuntu / Debian OS block
     kind: setting
     when_to_use: >-
-      Ubuntu LTS or Debian guests: the policykit package is policykit-1 (not polkit) and the
-      MAC layer to disable is AppArmor (not SELinux). Otherwise the same keys as os.
+      Ubuntu LTS or Debian guests: the MAC layer to disable is AppArmor (not SELinux).
+      Otherwise the same keys as os.
     keys: [os.packages, os.disable_apparmor, os.set_hostname]
     related: ["setting.os"]
     snippet: |
       os:
         set_hostname: true
-        packages: [acl, policykit-1]
+        disable_apparmor: true
 
   - id: setting.ssh_username
     selector: terraform.aws.ssh_username
@@ -586,9 +585,9 @@ features:
     kind: setting
     when_to_use: >-
       When true (the usual default), Splunk systemd units use PolicyKit so the splunk user can
-      start/stop the service. Requires the polkit or policykit-1 package from os.
-      Set false to skip the PolicyKit check and install a sudo rule instead, for images that
-      cannot ship polkit.
+      start/stop the service. SPA installs PolicyKit on Splunk hosts when
+      os.install_required_packages is true. Set false to skip the PolicyKit check and install
+      a sudo rule instead, for images that cannot ship PolicyKit.
     keys: [splunk_defaults.splunk_use_policykit]
     related: ["setting.os"]
     snippet: |
@@ -1452,12 +1451,11 @@ features:
     kind: setting
     when_to_use: >-
       The host list spa deploy uses. Each entry is one host (name), an
-      explicit list of names, or an iter range (prefix + 1..N + postfix). roles is required
-      (cluster_manager, indexer, search_head, deployer, universal_forwarder,
-      universal_forwarder_windows, heavy_forwarder, license_manager, and so on). Cluster
-      managers must set idxcluster; deployers must set shcluster. site is only for indexer,
-      search_head, or cluster_manager. Other catalog settings can override per host under
-      the same entry.
+      explicit list of names, or an iter range (prefix + 1..N + postfix). Omit roles when
+      the host has no Splunk software and no helper role; ldap_server does not install
+      Splunk. Cluster managers must set idxcluster; deployers must set shcluster. site is
+      only for indexer, search_head, or cluster_manager. Other catalog settings can
+      override per host under the same entry.
     keys:
       - splunk_hosts
       - "splunk_hosts[].name"

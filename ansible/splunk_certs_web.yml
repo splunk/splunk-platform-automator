@@ -11,7 +11,7 @@
 # add a splunk web certs if not existing
 
 - name: Add splunk web certs
-  hosts: all,!role_indexer,!role_universal_forwarder,!role_universal_forwarder_windows
+  hosts: splunk_software,!role_indexer,!role_universal_forwarder,!role_universal_forwarder_windows
   roles:
     - splunk_common
   become: true

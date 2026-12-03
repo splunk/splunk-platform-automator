@@ -206,7 +206,11 @@ def _role_arch_type(role: str) -> Optional[str]:
         return "splunkforwarder"
     if role == "universal_forwarder_windows":
         return "windowsforwarder"
-    return "splunk"
+    from spa.hosts import splunk_software_role_names
+
+    if role in splunk_software_role_names():
+        return "splunk"
+    return None
 
 
 def _named_environment(config: Dict[str, Any], host: Dict[str, Any]) -> Dict[str, Any]:

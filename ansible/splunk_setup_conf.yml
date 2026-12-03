@@ -11,7 +11,7 @@
 # This playbook add/updates splunk config file settings
 
 - name: Run splunk_conf role
-  hosts: all:!role_universal_forwarder_windows
+  hosts: splunk_software:!role_universal_forwarder_windows
   become: true
   become_user: root
 

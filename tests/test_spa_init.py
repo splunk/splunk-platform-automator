@@ -235,9 +235,9 @@ def test_agent_init_example_attaches_remaining_next(tmp_path):
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
     data = payload["data"]
-    assert data["remaining"] == ["os", "aws", "apps", "licenses"]
+    assert data["remaining"] == ["aws", "apps", "licenses"]
     ids = [row["id"] for row in data["next"]]
-    assert ids == ["os", "aws.region", "aws", "apps.search", "licenses.list"]
+    assert ids == ["aws.region", "aws", "apps.search", "licenses.list"]
     region = next(row for row in data["next"] if row["id"] == "aws.region")
     assert region["command"] == "spa --agent provider aws regions list"
     aws = next(row for row in data["next"] if row["id"] == "aws")
@@ -278,7 +278,6 @@ def test_human_init_example_prints_remaining_next(tmp_path):
     assert result.returncode == 0, result.stderr + result.stdout
     err = result.stderr
     assert "Next:" in err
-    assert "Set guest OS packages?" in err
     assert "Which AWS region for these hosts?" in err
     assert "spa provider aws regions list" in err
     assert "Find a current AMI and SSH user for this region?" in err

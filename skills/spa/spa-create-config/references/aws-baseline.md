@@ -27,7 +27,7 @@ Global `terraform.aws` block applies to all hosts unless overridden per host in 
 
 ## Example global block
 
-Recommended OS: **Amazon Linux 2023**, **RHEL 10**, or **Ubuntu 24.04** (latest AMI in region). Pair with matching `os:` block in [aws-os-matrix.md](aws-os-matrix.md) — include `polkit` / `policykit-1`.
+Recommended OS: **Amazon Linux 2023**, **RHEL 10**, or **Ubuntu 24.04** (latest AMI in region). Pair with matching `os:` block in [aws-os-matrix.md](aws-os-matrix.md). SPA installs acl and PolicyKit unless `os.install_required_packages` is false.
 
 ```yaml
 terraform:

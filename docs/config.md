@@ -69,7 +69,8 @@ custom:
 | `os.disable_apparmor` | boolean | optional; default=True | When true, disable AppArmor on Ubuntu and Debian. |
 | `os.disable_selinux` | boolean | optional; default=True | When true, disable SELinux on RHEL and Amazon Linux. Skipped on universal forwarders. |
 | `os.enable_time_sync_cron` | boolean | optional; default=False | When true, install a cron job that keeps the guest clock in sync. VirtualBox always turns this on. |
-| `os.packages` | list[string] | optional; default=[] | Extra packages installed with the guest package manager before Splunk. acl is required (Ansible become fails without setfacl). polkit on RHEL and Amazon Linux, or policykit-1 on Ubuntu and Debian, is required unless splunk_use_policykit is false. |
+| `os.install_required_packages` | boolean | optional; default=True | When true, install acl on every Linux host and PolicyKit on Splunk hosts, chosen from guest OS facts. Set false to manage both through os.packages yourself (for example to install PolicyKit while splunk_use_policykit is false). |
+| `os.packages` | list[string] | optional; default=[] | Extra packages installed with the guest package manager before Splunk. Optional extras such as sysstat, lsof, and net-tools. |
 | `os.remote_command` | string | optional | Shell command run on the guest before Ansible bootstraps, for an image that lacks Python or acl. No default. Omit the key to skip it. |
 | `os.set_hostname` | boolean | optional; default=False | When true, set the guest hostname to its inventory name. |
 | `os.splunk_group_create` | boolean | optional; default=True | When true, create the Splunk OS group. Set false when the group already exists on the image or comes from a directory service. |
@@ -84,24 +85,24 @@ custom:
 
 `os`
 
-Everything the Linux guest needs before Splunk installs, applied by the common role: extra packages (acl and polkit/policykit-1 are prerequisites), hostname, time zone and time-sync cron, SELinux/AppArmor, /etc/hosts entries for the env, operator SSH keys in authorized_keys, a pre-Ansible bootstrap command, and whether SPA creates the splunk user and group. Write it after init and pair the values with the AMI or box you chose; OS settings are deliberately not part of the topology or provider files.
+Everything the Linux guest needs before Splunk installs, applied by the common role: extra packages (Unix TA tools such as sysstat, or Java 21 on search hosts), hostname, time zone and time-sync cron, SELinux/AppArmor, /etc/hosts entries for the env, operator SSH keys in authorized_keys, a pre-Ansible bootstrap command, and whether SPA creates the splunk user and group. Write it after init and pair the values with the AMI or box you chose; OS settings are deliberately not part of the topology or provider files.
 
 ```yaml
 os:
   set_hostname: true
-  packages: [acl, polkit]
+  packages: [sysstat, lsof, net-tools]
 ```
 
 #### Ubuntu / Debian OS block
 
 `os.disable_apparmor`
 
-Ubuntu LTS or Debian guests: the policykit package is policykit-1 (not polkit) and the MAC layer to disable is AppArmor (not SELinux). Otherwise the same keys as os.
+Ubuntu LTS or Debian guests: the MAC layer to disable is AppArmor (not SELinux). Otherwise the same keys as os.
 
 ```yaml
 os:
   set_hostname: true
-  packages: [acl, policykit-1]
+  disable_apparmor: true
 ```
 
 ## Provider
@@ -305,7 +306,7 @@ splunk_hosts:
 | `splunk_defaults.splunk_ssl.web.config` | map[string, any] | optional | Extra conf keys for Splunk Web. Default points at Splunk's generated certificate paths. Omit the key to keep that. |
 | `splunk_defaults.splunk_ssl.web.enable` | boolean | optional; default=False | When true, turn on TLS for Splunk Web. |
 | `splunk_defaults.splunk_ssl.web.own_certs` | boolean | optional; default=False | When true, use certificate files you provide for Splunk Web instead of Splunk's generated certs. When true, provide host-matching web certificate files under auth; verify expiration, key strength, signature algorithm, and trust. Web private-key basename must match the inventory hostname (cm -> cm.pem). |
-| `splunk_defaults.splunk_use_policykit` | boolean | optional; default=True | When true, require polkit so Ansible can become root. |
+| `splunk_defaults.splunk_use_policykit` | boolean | optional; default=True | When true, Splunk systemd units use PolicyKit so the splunk user can start and stop the service. |
 | `splunk_defaults.splunk_user` | string | optional; default='splunk' | OS account that runs Splunk. |
 | `splunk_defaults.splunk_version` | string | optional; default='latest'; pattern=^(latest\|\d+(\.\d+)*)$ | Installer tarball version under Software: latest or a dotted version. |
 | `splunk_defaults.splunk_volume_defaults` | object | optional | Path and size defaults applied to indexer volumes. Holds no value itself. |
@@ -540,7 +541,7 @@ splunk_defaults:
 
 `splunk_defaults.splunk_use_policykit`
 
-When true (the usual default), Splunk systemd units use PolicyKit so the splunk user can start/stop the service. Requires the polkit or policykit-1 package from os. Set false to skip the PolicyKit check and install a sudo rule instead, for images that cannot ship polkit.
+When true (the usual default), Splunk systemd units use PolicyKit so the splunk user can start/stop the service. SPA installs PolicyKit on Splunk hosts when os.install_required_packages is true. Set false to skip the PolicyKit check and install a sudo rule instead, for images that cannot ship PolicyKit.
 
 ```yaml
 splunk_defaults:
@@ -613,6 +614,7 @@ splunk_systemd: {}
 | `splunk_hosts[].os.disable_apparmor` | boolean | optional; default=True | Per-host override of `os.disable_apparmor`: When true, disable AppArmor on Ubuntu and Debian. |
 | `splunk_hosts[].os.disable_selinux` | boolean | optional; default=True | Per-host override of `os.disable_selinux`: When true, disable SELinux on RHEL and Amazon Linux. Skipped on universal forwarders. |
 | `splunk_hosts[].os.enable_time_sync_cron` | boolean | optional; default=False | Per-host override of `os.enable_time_sync_cron`: When true, install a cron job that keeps the guest clock in sync. VirtualBox always turns this on. |
+| `splunk_hosts[].os.install_required_packages` | boolean | optional; default=True | Per-host override of `os.install_required_packages`: When true, install acl on every Linux host and PolicyKit on Splunk hosts, chosen from guest OS facts. Set false to manage both through os.packages yourself (for example to install PolicyKit while splunk_use_policykit is false). |
 | `splunk_hosts[].os.packages` | list[string] | optional; default=[] | Per-host override of `os.packages`: Extra packages installed with the guest package manager before Splunk. Java 21 belongs on the search/ITSI host only (java-21-openjdk or openjdk-21-jdk). Do not add it to the global os: block. |
 | `splunk_hosts[].os.remote_command` | string | optional | Per-host override of `os.remote_command`: Shell command run on the guest before Ansible bootstraps, for an image that lacks Python or acl. No default. Omit the key to skip it. |
 | `splunk_hosts[].os.set_hostname` | boolean | optional; default=False | Per-host override of `os.set_hostname`: When true, set the guest hostname to its inventory name. |
@@ -621,7 +623,7 @@ splunk_systemd: {}
 | `splunk_hosts[].os.ssh_keys` | list[string] | optional; default=[] | Per-host override of `os.ssh_keys`: Public key files on the Ansible controller, appended to the login user's authorized_keys. |
 | `splunk_hosts[].os.time_zone` | string | optional | Per-host override of `os.time_zone`: IANA time zone set on the guest. Default is the Ansible controller's zone. Omit the key to keep that. |
 | `splunk_hosts[].os.update_hosts_file` | boolean | optional; default=True | Per-host override of `os.update_hosts_file`: When true, write every lab host into /etc/hosts. |
-| `splunk_hosts[].roles` | list[enum] | optional; allowed=cluster_manager\|deployer\|deployment_server\|heavy_forwarder\|indexer\|license_manager\|monitoring_console\|search_head\|universal_forwarder\|universal_forwarder_windows | Splunk roles for this host. Each role at most once. Required unless the host is external. No default. Omit the key when an external host has no Splunk role. Windows UF is a schema role; VirtualBox Windows images are not a documented lab. |
+| `splunk_hosts[].roles` | list[enum] | optional; allowed=cluster_manager\|deployer\|deployment_server\|heavy_forwarder\|indexer\|license_manager\|monitoring_console\|search_head\|universal_forwarder\|universal_forwarder_windows\|ldap_server | Splunk software and helper roles for this host. Each role at most once. ldap_server does not install Splunk. No default. Omit the key when the host has no Splunk software and no helper role. Windows UF is a schema role; VirtualBox Windows images are not a documented lab. |
 | `splunk_hosts[].shcluster` | string | optional | Search head cluster name. Required when roles includes deployer. No default for other roles. Omit the key when the host is not in a search head cluster. Also associates search heads with that cluster. |
 | `splunk_hosts[].site` | string | optional; pattern=^site\d+$ | Multisite label such as site1. Allowed only for indexer, search_head, or cluster_manager. No default. Omit the key for a single-site lab. |
 | `splunk_hosts[].splunk_admin_password` | string | optional | Per-host override of splunk_defaults.splunk_admin_password. No default. Omit the key to inherit the global password. Use an env lookup when you set it. |
@@ -662,7 +664,7 @@ splunk_systemd: {}
 
 `splunk_hosts[].name`
 
-The host list spa deploy uses. Each entry is one host (name), an explicit list of names, or an iter range (prefix + 1..N + postfix). roles is required (cluster_manager, indexer, search_head, deployer, universal_forwarder, universal_forwarder_windows, heavy_forwarder, license_manager, and so on). Cluster managers must set idxcluster; deployers must set shcluster. site is only for indexer, search_head, or cluster_manager. Other catalog settings can override per host under the same entry.
+The host list spa deploy uses. Each entry is one host (name), an explicit list of names, or an iter range (prefix + 1..N + postfix). Omit roles when the host has no Splunk software and no helper role; ldap_server does not install Splunk. Cluster managers must set idxcluster; deployers must set shcluster. site is only for indexer, search_head, or cluster_manager. Other catalog settings can override per host under the same entry.
 
 ```yaml
 splunk_hosts:

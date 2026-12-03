@@ -90,6 +90,7 @@ Modeled on [cup](https://github.com/splunk/cup) agent mode (detect agent env, JS
 - [ ] Disable remaining UI tours and info wizards after login
 - [x] Feature catalog + provider-independent topology examples; separate provider examples; spa init composes on select — [#53](https://github.com/splunk/splunk-platform-automator/issues/53)
 - [x] `spa config` transactionally edits explicit schema paths and fragments; `spa config explain` and `spa config search` are the schema walk; `spa apps add/remove` owns structured app entries. Catalog snippets remain examples — [#76](https://github.com/splunk/splunk-platform-automator/issues/76)
+- [x] Install acl and PolicyKit from guest OS facts (`os.install_required_packages`, default true) — [#166](https://github.com/splunk/splunk-platform-automator/issues/166)
 - [x] Remote-provider defaults (hostname, host-side Splunk download, TLS): `spa init` for a remote provider already merges `examples/templates/remote-provider.yml`; existing envs use `spa config merge remote-provider --yes` — [#143](https://github.com/splunk/splunk-platform-automator/issues/143)
 - [ ] User config templates: `spa config template list|save|show|remove` writes `~/.config/spa/examples/{topologies,providers,templates}` and init, `config topology`, `config provider`, and `config merge` apply them. Retire `spa config templates` so the catalog is `list` — [#113](https://github.com/splunk/splunk-platform-automator/issues/113)
 - [ ] Certificate add/rotate + SPA vault for certs/keys (closes [#30](https://github.com/splunk/splunk-platform-automator/issues/30)) — [#69](https://github.com/splunk/splunk-platform-automator/issues/69). Blocked by [#52](https://github.com/splunk/splunk-platform-automator/issues/52)
@@ -125,7 +126,7 @@ Modeled on [cup](https://github.com/splunk/cup) agent mode (detect agent env, JS
 - [ ] UF → heavy forwarder or single-indexer outputs as first-class config
 - [ ] Per-tier DS `outputs.conf` / serverclasses (HF vs cluster vs standalone indexer)
 - [ ] DNS role or Bind on one node; point lab hosts at it
-- [ ] Finish `ldap_server` (add to schema) and wire Splunk `authentication.conf`
+- [ ] Finish `ldap_server` and wire Splunk `authentication.conf`
 
 ## Observability
 

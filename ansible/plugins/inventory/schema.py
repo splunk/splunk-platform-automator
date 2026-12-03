@@ -32,7 +32,25 @@ class AllowedRole(str, Enum):
     search_head = "search_head"
     universal_forwarder = "universal_forwarder"
     universal_forwarder_windows = "universal_forwarder_windows"
+    ldap_server = "ldap_server"
 
+
+SPLUNK_SOFTWARE_ROLES = frozenset(
+    {
+        AllowedRole.cluster_manager.value,
+        AllowedRole.deployer.value,
+        AllowedRole.deployment_server.value,
+        AllowedRole.heavy_forwarder.value,
+        AllowedRole.indexer.value,
+        AllowedRole.license_manager.value,
+        AllowedRole.monitoring_console.value,
+        AllowedRole.search_head.value,
+        AllowedRole.universal_forwarder.value,
+        AllowedRole.universal_forwarder_windows.value,
+    }
+)
+HELPER_ROLES = frozenset({AllowedRole.ldap_server.value})
+RESERVED_OS_PACKAGES = frozenset({"acl", "polkit", "policykit-1", "polkitd", "pkexec"})
 
 # Roles that are allowed to have a 'site' variable
 ROLES_WITH_SITE = {AllowedRole.indexer, AllowedRole.search_head, AllowedRole.cluster_manager}
@@ -291,6 +309,15 @@ class OsConfig(BaseModel):
         None,
         description="Extra packages installed with the guest package manager before Splunk. Default none. Omit the key to keep that.",
     )
+    install_required_packages: Optional[bool] = Field(
+        None,
+        description=(
+            "When true, install acl on every Linux host and PolicyKit on Splunk hosts, "
+            "chosen from guest OS facts. Default true. Omit the key to keep that. "
+            "Set false to manage both through os.packages yourself "
+            "(for example to install PolicyKit while splunk_use_policykit is false)."
+        ),
+    )
     ssh_keys: Optional[List[str]] = Field(
         None,
         description="Public key files on the Ansible controller, appended to the login user's authorized_keys. Default none. Omit the key to keep that.",
@@ -482,7 +509,7 @@ class SplunkDefaultsConfig(BaseModel):
     )
     splunk_use_policykit: Optional[bool] = Field(
         None,
-        description="When true, require polkit so Ansible can become root. Default true. Omit the key to keep that.",
+        description="When true, Splunk systemd units use PolicyKit so the splunk user can start and stop the service. Default true. Omit the key to keep that.",
     )
     splunk_kv_store_engine_wiredtiger: Optional[bool] = Field(
         None,
@@ -803,7 +830,7 @@ class SplunkAppDeploymentConfig(BaseModel):
         """
         if not self.apps:
             return self
-        allowed_roles = {r.value for r in AllowedRole}
+        allowed_roles = set(SPLUNK_SOFTWARE_ROLES)
         for i, app in enumerate(self.apps):
             if not isinstance(app, dict):
                 raise ValueError(f"splunk_app_deployment.apps[{i}] must be a dictionary")
@@ -1543,10 +1570,10 @@ class SplunkHost(BaseModel):
         description="Generated hostnames from a numeric range. Each generated name is letters, digits, hyphens, and dots (for an FQDN); not underscores. Holds no value itself.",
     )
     
-    # Required for a managed host. External hosts may omit it.
+    # Missing or empty roles coerce to [] on every provider.
     roles: Optional[List[AllowedRole]] = Field(
         None,
-        description="Splunk roles for this host. Each role at most once. Required unless the host is external. No default. Omit the key when an external host has no Splunk role.",
+        description="Splunk software and helper roles for this host. Each role at most once. ldap_server does not install Splunk. No default. Omit the key when the host has no Splunk software and no helper role.",
     )
     
     # Optional settings
@@ -1687,7 +1714,7 @@ class SplunkHost(BaseModel):
 
     @model_validator(mode='after')
     def validate_external_connection(self) -> 'SplunkHost':
-        """External hosts use a name. SSH lives in inventory/hosts. Managed hosts still need roles."""
+        """External hosts use a name. SSH lives in inventory/hosts. Missing or empty roles coerce to []."""
         extra = dict(self.__pydantic_extra__ or {})
         rejected = bool(extra.pop("__spa_reject_password", False))
         if "__spa_reject_password" in (self.__pydantic_extra__ or {}):
@@ -1697,13 +1724,10 @@ class SplunkHost(BaseModel):
                 raise ValueError("external requires name, not list or iter")
             if rejected:
                 raise ValueError("passwords are not accepted")
-            if not self.roles:
-                self.roles = []
-            return self
-        if rejected:
+        elif rejected:
             raise ValueError("passwords are not accepted")
         if not self.roles:
-            raise ValueError("roles is required")
+            self.roles = []
         return self
 
     @field_validator("name")
@@ -3331,6 +3355,70 @@ class SplunkConfig(BaseModel):
                     "Use ignore or strict, or pin ES to a standalone search head."
                 )
         return self
+
+    @model_validator(mode='after')
+    def validate_reserved_os_packages(self) -> 'SplunkConfig':
+        """Reject reserved package names while install_required_packages is on."""
+        global_flag = _install_required_packages_on(self.os)
+        if global_flag:
+            _raise_reserved_os_packages("os.packages", self.os)
+        for host in self.splunk_hosts:
+            host_flag = (
+                host.os.install_required_packages
+                if host.os is not None and host.os.install_required_packages is not None
+                else global_flag
+            )
+            if not host_flag:
+                continue
+            if host.list:
+                _raise_reserved_os_packages(
+                    "splunk_hosts entry for %s: os.packages" % ", ".join(host.list),
+                    host.os,
+                    fix="author that host entry with spa config merge --file FILE.yml --yes",
+                )
+                continue
+            selector = _config_host_selector(host)
+            _raise_reserved_os_packages("%s.os.packages" % selector, host.os)
+        return self
+
+
+def _install_required_packages_on(os_config: Optional[OsConfig]) -> bool:
+    if os_config is None or os_config.install_required_packages is None:
+        return True
+    return bool(os_config.install_required_packages)
+
+
+def _config_host_selector(host: SplunkHost) -> str:
+    if host.name:
+        return "splunk_hosts[name=%s]" % host.name
+    return "splunk_hosts[iter.prefix=%s]" % host.iter.prefix
+
+
+def _quote_config_path(path: str) -> str:
+    if any(char in path for char in "[]"):
+        return "'%s'" % path
+    return path
+
+
+def _raise_reserved_os_packages(
+    packages_path: str, os_config: Optional[OsConfig], fix: Optional[str] = None
+) -> None:
+    packages = list((os_config.packages if os_config is not None else None) or [])
+    reserved = [name for name in packages if name in RESERVED_OS_PACKAGES]
+    if not reserved:
+        return
+    remaining = [name for name in packages if name not in RESERVED_OS_PACKAGES]
+    if fix is None:
+        fix = "spa config set %s '%s' --yes" % (
+            _quote_config_path(packages_path),
+            json.dumps(remaining),
+        )
+    raise ValueError(
+        "%s lists names SPA installs when os.install_required_packages is true: %s. "
+        "Remove them with %s, "
+        "or spa config set os.install_required_packages false --yes."
+        % (packages_path, ", ".join(reserved), fix)
+    )
 
 
 # =============================================================================

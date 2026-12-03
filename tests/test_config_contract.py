@@ -430,7 +430,7 @@ class TestMergeContract:
             """\
 plugin: splunk-platform-automator
 os:
-  packages: [acl]
+  packages: [sysstat]
 custom:
   labels: [one]
 splunk_hosts:
@@ -444,7 +444,7 @@ splunk_hosts:
         fragment.write_text(
             """\
 os:
-  packages: [polkit, acl]
+  packages: [lsof, sysstat]
 custom:
   labels: [two]
 splunk_hosts:
@@ -461,7 +461,7 @@ splunk_shclusters:
         result = config_merge(path, PROJECT_ROOT, str(fragment), validate=False)
         data = _load(path)
         assert result["changed"] is True
-        assert data["os"]["packages"] == ["acl", "polkit"]
+        assert data["os"]["packages"] == ["sysstat", "lsof"]
         assert data["custom"]["labels"] == ["one", "two"]
         assert data["splunk_hosts"][0]["roles"] == ["search_head", "deployer"]
         assert data["splunk_hosts"][0]["os"]["packages"] == ["java", "unzip"]
@@ -473,7 +473,7 @@ splunk_shclusters:
         """CFG-MERGE-002 CFG-MERGE-006 CFG-TXN-005."""
         path = _config(tmp_path)
         fragment = tmp_path / "fragment.yml"
-        fragment.write_text("splunk_defaults:\nos:\n  packages: [acl]\n", encoding="utf-8")
+        fragment.write_text("splunk_defaults:\nos:\n  packages: [sysstat]\n", encoding="utf-8")
         first = config_merge(path, PROJECT_ROOT, str(fragment), validate=False)
         mtime = path.stat().st_mtime_ns
         second = config_merge(path, PROJECT_ROOT, str(fragment), validate=False)
@@ -497,7 +497,7 @@ splunk_shclusters:
         env_dir = write_min_env(tmp_path / "env")
         _config(env_dir)
         fragment = tmp_path / "fragment.yml"
-        fragment.write_text("os:\n  packages: [acl]\n", encoding="utf-8")
+        fragment.write_text("os:\n  packages: [sysstat]\n", encoding="utf-8")
         env = min_env_vars(env_dir)
         positional = run_spa(
             ["--agent", "--start-dir", str(env_dir), "config", "merge", str(fragment), "--yes"],
@@ -641,7 +641,7 @@ splunk_app_deployment:
 # fragment comment must not be copied
 os:
   disable_selinux: true
-  packages: [acl]
+  packages: [sysstat]
 """,
             encoding="utf-8",
         )
@@ -904,7 +904,7 @@ class TestTransactionContract:
         path = _config(tmp_path)
         before = path.read_bytes()
         with pytest.raises(ConfigEditError, match="validation"):
-            config_set(path, PROJECT_ROOT, "splunk_hosts[name=sh].roles", "[]")
+            config_set(path, PROJECT_ROOT, "splunk_hosts[name=sh].roles", '["not_a_role"]')
         assert path.read_bytes() == before
         link = tmp_path / "config" / "linked.yml"
         link.symlink_to(path)
@@ -1878,7 +1878,7 @@ splunk_hosts:
             "Set a literal password or an env lookup."
         )
         required = validate_guidance_next(
-            {"os": {"packages": ["acl"]}, "splunk_hosts": []},
+            {"os": {"packages": ["sysstat"]}, "splunk_hosts": []},
             error=password_error,
         )
         assert len(required) == 1
@@ -1889,14 +1889,14 @@ splunk_hosts:
         aws_gap = validate_guidance_next(
             {
                 "terraform": {"aws": {"region": "eu-central-1", "ami_id": "ami-0123456789abcdef0"}},
-                "os": {"packages": ["acl", "polkit"]},
+                "os": {"packages": ["sysstat"]},
             }
         )
         assert [row["id"] for row in aws_gap] == ["terraform.aws.ssh_username"]
 
         inventory = validate_guidance_next(
             {
-                "os": {"packages": ["acl", "polkit"]},
+                "os": {"packages": ["sysstat"]},
                 "terraform": {
                     "aws": {
                         "region": "eu-central-1",
@@ -1911,7 +1911,7 @@ splunk_hosts:
 
         cluster = validate_guidance_next(
             {
-                "os": {"packages": ["acl"]},
+                "os": {"packages": ["sysstat"]},
                 "splunk_hosts": [{"name": "dep", "roles": ["deployer"]}],
             },
             error=(
@@ -1946,7 +1946,7 @@ splunk_hosts:
         assert nxt[0]["id"] == "splunk_defaults.splunk_admin_password"
 
     def test_validate_os_packages_next_is_aws_only(self):
-        """CFG-CLI-002. os.packages next is only for terraform.aws configs."""
+        """CFG-CLI-002. AWS os.packages next only when install_required_packages is false."""
         from spa.next_steps import validate_guidance_next
 
         virtualbox = validate_guidance_next(
@@ -1969,7 +1969,22 @@ splunk_hosts:
                 "splunk_hosts": [{"name": "sh", "roles": ["search_head"]}],
             }
         )
-        assert [row["id"] for row in aws] == ["os.packages"]
+        assert "os.packages" not in [row["id"] for row in aws]
+
+        aws_flag_off = validate_guidance_next(
+            {
+                "os": {"install_required_packages": False},
+                "terraform": {
+                    "aws": {
+                        "region": "eu-central-1",
+                        "ami_id": "ami-0123456789abcdef0",
+                        "ssh_username": "ec2-user",
+                    }
+                },
+                "splunk_hosts": [{"name": "sh", "roles": ["search_head"]}],
+            }
+        )
+        assert [row["id"] for row in aws_flag_off] == ["os.packages"]
 
     def test_validate_skips_per_host_ssh_username_and_os_packages(self):
         """CFG-CLI-002. Per-host ssh_username and os.packages on every host settle those next items."""
@@ -1980,7 +1995,10 @@ splunk_hosts:
                 "terraform": {
                     "aws": {"region": "eu-central-1", "ami_id": "ami-0123456789abcdef0"}
                 },
-                "os": {"packages": ["acl", "polkit"]},
+                "os": {
+                    "install_required_packages": False,
+                    "packages": ["sysstat"],
+                },
                 "splunk_hosts": [
                     {
                         "name": "sh",
@@ -1999,6 +2017,7 @@ splunk_hosts:
 
         packages = validate_guidance_next(
             {
+                "os": {"install_required_packages": False},
                 "terraform": {
                     "aws": {
                         "region": "eu-central-1",
@@ -2010,12 +2029,12 @@ splunk_hosts:
                     {
                         "name": "sh",
                         "roles": ["search_head"],
-                        "os": {"packages": ["acl", "polkit"]},
+                        "os": {"packages": ["sysstat"]},
                     },
                     {
                         "name": "idx",
                         "roles": ["indexer"],
-                        "os": {"packages": ["acl", "polkit"]},
+                        "os": {"packages": ["sysstat"]},
                     },
                 ],
             }
@@ -3996,3 +4015,17 @@ splunk_hosts: []
 """,
     )
     _assert_header_rejected(path, {"aws": marker})
+
+
+def test_roles_on_hosts_omits_helper_roles():
+    """App target_roles hints list Splunk software roles, not helper roles."""
+    from spa.next_steps import roles_on_hosts
+
+    assert roles_on_hosts(
+        {
+            "splunk_hosts": [
+                {"name": "idx1", "roles": ["indexer"]},
+                {"name": "ldap1", "roles": ["ldap_server"]},
+            ]
+        }
+    ) == ["indexer"]

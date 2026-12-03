@@ -11,6 +11,14 @@ SSH_WAIT_TIMEOUT = 300
 SSH_AUTH_ATTEMPTS = 3
 
 
+def _schema_tree() -> Any:
+    import ast
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "ansible" / "plugins" / "inventory" / "schema.py"
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
 def allowed_role_names() -> List[str]:
     """Role ids from ``AllowedRole`` in schema.py, in source order.
 
@@ -18,10 +26,8 @@ def allowed_role_names() -> List[str]:
     start when that module is not installed yet.
     """
     import ast
-    from pathlib import Path
 
-    path = Path(__file__).resolve().parents[2] / "ansible" / "plugins" / "inventory" / "schema.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _schema_tree()
     for node in tree.body:
         if not isinstance(node, ast.ClassDef) or node.name != "AllowedRole":
             continue
@@ -32,6 +38,26 @@ def allowed_role_names() -> List[str]:
                 names.append(value.value)
         return names
     return []
+
+
+def splunk_software_role_names() -> List[str]:
+    """``allowed_role_names`` without the ``HELPER_ROLES`` members, in source order."""
+    import ast
+
+    helpers: Set[str] = set()
+    for node in _schema_tree().body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == "HELPER_ROLES" for t in node.targets):
+            continue
+        for sub in ast.walk(node.value):
+            if (
+                isinstance(sub, ast.Attribute)
+                and sub.attr == "value"
+                and isinstance(sub.value, ast.Attribute)
+            ):
+                helpers.add(sub.value.attr)
+    return [name for name in allowed_role_names() if name not in helpers]
 
 
 class HostsError(ValueError):
