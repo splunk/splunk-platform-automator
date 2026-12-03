@@ -1282,12 +1282,12 @@ splunk_hosts:
 
 
 class TestCupConnectGate:
+    _which = __import__("shutil").which
+
     def _no_cup(self, name, **_kwargs):
         if name == "cup":
             return None
-        import shutil
-
-        return shutil.which(name)
+        return self._which(name)
 
     def test_set_connect_true_refuses_when_cup_missing(self, tmp_path, monkeypatch):
         monkeypatch.setattr("spa.cup.shutil.which", self._no_cup)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 from dataclasses import replace
 
 import pytest
@@ -56,12 +57,19 @@ def _paths(tmp_path, body):
     )
 
 
+_WHICH = shutil.which
+
+
 def _no_cup(name, **_kwargs):
     if name == "cup":
         return None
-    import shutil
+    return _WHICH(name)
 
-    return shutil.which(name)
+
+def _have_cup(name, **_kwargs):
+    if name == "cup":
+        return "/usr/bin/cup"
+    return _WHICH(name)
 
 
 def test_inventory_emits_resolved_cup_hostvars():
@@ -622,10 +630,7 @@ def test_cup_connect_session_shapes_mocked_playbook_stats(tmp_path, monkeypatch)
 
     from spa.api import CommandResult, open_session
 
-    monkeypatch.setattr(
-        "spa.cup.shutil.which",
-        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
-    )
+    monkeypatch.setattr("spa.cup.shutil.which", _have_cup)
     dest = write_min_env(tmp_path / "lab")
     (dest / "config" / "splunk_config.yml").write_text(LIST_CONFIG, encoding="utf-8")
     monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
@@ -838,10 +843,7 @@ def test_deploy_fails_connect_true_when_cup_missing(tmp_path, monkeypatch):
 def test_deploy_runs_cup_connect_after_site_when_hosts_selected(tmp_path, monkeypatch):
     from spa.api import CommandResult
 
-    monkeypatch.setattr(
-        "spa.cup.shutil.which",
-        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
-    )
+    monkeypatch.setattr("spa.cup.shutil.which", _have_cup)
     order = []
     monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
     monkeypatch.setattr(
@@ -881,10 +883,7 @@ def test_deploy_runs_cup_connect_after_site_when_hosts_selected(tmp_path, monkey
 def test_deploy_skips_cup_connect_when_site_fails(tmp_path, monkeypatch):
     from spa.api import CommandResult
 
-    monkeypatch.setattr(
-        "spa.cup.shutil.which",
-        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
-    )
+    monkeypatch.setattr("spa.cup.shutil.which", _have_cup)
     monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
     monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 1)
     _paths_for_env, session = _cup_deploy_session(
@@ -906,10 +905,7 @@ def test_deploy_skips_cup_connect_when_site_fails(tmp_path, monkeypatch):
 def test_deploy_failed_cup_connect_is_not_ok_hosts_stay(tmp_path, monkeypatch):
     from spa.api import CommandResult
 
-    monkeypatch.setattr(
-        "spa.cup.shutil.which",
-        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
-    )
+    monkeypatch.setattr("spa.cup.shutil.which", _have_cup)
     monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
     monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
@@ -945,10 +941,7 @@ def test_deploy_failed_cup_connect_is_not_ok_hosts_stay(tmp_path, monkeypatch):
 def test_destroy_prunes_owned_profiles_when_connect_true(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.executil.venv_required_error", lambda _paths: None)
     monkeypatch.setattr("spa.api.apply_paths_env", lambda *a, **k: {})
-    monkeypatch.setattr(
-        "spa.cup.shutil.which",
-        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
-    )
+    monkeypatch.setattr("spa.cup.shutil.which", _have_cup)
     existing = {"spa-lab-idx1", "spa-lab-2-idx1", "hand-made", "spa-lab-idx2"}
     removed = []
     monkeypatch.setattr("spa.cup.list_cup_auth_profiles", lambda: set(existing))
@@ -1072,10 +1065,7 @@ def test_cup_connect_mint_play_ignores_unreachable_hosts():
 def test_deploy_hosts_limit_reaches_cup_connect(tmp_path, monkeypatch):
     from spa.api import CommandResult
 
-    monkeypatch.setattr(
-        "spa.cup.shutil.which",
-        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
-    )
+    monkeypatch.setattr("spa.cup.shutil.which", _have_cup)
     monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
     monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)

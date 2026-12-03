@@ -275,26 +275,36 @@ def complete(
 def _schema(
     config: Optional[Mapping[str, Any]] = None,
     paths: Any = None,
+    *,
+    live: bool = True,
 ) -> List[Dict[str, Any]]:
     from spa.agent import COMMAND_SCHEMA
+
+    rows = list(COMMAND_SCHEMA.get("commands") or [])
+    if not live:
+        return rows
     from spa.cup import live_command_schema
 
-    return live_command_schema(COMMAND_SCHEMA.get("commands") or [])
+    return live_command_schema(rows)
 
 
 def _by_name(
     config: Optional[Mapping[str, Any]] = None,
     paths: Any = None,
+    *,
+    live: bool = True,
 ) -> Dict[str, Dict[str, Any]]:
-    return {str(row.get("name") or ""): row for row in _schema(config, paths)}
+    return {str(row.get("name") or ""): row for row in _schema(config, paths, live=live)}
 
 
 def _entry(
     name: str,
     config: Optional[Mapping[str, Any]] = None,
     paths: Any = None,
+    *,
+    live: bool = True,
 ) -> Dict[str, Any]:
-    rows = _by_name(config, paths)
+    rows = _by_name(config, paths, live=live)
     if name == "init":
         return _merged(rows.get("init") or {"name": "init"}, rows.get("environment init") or {})
     if name == "shell":
@@ -508,10 +518,12 @@ def _next_words(
     command: str,
     config: Optional[Mapping[str, Any]] = None,
     paths: Any = None,
+    *,
+    live: bool = True,
 ) -> List[str]:
     prefix = command + " " if command else ""
     found = []
-    for name in _by_name(config, paths):
+    for name in _by_name(config, paths, live=live):
         if prefix and not name.startswith(prefix):
             continue
         rest = name[len(prefix):]
