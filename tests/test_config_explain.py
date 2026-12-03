@@ -60,6 +60,12 @@ def test_scope_names_the_other_route_and_how_values_combine():
     assert host_packages["scope"]["global_path"] == "os.packages"
     assert host_packages["scope"]["behavior"] == "merge"
     assert explain_config("os.time_zone")["scope"]["behavior"] == "replace"
+    assert explain_config("cup.connect")["scope"] == {
+        "applies_to": "all_hosts",
+        "per_host_path": "splunk_hosts.cup.connect",
+        "behavior": "replace",
+    }
+    assert explain_config("splunk_hosts.cup.user")["scope"]["global_path"] == "cup.user"
     assert explain_config("custom")["scope"]["behavior"] == "mixed"
     version = explain_config("splunk_defaults.splunk_version")
     assert version["scope"]["per_host_path"] == "splunk_hosts.splunk_version"

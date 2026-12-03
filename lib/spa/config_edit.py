@@ -608,6 +608,14 @@ def _validate(path: Path, spa_home: Path) -> None:
         from schema import validate_config_file  # type: ignore
 
         validate_config_file(str(path))
+        from spa.cup import require_cup_binary
+
+        loaded = _yaml().load(path.read_text(encoding="utf-8")) or {}
+        cup_error = require_cup_binary(loaded)
+        if cup_error:
+            raise ConfigEditError(cup_error)
+    except ConfigEditError:
+        raise
     except Exception as exc:
         raise ConfigEditError("Config validation failed: %s" % exc) from exc
 

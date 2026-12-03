@@ -76,6 +76,11 @@ except ImportError:
     missing_archive_reason = None
     splunk_archive_glob = None
 
+try:
+    from spa.cup import cup_hostvars as resolve_cup_hostvars
+except ImportError:
+    resolve_cup_hostvars = None
+
 _OS_MASK_KEYS = (
     "set_hostname",
     "update_hosts_file",
@@ -86,7 +91,7 @@ _OS_MASK_KEYS = (
 )
 _HOST_VAR_SKIP = (
     "name", "list", "iter", "splunk_env", "roles", "virtualbox", "external",
-    "idxcluster", "shcluster", "hec", "site", "cname",
+    "idxcluster", "shcluster", "hec", "site", "cname", "cup",
 )
 
 
@@ -157,6 +162,9 @@ def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=Non
         inventory.set_variable(hostname, "ansible_host", address)
     if splunkhost.get("hec"):
         inventory.set_variable(hostname, "splunk_hec_name", splunkhost["hec"])
+    if resolve_cup_hostvars is not None:
+        for key, value in resolve_cup_hostvars(config or {}, splunkhost).items():
+            inventory.set_variable(hostname, key, value)
 
 
 class InventoryModule(BaseInventoryPlugin):
@@ -762,7 +770,7 @@ class InventoryModule(BaseInventoryPlugin):
         optional_sections = [
             'general', 'custom', 'os', 'splunk_dirs', 'splunk_defaults', 'splunk_environments',
             'splunk_apps', 'splunk_app_deployment', 'splunk_systemd', 'splunk_idxclusters', 'splunk_shclusters',
-            'splunk_hec', 'virtualbox', 'terraform'
+            'splunk_hec', 'virtualbox', 'terraform', 'cup'
         ]
         configfiles = {}
         for section in required_sections:

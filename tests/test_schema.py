@@ -4766,5 +4766,173 @@ class TestInstallRequiredPackages:
         assert "polkit" in str(exc_info.value)
 
 
+class TestCupConfig:
+    """Nested cup: at root and under splunk_hosts[].cup. Issue 62."""
+
+    def _config(self, *, cup=None, hosts=None, **extra):
+        data = {
+            "plugin": "splunk-platform-automator",
+            "splunk_hosts": hosts
+            or [{"name": "sh1", "roles": ["search_head"]}],
+        }
+        if cup is not None:
+            data["cup"] = cup
+        data.update(extra)
+        return data
+
+    def test_defaults_when_cup_omitted(self):
+        from spa.cup import cup_is_selected, resolve_cup
+
+        result = validate_config(self._config())
+        assert result.cup is None
+        assert result.splunk_hosts[0].cup is None
+        resolved = resolve_cup(None, None)
+        assert resolved == {
+            "connect": False,
+            "user": "admin",
+            "token_expire": 999,
+            "insecure": True,
+            "name_prefix": "spa",
+        }
+        assert cup_is_selected(["search_head"], resolved) is False
+
+    def test_pydantic_accepts_connect_true_without_cup_binary(self, monkeypatch):
+        monkeypatch.setattr("shutil.which", lambda name, **_kw: None)
+        result = validate_config(self._config(cup={"connect": True}))
+        assert result.cup.connect is True
+
+    def test_omitted_host_key_is_none_so_root_can_inherit(self):
+        result = validate_config(
+            self._config(
+                cup={
+                    "connect": True,
+                    "user": "ops",
+                    "token_expire": 30,
+                    "insecure": False,
+                    "name_prefix": "lab",
+                },
+                hosts=[
+                    {
+                        "name": "sh1",
+                        "roles": ["search_head"],
+                        "cup": {"user": "cup_reader"},
+                    }
+                ],
+            )
+        )
+        assert result.splunk_hosts[0].cup.user == "cup_reader"
+        assert result.splunk_hosts[0].cup.connect is None
+        assert result.splunk_hosts[0].cup.token_expire is None
+        assert result.splunk_hosts[0].cup.insecure is None
+        assert result.splunk_hosts[0].cup.name_prefix is None
+        assert result.cup.token_expire == 30
+
+    def test_host_user_override_still_inherits_other_root_keys(self):
+        from spa.cup import resolve_cup
+
+        root = {
+            "connect": True,
+            "user": "ops",
+            "token_expire": 30,
+            "insecure": False,
+            "name_prefix": "lab",
+        }
+        resolved = resolve_cup(root, {"user": "cup_reader"})
+        assert resolved["user"] == "cup_reader"
+        assert resolved["connect"] is True
+        assert resolved["token_expire"] == 30
+        assert resolved["insecure"] is False
+        assert resolved["name_prefix"] == "lab"
+
+    @pytest.mark.parametrize(
+        "key, host_value, root_value",
+        [
+            ("connect", True, False),
+            ("user", "cup_reader", "admin"),
+            ("token_expire", 7, 999),
+            ("insecure", False, True),
+            ("name_prefix", "lab", "spa"),
+        ],
+    )
+    def test_host_key_overrides_root(self, key, host_value, root_value):
+        from spa.cup import resolve_cup
+
+        resolved = resolve_cup({key: root_value}, {key: host_value})
+        assert resolved[key] == host_value
+
+    def test_global_connect_skips_universal_forwarder(self):
+        from spa.cup import cup_is_selected, resolve_cup
+
+        validate_config(
+            self._config(
+                cup={"connect": True},
+                hosts=[
+                    {"name": "sh1", "roles": ["search_head"]},
+                    {"name": "uf1", "roles": ["universal_forwarder"]},
+                ],
+            )
+        )
+        resolved = resolve_cup({"connect": True}, None)
+        assert cup_is_selected(["search_head"], resolved) is True
+        assert cup_is_selected(["universal_forwarder"], resolved) is False
+        assert cup_is_selected(["universal_forwarder_windows"], resolved) is False
+        assert cup_is_selected(["ldap_server"], resolved) is False
+
+    @pytest.mark.parametrize(
+        "role",
+        ["universal_forwarder", "universal_forwarder_windows", "ldap_server"],
+    )
+    def test_host_cup_rejected_on_forbidden_role(self, role):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(
+                self._config(
+                    hosts=[
+                        {
+                            "name": "h1",
+                            "roles": [role],
+                            "cup": {"connect": False},
+                        }
+                    ]
+                )
+            )
+        text = str(exc_info.value)
+        assert "cup" in text.lower()
+        assert role in text
+
+    def test_extra_cup_key_forbidden_at_root_and_host(self):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(self._config(cup={"connect": False, "rotate_days": 7}))
+        assert "rotate_days" in str(exc_info.value)
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(
+                self._config(
+                    hosts=[
+                        {
+                            "name": "sh1",
+                            "roles": ["search_head"],
+                            "cup": {"port": 8089},
+                        }
+                    ]
+                )
+            )
+        assert "port" in str(exc_info.value)
+
+    def test_token_expire_below_one_rejected(self):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(self._config(cup={"token_expire": 0}))
+        assert "token_expire" in str(exc_info.value).lower()
+
+    def test_empty_user_rejected(self):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(self._config(cup={"user": ""}))
+        assert "user" in str(exc_info.value).lower()
+
+    @pytest.mark.parametrize("name_prefix", [" spa", "-spa", "spa lab"])
+    def test_invalid_name_prefix_rejected(self, name_prefix):
+        with pytest.raises(ConfigValidationError) as exc_info:
+            validate_config(self._config(cup={"name_prefix": name_prefix}))
+        assert "name_prefix" in str(exc_info.value).lower()
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

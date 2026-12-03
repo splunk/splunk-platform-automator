@@ -337,6 +337,12 @@ except ConfigValidationError as e:
             err = "\n".join(header_errors)
             steps[-1] = {"id": "schema", "ok": False, "message": err}
             return finish(CommandResult(ok=False, error=err, data=data, code=1))
+        from spa.cup import require_cup_binary
+
+        cup_error = require_cup_binary(loaded)
+        if cup_error:
+            steps[-1] = {"id": "schema", "ok": False, "message": cup_error}
+            return finish(CommandResult(ok=False, error=cup_error, data=data, code=1))
     stamp = require_authored_schema_version(config_path)
     if stamp is not None:
         if agent:

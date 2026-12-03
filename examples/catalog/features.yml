@@ -349,6 +349,38 @@ features:
       custom:
         ansible_port: 2222
 
+  - id: setting.cup
+    selector: cup
+    title: Cup enterprise login
+    kind: setting
+    when_to_use: >-
+      After deploy, register a cup enterprise profile for Splunk Enterprise hosts so the
+      operator can search and inspect from the controller. Global connect selects every
+      Enterprise-role host; set connect on one host to opt that host in, or false to opt
+      out. A non-admin user needs no password in config; SPA mints the token as admin.
+    when_not_to_use: >-
+      Universal forwarders and ldap_server have no Enterprise management REST. Do not set
+      a host cup block on those roles. Cup is not a second source of truth for topology,
+      licenses, or apps that must survive rebuild.
+    keys:
+      - cup
+      - path: cup.connect
+        note: Requires the cup binary on PATH when true.
+      - cup.user
+      - cup.token_expire
+      - cup.insecure
+      - cup.name_prefix
+      - "splunk_hosts[].cup"
+      - path: "splunk_hosts[].cup.connect"
+        note: Requires the cup binary on PATH when true.
+      - "splunk_hosts[].cup.user"
+      - "splunk_hosts[].cup.token_expire"
+      - "splunk_hosts[].cup.insecure"
+      - "splunk_hosts[].cup.name_prefix"
+    snippet: |
+      cup:
+        connect: true
+
   - id: setting.os
     selector: os
     title: Guest OS prerequisites, hardening, and access

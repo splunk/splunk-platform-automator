@@ -250,12 +250,13 @@ def test_config_schema_payload_lists_each_schema_path_once():
     assert len(paths) == len(set(paths))
     assert set(paths) == set(schema_key_details())
     titles = [area["title"] for area in payload["areas"]]
-    assert titles[:8] == [
+    assert titles[:9] == [
         "Identity",
         "General",
         "OS",
         "Provider",
         "Clustering",
+        "Cup",
         "Defaults",
         "Hosts",
         "Apps",
@@ -488,7 +489,7 @@ def _host_override_of(path):
     if not path.startswith(host):
         return None
     rest = path[len(host):]
-    for root in ("os", "virtualbox", "terraform"):
+    for root in ("os", "virtualbox", "terraform", "cup"):
         if rest == root or rest.startswith(root + "."):
             return rest
     return None

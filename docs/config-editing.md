@@ -383,7 +383,7 @@ external-topology exceptions remain valid.
 ### CFG-LAYOUT-001 — canonical root order
 
 Writes order roots as: plugin, schema_version, and config_version; general and
-custom; OS; providers; indexer and search-head clustering; defaults,
+custom; OS; providers; indexer and search-head clustering; cup; defaults,
 directories, systemd, and environments; hosts; apps. Unknown roots follow in
 their existing relative order. Nested
 mapping and list order is not canonicalized, except `splunk_app_deployment.apps`
