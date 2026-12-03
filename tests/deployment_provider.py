@@ -177,6 +177,7 @@ class AwsProviderHook:
         region: str = "",
         ami_resolver: Optional[AmiResolver] = None,
         os_resolver: Optional[OsResolver] = None,
+        instance_type: Optional[str] = None,
     ) -> Dict[str, Any]:
         del os_resolver
         extra_ufs = dict(extra_ufs or {})
@@ -200,6 +201,8 @@ class AwsProviderHook:
         primary = identities[os_key]
         aws["ami_id"] = primary["ami_id"]
         aws["ssh_username"] = primary["suggested_ssh_username"]
+        if instance_type:
+            aws["instance_type"] = instance_type
 
         hosts = config.setdefault("splunk_hosts", [])
         for name, guest_os in extra_ufs.items():
@@ -231,9 +234,12 @@ class CcmProviderHook:
         region: str = "",
         ami_resolver: Optional[AmiResolver] = None,
         os_resolver: Optional[OsResolver] = None,
+        instance_type: Optional[str] = None,
     ) -> Dict[str, Any]:
         del region, ami_resolver
         extra_ufs = dict(extra_ufs or {})
+        if instance_type:
+            raise ProviderHookError("CCM suite does not support instance_type")
         if extra_ufs:
             raise ProviderHookError("CCM suite does not support extra_ufs")
         if os_key not in KNOWN_OS_KEYS:

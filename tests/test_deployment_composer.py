@@ -179,6 +179,55 @@ def test_aws_hook_uses_os_all_when_several_guests_are_needed(tmp_path, monkeypat
     assert recorded == ["all"]
 
 
+def test_suite_instance_type_aws_writes_omit_leaves_default_ccm_rejects(tmp_path):
+    tests_root = _write_layout(tmp_path)
+
+    omitted = compose_deployment_config(
+        tests_root,
+        suite_id="aws",
+        topology_id="lab",
+        ami_resolver=_ami_resolver,
+    )
+    assert omitted["terraform"]["aws"]["instance_type"] == "t3.2xlarge"
+
+    suites = tests_root / "deployment" / "suites" / "aws.yml"
+    data = yaml.safe_load(suites.read_text(encoding="utf-8"))
+    data["topologies"][0]["instance_type"] = "t3.small"
+    suites.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    written = compose_deployment_config(
+        tests_root,
+        suite_id="aws",
+        topology_id="lab",
+        ami_resolver=_ami_resolver,
+    )
+    assert written["terraform"]["aws"]["instance_type"] == "t3.small"
+    extra = written["splunk_hosts"][2]
+    assert extra["name"] == "uf-rhel"
+    assert "instance_type" not in extra.get("terraform", {}).get("aws", {})
+
+    (tests_root / "deployment" / "providers" / "ccm.yml").write_text(
+        "ccm:\n  instance_type: c5a.4xlarge\n  disk_storage: 100\n",
+        encoding="utf-8",
+    )
+    (tests_root / "deployment" / "suites" / "ccm.yml").write_text(
+        "provider: ccm\n"
+        "pytest_mark: aws\n"
+        "topologies:\n"
+        "  - id: lab\n"
+        "    os: rhel\n"
+        "    instance_type: t3.small\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ProviderHookError, match="instance_type"):
+        compose_deployment_config(
+            tests_root,
+            suite_id="ccm",
+            topology_id="lab",
+            os_resolver=_os_resolver,
+        )
+
+
 def test_composed_aws_topologies_match_schema(tmp_path):
     plugin_dir = str(PROJECT_ROOT / "ansible" / "plugins" / "inventory")
     if plugin_dir not in sys.path:
@@ -190,6 +239,7 @@ def test_composed_aws_topologies_match_schema(tmp_path):
         "cm_2idxc_3shc_ds",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
+        "required_packages",
     ):
         composed = compose_deployment_config(
             PROJECT_ROOT / "tests",
@@ -202,10 +252,18 @@ def test_composed_aws_topologies_match_schema(tmp_path):
         validate_config_file(str(staged))
         packages = (composed.get("os") or {}).get("packages") or []
         assert not RESERVED_OS_PACKAGES.intersection(packages)
+        extra_pkg_names = {"pkg-ubuntu", "pkg-al", "pkg-debian"}
+        if topology_id == "required_packages":
+            assert composed["terraform"]["aws"]["instance_type"] == "t3.small"
+            host_names = {str(h.get("name") or "") for h in composed.get("splunk_hosts") or []}
+            assert extra_pkg_names <= host_names
         for host in composed.get("splunk_hosts") or []:
             host_packages = (host.get("os") or {}).get("packages") or []
             assert not RESERVED_OS_PACKAGES.intersection(host_packages)
-            if str(host.get("name") or "").startswith("uf-"):
+            name = str(host.get("name") or "")
+            if name.startswith("uf-"):
+                assert "packages" not in (host.get("os") or {})
+            if topology_id == "required_packages" and name in extra_pkg_names:
                 assert "packages" not in (host.get("os") or {})
 
 
@@ -241,7 +299,7 @@ def test_aws_single_node_itsi_compose_has_premium_app_and_java21():
     assert "java-21-openjdk" in packages
 
 
-def test_aws_suite_file_lists_four_topologies_and_os_map():
+def test_aws_suite_file_lists_five_topologies_and_os_map():
     suite = load_suite(DEPLOYMENT_ROOT, "aws")
     assert suite["provider"] == "aws"
     assert suite["pytest_mark"] == "aws"
@@ -251,6 +309,7 @@ def test_aws_suite_file_lists_four_topologies_and_os_map():
         "cm_2idxc_3shc_ds",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
+        "required_packages",
     ]
     by_id = {row["id"]: row for row in suite["topologies"]}
     assert by_id["2idx_sh_ds_hf_uf"]["os"] == "amazon_linux"
@@ -261,6 +320,13 @@ def test_aws_suite_file_lists_four_topologies_and_os_map():
     assert by_id["cm_2idxc_3shc_ds"]["os"] == "rhel"
     assert by_id["single_node_itsi"]["os"] == "rhel"
     assert by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]["os"] == "rhel"
+    assert by_id["required_packages"]["os"] == "rhel"
+    assert by_id["required_packages"]["instance_type"] == "t3.small"
+    assert by_id["required_packages"]["extra_ufs"] == {
+        "pkg-ubuntu": "ubuntu",
+        "pkg-al": "amazon_linux",
+        "pkg-debian": "debian",
+    }
     assert "extra_ufs" not in by_id["single_node_itsi"]
     assert "extra_ufs" not in by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]
     assert (DEPLOYMENT_ROOT / "topologies" / "single_node.yml").is_file()
@@ -337,6 +403,7 @@ def test_aws_deployment_collection_parametrizes_suite_topology_ids():
         "cm_2idxc_3shc_ds",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
+        "required_packages",
     ):
         assert topology_id in out
     assert "[single_node]" not in out

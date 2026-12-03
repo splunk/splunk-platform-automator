@@ -13,3 +13,10 @@ topologies:
     os: rhel
   - id: 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps
     os: rhel
+  - id: required_packages
+    os: rhel
+    instance_type: t3.small
+    extra_ufs:
+      pkg-ubuntu: ubuntu
+      pkg-al: amazon_linux
+      pkg-debian: debian

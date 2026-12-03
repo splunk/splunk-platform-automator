@@ -100,6 +100,7 @@ def compose_deployment_config(
     region = ((composed.get("terraform") or {}).get("aws") or {}).get("region")
     if provider_id == "aws" and not region:
         raise ComposeError("Provider %s must set terraform.aws.region" % prov_path.name)
+    raw_instance_type = row.get("instance_type")
     hook.compose_identity(
         composed,
         os_key=str(row["os"]),
@@ -107,5 +108,6 @@ def compose_deployment_config(
         region=str(region or ""),
         ami_resolver=ami_resolver,
         os_resolver=os_resolver,
+        instance_type=str(raw_instance_type) if raw_instance_type else None,
     )
     return composed

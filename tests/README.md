@@ -33,7 +33,8 @@ tests/
 │   │   ├── 2idx_sh_ds_hf_uf.yml
 │   │   ├── cm_2idxc_3shc_ds.yml
 │   │   ├── single_node_itsi.yml
-│   │   └── 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps.yml
+│   │   ├── 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps.yml
+│   │   └── required_packages.yml
 │   ├── providers/             # Cloud/lab knobs; no hosts. No committed ami_id.
 │   │   └── aws.yml
 │   └── suites/
@@ -86,7 +87,7 @@ Each topology is composed (provider YAML + topology YAML + suite OS hook), then 
 
 Teardown (fixture): `spa destroy --yes`.
 
-AWS suite topologies (29 hosts when run together). `single_node.yml` stays in `topologies/` for later opt-in (not in this suite):
+AWS suite topologies (33 hosts when run together). `single_node.yml` stays in `topologies/` for later opt-in (not in this suite):
 
 | id | Notes | Suite OS |
 |----|--------|----------|
@@ -94,6 +95,7 @@ AWS suite topologies (29 hosts when run together). `single_node.yml` stays in `t
 | `cm_2idxc_3shc_ds` | C3, integer RF/SF, no site | RHEL |
 | `single_node_itsi` | S1 lab, SH+IDX+LM, `premium_app: itsi`, Java 21 | RHEL |
 | `2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps` | Kitchen sink, `idxc_rf: 2`, clustered ITSI on `shc1` | RHEL |
+| `required_packages` | UF-only guest-package proof; extra UFs Ubuntu+Amazon Linux+Debian; `t3.small` | RHEL |
 
 CCM suite topologies (ES live path; 17 hosts when run together). Do not add these to `suites/aws.yml`. Default runner is one xdist worker per topology (three today). Pass `-n 1` for serial:
 
@@ -269,6 +271,7 @@ Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<tim
 ### Run Specific Topology Only
 ```bash
 ./tests/run_deployment_tests.sh -k "single_node_itsi"
+./tests/run_deployment_aws_tests.sh -k required_packages
 ```
 
 ### Run serial (one topology at a time)
@@ -322,6 +325,9 @@ Use `-k` with test names to run only specific steps:
 
 # Run tests 1-3 for a specific topology
 ./tests/run_deployment_tests.sh -k "(test_01 or test_02 or test_03) and single_node_itsi"
+
+# AWS required-packages topology (compose+validate, or compose+validate then deploy)
+./tests/run_deployment_aws_tests.sh -k "(test_01 or test_02) and required_packages"
 ```
 
 ### Combine Options
