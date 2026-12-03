@@ -349,7 +349,11 @@ agent, or security review would notice:
   or `wait_for_*` already checks on a live topology
 - Tests that read another test file's source to assert a function, marker, or
   call exists (asserting pytest **collection output** is allowed)
-- README / docs / skill phrase locks, including "README documents X"
+- README / docs / skill phrase locks, including "README documents X", and wording
+  locks on schema field descriptions or catalog text
+- Assertions about the test's own setup (a test-module constant's members, a
+  fixture's shape) rather than the code under test
+- The same assertion repeated inside one test or across tests in one module
 - Catalog-by-name tests for one playbook when the generic catalog test and a
   live hook already cover it
 
@@ -372,8 +376,9 @@ steps until it passes an independent whole-change review:
    Every acceptance criterion is proven red-then-green during the slice. Only
    standing tests remain in the merge.
 2. Compare the checklist with the entire branch diff, public command and schema
-   surfaces, documentation, and tests. Classify every new test function as standing (public behavior, standard, or
-   Python helper) or TDD-only. Default to TDD-only for any test that reads
+   surfaces, documentation, and tests. Classify every new test function, and
+   every assertion added to an existing test, as standing (public behavior,
+   standard, or Python helper) or TDD-only. Default to TDD-only for any test that reads
    `ansible/**` YAML or template text, reads docs or another test file, or was
    added in a live follow-on fix; keep it only with a named public behavior or
    standard. Delete TDD-only tests in the working tree during this step, before
@@ -458,7 +463,9 @@ record, manual mode applies: one plan todo per implement chat.
 tests itself except trivial fixes the [left-out decision guide](#left-out-decision-guide)
 allows. One fresh implementer subagent runs per slice, one at a time, without
 commits and without nested subagents. Each implementer returns a fixed report:
-files changed; tests added, deleted, or merged; each gate with pass/fail;
+files changed; tests added, deleted, or merged, with every test or assertion
+beyond the plan's named standing tests listed with its public behavior or
+standard (an extra without one is deleted); each gate with pass/fail;
 required `--durations` numbers; found / fixed / left out with labels; any plan
 stop condition.
 
