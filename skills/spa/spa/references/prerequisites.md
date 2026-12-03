@@ -1,6 +1,6 @@
 # Prerequisites
 
-`spa init` already runs host prerequisite checks and stays quiet when they pass. Run `spa validate` before mutating infrastructure. `spa doctor` is the full host-tool catalog if you need it.
+`spa init` already runs host prerequisite checks and stays quiet when they pass. Run `spa validate` before mutating infrastructure. `spa doctor` is the full host-tool catalog if you need it. When any `cup.connect` is true, doctor, validate, and deploy fail until cup is on PATH or `connect` is unset.
 
 A missing local Splunk archive message names the glob, the resolved Software directory, and one download page. Repeat that message. Do not download the file.
 

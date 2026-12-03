@@ -106,6 +106,16 @@ After Phase 14 option A, follow [long-runs.md](references/long-runs.md#handoff-f
 
 When the lab is already up and the operator only added apps, do not run `spa deploy`. After the operator's yes in chat, run `spa hosts check`, then `spa run splunk_apps_deploy --yes` under Long runs. First-time install still uses Handoff from spa-create-config (`spa deploy`).
 
+## spa vs cup
+
+Cup is optional interactive REST on a connected Splunk Enterprise host. Do not block it. SPA remains the source of truth for topology, hosts, licenses, TLS, versions, and apps that must stay true on every member.
+
+- **Allow** cup lab tests (search, dashboards, inspection, one-host experiments) on profile `spa-{env}-{hostname}` (or the configured `cup.name_prefix`) after `spa cup connect`. Cup acts with `cup.user`'s Splunk roles. A later `spa deploy` without a matching config row will not preserve those experiments.
+- **Recommend spa** when the change looks persistent: it should survive rebuild, apply to every SHC/IDXC member, or belong in `splunk_config.yml`. Ask once: keep this as a one-off cup test on this host, or add it with `spa config` / `spa apps` / `spa deploy` so the lab keeps it? If they want to test now, proceed with cup. If they want it in the environment, use spa.
+- `spa cup list` / `spa cup connect --yes` when cup is on PATH. If cup is not installed (or `spa --help` omits `cup`), use spa only. Do not invent SSH/scp.
+- File transfer to a SPA host: `spa hosts list`, `spa hosts copy`, `spa hosts ssh` — never cup’s own login/SSH stack.
+- Never print tokens. Cup profiles hold the Splunk auth token; SPA does not print it.
+
 ## Anti-patterns
 
 Import `spa.api`; answer `Proceed?`; invent playbook names; dump full Ansible logs into the model context (use `spa logs` / `data.log` only when the user asked to debug); put installers inside `SPA_HOME`; `2>&1 | grep`, `head`, or `tail` on deploy/destroy/run.

@@ -215,6 +215,28 @@ def _config_providers(text: str) -> set:
     return providers
 
 
+def _config_cup_connect(text: str) -> bool:
+    """True when any authored cup.connect is true (root or host). No PyYAML."""
+    cup_indent = None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if cup_indent is not None and indent <= cup_indent:
+            cup_indent = None
+        stripped = line.strip()
+        key = stripped.split(":", 1)[0].strip()
+        if key == "cup":
+            cup_indent = indent
+            continue
+        if cup_indent is not None and indent > cup_indent and key == "connect":
+            value = stripped.split(":", 1)[1].strip().strip("'\"").lower()
+            if value in {"true", "yes", "on"}:
+                return True
+    return False
+
+
 def _has_enterprise_and_forwarder_tarballs(software: Path) -> bool:
     if not software.is_dir():
         return False
@@ -333,6 +355,7 @@ def collect_checks(
         env_path = discovered.spa_env_dir
 
     cfg = None
+    cfg_text = ""
     candidates = []
     if env_path:
         candidates.append(env_path / "config" / "splunk_config.yml")
@@ -344,7 +367,8 @@ def collect_checks(
             cfg = candidate
             break
     if cfg:
-        providers = _config_providers(cfg.read_text(encoding="utf-8", errors="replace"))
+        cfg_text = cfg.read_text(encoding="utf-8", errors="replace")
+        providers = _config_providers(cfg_text)
         require_aws = require_aws or "aws" in providers
         require_vbox = require_vbox or "virtualbox" in providers
         require_ccm = require_ccm or "ccm" in providers
@@ -557,6 +581,19 @@ def collect_checks(
                 "ssh",
                 "ssh required for external hosts",
                 "install the OpenSSH client",
+            )
+
+    if _config_cup_connect(cfg_text):
+        if shutil.which("cup"):
+            rec("ok", "cup", "cup is on PATH")
+        else:
+            from spa.cup import CUP_MISSING_ERROR
+
+            rec(
+                "error",
+                "cup",
+                CUP_MISSING_ERROR,
+                "Install cup, or omit/set connect false.",
             )
 
     env_overlay = {**os.environ, "SPA_HOME": str(spa_home_path)}

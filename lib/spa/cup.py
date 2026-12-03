@@ -468,3 +468,54 @@ def list_cup_auth_profiles() -> Optional[Set[str]]:
             elif isinstance(row, str):
                 names.add(row)
     return names
+
+
+def remove_cup_profile(name: str) -> Optional[str]:
+    """Remove one cup profile by exact name. Never glob. Returns error or None."""
+    import subprocess
+
+    profile = str(name or "").strip()
+    if not profile:
+        return "empty profile name"
+    if not cup_is_installed():
+        return CUP_NOT_INSTALLED
+    try:
+        result = subprocess.run(
+            ["cup", "--no-agent", "auth", "remove", profile, "--yes", "--no-skills"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as exc:
+        return str(exc)
+    if result.returncode == 0:
+        return None
+    err = (result.stderr or result.stdout or "cup auth remove failed").strip()
+    return err.splitlines()[0] if err else "cup auth remove failed"
+
+
+def prune_cup_auth_profiles(
+    config: Any,
+    existing: Optional[Iterable[str]] = None,
+    env_name: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Remove owned profiles present in cup auth list. Exact names only."""
+    present: Iterable[str]
+    if existing is None:
+        found = list_cup_auth_profiles()
+        if found is None:
+            return []
+        present = found
+    else:
+        present = existing
+    rows: List[Dict[str, Any]] = []
+    for name in sorted(prune_set(config, present, env_name)):
+        error = remove_cup_profile(name)
+        row: Dict[str, Any] = {
+            "login": name,
+            "status": "removed" if error is None else "failed",
+        }
+        if error:
+            row["reason"] = error
+        rows.append(row)
+    return rows

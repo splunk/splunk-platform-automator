@@ -25,6 +25,10 @@ Do not paste secret values into chat. Export them in the shell, then re-run `spa
 | Splunkbase downloads | [Splunkbase](https://splunkbase.splunk.com/) (Splunk.com account) | Export `SPLUNKBASE_USERNAME` and `SPLUNKBASE_PASSWORD`. |
 | HTTP Event Collector tokens | Generate in Splunk or your secret store, or omit the key | Export `SPLUNK_HEC_*` and keep YAML as `lookup('env', 'SPLUNK_HEC_…')`, or omit `token` so `spa config add` writes a UUID. A hand-edited row with no token gets a UUID at deploy if `inputs.conf` has none. |
 
+## Cup auth tokens
+
+When `cup.connect` is true, SPA mints a Splunk authentication token for `cup.user` (default `admin`) and hands it to `cup auth login`. The token is never printed on stdout, stderr, agent JSON, or Ansible/JSONL output. Until cup grows `--token-file` ([cup#168](https://github.com/splunk/cup/issues/168)) or SPA [#88](https://github.com/splunk/splunk-platform-automator/issues/88), it is passed as `--token` on the cup argv inside Ansible (`no_log`). Cup stores it in the operator's existing cup profile backend (Keychain, file, or `CUP_*`). SPA does not set `CUP_TOKEN_STORAGE`. Token lifetime is `cup.token_expire` days (default 999). Cup can do only what that Splunk user's roles allow. Do not put the token in `splunk_config.yml`.
+
 ## Ansible Vault
 
 Generate an encrypted string with `ansible-vault encrypt_string`, then quote the entire multiline value in YAML. The quote is required because SPA's inventory loader first parses standard YAML; a raw `!vault` tag is not a registered YAML constructor at that stage.

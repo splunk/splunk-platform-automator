@@ -1,6 +1,6 @@
 # Splunk Platform Automator — agent guide
 
-SPA provisions and deploys Splunk Enterprise (AWS Linux + Terraform, or VirtualBox) from testing through production. Config is `$SPA_ENV_DIR/config/splunk_config.yml`. Operators and agents use **`spa` only**.
+SPA provisions and deploys Splunk Enterprise (AWS Linux + Terraform, or VirtualBox) from testing through production. Config is `$SPA_ENV_DIR/config/splunk_config.yml`. Operators and agents use **`spa` only** for environment lifecycle (init, config, apps, deploy, destroy). Optional [cup](https://github.com/splunk/cup) is interactive REST on a connected host after `spa cup connect`, not a second source of truth. Lab tests via cup are allowed.
 
 ## Contract
 
@@ -8,8 +8,8 @@ SPA provisions and deploys Splunk Enterprise (AWS Linux + Terraform, or VirtualB
 - Call **`bin/spa`** only (`spa --agent schema`, `spa --agent config search QUERY`, `spa --agent apps`). Do not import `spa.api`. Do not start a daemon. Flag catalog: `spa --agent schema` / `spa --no-agent agent schema`.
 - Do not hand-edit `splunk_config.yml`. Change it with `spa config ...` (skill `/spa-create-config`) and add apps with `spa apps ...` (skill `/spa-apps`).
 - Mutating commands need **`--yes`**. Never auto-run deploy, suspend, resume, or destroy. Exception: `/spa-create-config` Phase 14 option A hands off to `/spa`, which runs `deploy` only after an explicit yes in chat. Never answer `Proceed?` interactively.
-- Never print secrets (Splunkbase, AWS keys, vault). Report env vars as **set / not set**. YAML: `lookup('env', ...)`. Do not pass `-v` on deploy/run (unredacted Ansible stdout).
-- Full command names (`spa hosts ssh`, `spa validate`), not `spa sh` / `spa val`.
+- Never print secrets (Splunkbase, AWS keys, vault, cup tokens). Report env vars as **set / not set**. YAML: `lookup('env', ...)`. Do not pass `-v` on deploy/run (unredacted Ansible stdout).
+- Full command names (`spa hosts ssh`, `spa validate`), not `spa sh` / `spa val`. File transfer is `spa hosts copy` / `spa hosts ssh`, not cup SSH. Optional cup: `spa cup list` / `spa cup connect --yes`.
 - Playbooks: `spa --agent run list` then `spa run NAME --help`. Confirmation: `--yes`. Extra Ansible args: `spa run NAME -- …`.
 
 Load **`/spa`** only for a Splunk lab, Splunk environment, or env lifecycle (including deploy to existing hosts). Do not load it for contributor work on spa itself.
@@ -37,7 +37,7 @@ If this directory is not an SPA checkout (`ansible.cfg` + `bin/spa` absent): do 
 | Validate | `spa validate` |
 | Deploy | `spa deploy --yes` |
 | Logs | `spa logs list` / `spa logs --last` |
-| Hosts | `spa hosts list --status`, `spa hosts ssh NAME` |
+| Hosts | `spa hosts list --status`, `spa hosts ssh NAME`, `spa cup list` |
 | Destroy | `spa destroy --yes` |
 | Schema | `spa --no-agent agent schema --markdown`, `spa --no-agent config schema --markdown` |
 

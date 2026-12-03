@@ -670,3 +670,329 @@ def test_runlog_envelope_keeps_cup_connect_custom_stats(tmp_path):
     assert rows[0]["status"] == "created"
     assert CUP_CONNECT_SENTINEL not in log.jsonl_path.read_text(encoding="utf-8")
 
+
+DEPLOY_CUP_CONFIG = """\
+plugin: splunk-platform-automator
+schema_version: 1
+terraform:
+  aws:
+    region: eu-central-1
+cup:
+  connect: true
+splunk_defaults:
+  splunk_env_name: lab
+splunk_hosts:
+  - name: idx1
+    roles: [indexer]
+  - name: idx2
+    roles: [indexer]
+"""
+
+DEPLOY_NO_CUP_CONFIG = """\
+plugin: splunk-platform-automator
+schema_version: 1
+terraform:
+  aws:
+    region: eu-central-1
+splunk_defaults:
+  splunk_env_name: lab
+splunk_hosts:
+  - name: idx1
+    roles: [indexer]
+  - name: idx2
+    roles: [indexer]
+"""
+
+
+def _cup_deploy_session(tmp_path, body, monkeypatch):
+    from spa.api import LocalSpaSession
+    from spa_testutil import seed_baseconfig_dir, seed_software_dir
+
+    paths = _paths(tmp_path, body)
+    paths = replace(
+        paths,
+        software_dir=seed_software_dir(tmp_path),
+        baseconfig_dir=seed_baseconfig_dir(tmp_path),
+    )
+    (paths.terraform_state_dir).mkdir(parents=True, exist_ok=True)
+    (paths.terraform_state_dir / "terraform.tfstate").write_text(
+        '{"resources": [{"type": "aws_instance"}]}',
+        encoding="utf-8",
+    )
+    paths.inventory_dir.mkdir(parents=True, exist_ok=True)
+    (paths.inventory_dir / "hosts").write_text(
+        'idx1 ansible_host="example.invalid"\nidx2 ansible_host="example.invalid"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("spa.hosts.ping_hosts", lambda *a, **k: {"hosts": []})
+    return paths, LocalSpaSession(paths=paths)
+
+
+def test_prune_cup_auth_profiles_removes_exact_owned_names_only(monkeypatch):
+    from spa.cup import prune_cup_auth_profiles
+
+    removed = []
+    monkeypatch.setattr("spa.cup.cup_is_installed", lambda: True)
+    monkeypatch.setattr(
+        "spa.cup.remove_cup_profile",
+        lambda name: removed.append(name) or None,
+    )
+    rows = prune_cup_auth_profiles(
+        SELECTION_CONFIG,
+        existing={"spa-lab-sh1", "spa-lab-2-sh1", "hand-made", "other-lab-sh2"},
+    )
+    assert set(removed) == {"spa-lab-sh1", "other-lab-sh2"}
+    assert "spa-lab-2-sh1" not in removed
+    assert "hand-made" not in removed
+    assert {row["login"] for row in rows} == {"spa-lab-sh1", "other-lab-sh2"}
+    assert all(row["status"] == "removed" for row in rows)
+    assert all("token" not in row for row in rows)
+
+
+def test_deploy_succeeds_without_cup_when_connect_not_true(tmp_path, monkeypatch):
+    from spa.api import CommandResult
+
+    monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
+    monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
+    monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
+    paths, session = _cup_deploy_session(tmp_path, DEPLOY_NO_CUP_CONFIG, monkeypatch)
+    called = []
+
+    def fake_connect(self, confirm=False, agent=False):
+        called.append((confirm, agent))
+        return CommandResult(ok=True, data={"hosts": []})
+
+    monkeypatch.setattr("spa.api.LocalSpaSession.cup_connect", fake_connect)
+    result = session.deploy(confirm=True)
+    assert result.ok
+    assert called == []
+    assert paths.terraform_state_dir.exists()
+
+
+def test_deploy_fails_connect_true_when_cup_missing(tmp_path, monkeypatch):
+    from spa.cup import CUP_MISSING_ERROR
+
+    monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
+    ran = []
+    monkeypatch.setattr(
+        "spa.playbooks.run_playbook", lambda *a, **k: ran.append("playbook") or 0
+    )
+    _paths_for_env, session = _cup_deploy_session(
+        tmp_path, DEPLOY_CUP_CONFIG, monkeypatch
+    )
+    result = session.deploy(confirm=True)
+    assert result.ok is False
+    assert result.code == 1
+    assert result.error == CUP_MISSING_ERROR
+    assert ran == []
+
+
+def test_deploy_runs_cup_connect_after_site_when_hosts_selected(tmp_path, monkeypatch):
+    from spa.api import CommandResult
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    order = []
+    monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
+    monkeypatch.setattr(
+        "spa.playbooks.run_playbook",
+        lambda *a, **k: order.append("deploy_site") or 0,
+    )
+    paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
+
+    def fake_connect(self, confirm=False, agent=False):
+        order.append(("cup_connect", confirm, agent))
+        return CommandResult(
+            ok=True,
+            data={
+                "hosts": [
+                    {
+                        "host": "idx1",
+                        "login": "spa-lab-idx1",
+                        "user": "admin",
+                        "status": "created",
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr("spa.api.LocalSpaSession.cup_connect", fake_connect)
+    result = session.deploy(confirm=True, agent=True)
+    assert result.ok
+    assert order == ["deploy_site", ("cup_connect", True, True)]
+    assert result.data["cup"]["hosts"][0]["login"] == "spa-lab-idx1"
+    assert result.data["cup"]["hosts"][0]["status"] == "created"
+    assert "token" not in result.data["cup"]["hosts"][0]
+    assert CUP_CONNECT_SENTINEL not in __import__("json").dumps(result.to_dict())
+    assert (result.data.get("next") or [{}])[0].get("id") == "hosts.linkpage"
+    assert paths.terraform_state_dir.exists()
+
+
+def test_deploy_skips_cup_connect_when_site_fails(tmp_path, monkeypatch):
+    from spa.api import CommandResult
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
+    monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 1)
+    _paths_for_env, session = _cup_deploy_session(
+        tmp_path, DEPLOY_CUP_CONFIG, monkeypatch
+    )
+    called = []
+
+    def fake_connect(self, confirm=False, agent=False):
+        called.append(True)
+        return CommandResult(ok=True, data={"hosts": []})
+
+    monkeypatch.setattr("spa.api.LocalSpaSession.cup_connect", fake_connect)
+    result = session.deploy(confirm=True)
+    assert result.ok is False
+    assert called == []
+    assert "cup" not in (result.data or {})
+
+
+def test_deploy_failed_cup_connect_is_not_ok_hosts_stay(tmp_path, monkeypatch):
+    from spa.api import CommandResult
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    monkeypatch.setattr("spa.playbooks.resolve", lambda *a, **k: "deploy_site.yml")
+    monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
+    paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
+
+    def fake_connect(self, confirm=False, agent=False):
+        return CommandResult(
+            ok=False,
+            error="cup connect failed (idx1: mint failed)",
+            code=1,
+            data={
+                "hosts": [
+                    {
+                        "host": "idx1",
+                        "login": "spa-lab-idx1",
+                        "status": "failed",
+                        "reason": "mint failed",
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr("spa.api.LocalSpaSession.cup_connect", fake_connect)
+    result = session.deploy(confirm=True)
+    assert result.ok is False
+    assert result.code == 1
+    assert "mint failed" in (result.error or "")
+    assert result.data["cup"]["hosts"][0]["status"] == "failed"
+    assert not (result.data or {}).get("next")
+    assert paths.terraform_state_dir.exists()
+    assert (paths.inventory_dir / "hosts").is_file()
+
+
+def test_destroy_prunes_owned_profiles_when_connect_true(tmp_path, monkeypatch):
+    monkeypatch.setattr("spa.executil.venv_required_error", lambda _paths: None)
+    monkeypatch.setattr("spa.api.apply_paths_env", lambda *a, **k: {})
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    existing = {"spa-lab-idx1", "spa-lab-2-idx1", "hand-made", "spa-lab-idx2"}
+    removed = []
+    monkeypatch.setattr("spa.cup.list_cup_auth_profiles", lambda: set(existing))
+    monkeypatch.setattr(
+        "spa.cup.remove_cup_profile",
+        lambda name: removed.append(name) or None,
+    )
+
+    class FakeProvider:
+        name = "test"
+        creates_hosts = False
+
+        def destroy(self, extra, **kwargs):
+            del extra, kwargs
+            return 0
+
+    monkeypatch.setattr("spa.providers.get_provider", lambda _paths: FakeProvider())
+    dest = write_min_env(tmp_path / "env")
+    (dest / "config" / "splunk_config.yml").write_text(DEPLOY_CUP_CONFIG, encoding="utf-8")
+    monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
+    monkeypatch.setenv("SPA_ENV_DIR", str(dest))
+    from spa.api import open_session
+
+    result = open_session(start_dir=str(dest)).destroy(confirm=True)
+    assert result.ok, result.error
+    assert set(removed) == {"spa-lab-idx1", "spa-lab-idx2"}
+    assert "spa-lab-2-idx1" not in removed
+    assert "hand-made" not in removed
+    logins = {row["login"] for row in result.data["cup"]["hosts"]}
+    assert logins == {"spa-lab-idx1", "spa-lab-idx2"}
+    assert all(row["status"] == "removed" for row in result.data["cup"]["hosts"])
+
+
+def test_destroy_succeeds_without_cup_when_connect_not_true(tmp_path, monkeypatch):
+    monkeypatch.setattr("spa.executil.venv_required_error", lambda _paths: None)
+    monkeypatch.setattr("spa.api.apply_paths_env", lambda *a, **k: {})
+    monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
+    removed = []
+    monkeypatch.setattr(
+        "spa.cup.remove_cup_profile",
+        lambda name: removed.append(name) or None,
+    )
+
+    class FakeProvider:
+        name = "test"
+        creates_hosts = False
+
+        def destroy(self, extra, **kwargs):
+            del extra, kwargs
+            return 0
+
+    monkeypatch.setattr("spa.providers.get_provider", lambda _paths: FakeProvider())
+    dest = write_min_env(tmp_path / "env")
+    (dest / "config" / "splunk_config.yml").write_text(
+        DEPLOY_NO_CUP_CONFIG, encoding="utf-8"
+    )
+    monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
+    monkeypatch.setenv("SPA_ENV_DIR", str(dest))
+    from spa.api import open_session
+
+    result = open_session(start_dir=str(dest)).destroy(confirm=True)
+    assert result.ok, result.error
+    assert removed == []
+    assert "cup" not in (result.data or {})
+
+
+def test_destroy_succeeds_without_cup_when_connect_true(tmp_path, monkeypatch):
+    monkeypatch.setattr("spa.executil.venv_required_error", lambda _paths: None)
+    monkeypatch.setattr("spa.api.apply_paths_env", lambda *a, **k: {})
+    monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
+    removed = []
+    monkeypatch.setattr(
+        "spa.cup.remove_cup_profile",
+        lambda name: removed.append(name) or None,
+    )
+
+    class FakeProvider:
+        name = "test"
+        creates_hosts = False
+
+        def destroy(self, extra, **kwargs):
+            del extra, kwargs
+            return 0
+
+    monkeypatch.setattr("spa.providers.get_provider", lambda _paths: FakeProvider())
+    dest = write_min_env(tmp_path / "env")
+    (dest / "config" / "splunk_config.yml").write_text(DEPLOY_CUP_CONFIG, encoding="utf-8")
+    monkeypatch.setenv("SPA_HOME", str(PROJECT_ROOT))
+    monkeypatch.setenv("SPA_ENV_DIR", str(dest))
+    from spa.api import open_session
+
+    result = open_session(start_dir=str(dest)).destroy(confirm=True)
+    assert result.ok, result.error
+    assert removed == []
+

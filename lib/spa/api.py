@@ -1728,7 +1728,7 @@ class LocalSpaSession:
         blocked = self._env_gate()
         if blocked:
             return blocked
-        return self._lifecycle_playbook(
+        result = self._lifecycle_playbook(
             "destroy",
             extra,
             confirm,
@@ -1739,6 +1739,9 @@ class LocalSpaSession:
             timestamps=timestamps,
             color=color,
         )
+        if result.ok:
+            return self._prune_cup_after_destroy(result)
+        return result
 
     def _begin_lifecycle(self, command: str):
         from spa.runlog import LifecycleInProgress, claim_lifecycle_lock
@@ -2118,6 +2121,16 @@ class LocalSpaSession:
                 },
             )
 
+        from spa.cup import require_cup_binary
+
+        try:
+            config = load_config_mapping(Path(self.paths.config_file))
+        except Exception:
+            config = {}
+        cup_error = require_cup_binary(config)
+        if cup_error:
+            return CommandResult(ok=False, error=cup_error, code=1)
+
         will_create, blocked = self._deploy_create_needed(hosts)
         if blocked:
             return blocked
@@ -2232,6 +2245,16 @@ class LocalSpaSession:
         if resolved:
             data["hosts"] = resolved
         if rc == 0:
+            cup_result = self._connect_cup_after_deploy(config, agent=agent)
+            if cup_result is not None:
+                data["cup"] = cup_result.data or {}
+                if not cup_result.ok:
+                    return CommandResult(
+                        ok=False,
+                        error=cup_result.error or "cup connect failed",
+                        code=cup_result.code or 1,
+                        data=data,
+                    )
             data = self._lifecycle_next("deploy", data)
         return CommandResult(
             ok=rc == 0,
@@ -2606,6 +2629,41 @@ class LocalSpaSession:
         if follow:
             data["next"] = follow
         return _mutation_result("licenses add", data)
+
+    def _connect_cup_after_deploy(
+        self, config: Any, agent: bool
+    ) -> Optional[CommandResult]:
+        from spa.cup import selected_cup_hosts
+
+        if not selected_cup_hosts(config):
+            return None
+        return self.cup_connect(confirm=True, agent=agent)
+
+    def _prune_cup_after_destroy(self, result: CommandResult) -> CommandResult:
+        from spa.cup import (
+            cup_connect_is_enabled,
+            cup_is_installed,
+            prune_cup_auth_profiles,
+        )
+        from spa.preflight import load_config_mapping
+
+        try:
+            config = load_config_mapping(Path(self.paths.config_file))
+        except Exception:
+            return result
+        if not cup_connect_is_enabled(config) or not cup_is_installed():
+            return result
+        rows = prune_cup_auth_profiles(config)
+        if not rows:
+            return result
+        data = dict(result.data or {})
+        data["cup"] = {"hosts": rows}
+        return CommandResult(
+            ok=result.ok,
+            code=result.code,
+            error=result.error,
+            data=data,
+        )
 
     def cup_list(self) -> CommandResult:
         blocked = self._env_gate()
