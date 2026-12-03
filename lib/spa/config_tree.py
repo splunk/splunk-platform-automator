@@ -31,7 +31,7 @@ _SEARCH_LIMIT = 10
 _ALLOWED_INLINE = 8
 _LIST_NOTE = "several explicit hostnames have no selector; author that form with spa config merge"
 # Roots that exist both at the top of splunk_config.yml and under splunk_hosts.
-_SCOPED_ROOTS = ("os", "virtualbox", "terraform", "custom")
+_SCOPED_ROOTS = ("os", "virtualbox", "terraform", "custom", "cup")
 
 
 def user_path(canonical: str) -> str:

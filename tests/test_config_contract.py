@@ -919,7 +919,7 @@ class TestTransactionContract:
         path.chmod(0o640)
         before = path.read_bytes()
 
-        def fail_validation(candidate, spa_home):
+        def fail_validation(candidate, spa_home, **_kwargs):
             raise ConfigEditError("injected validation failure")
 
         monkeypatch.setattr(editor, "_validate", fail_validation)
@@ -941,6 +941,7 @@ class TestLayoutContract:
         roots = [root for _, _, area_roots in CONFIG_AREAS for root in area_roots]
         assert roots[:3] == ["plugin", "schema_version", "config_version"]
         assert roots.index("splunk_shclusters") < roots.index("splunk_hec") < roots.index("splunk_defaults")
+        assert roots.index("splunk_hec") < roots.index("cup") < roots.index("splunk_defaults")
         assert roots.index("splunk_hec") < roots.index("splunk_hosts")
         provider_roots = next(area_roots for area_id, _, area_roots in CONFIG_AREAS if area_id == "provider")
         assert "ccm" in provider_roots
@@ -965,6 +966,31 @@ class TestLayoutContract:
         assert text.index("# intent: config-test") < text.index("plugin:")
         assert text.index("plugin:") < text.index("schema_version:")
         assert list(_load(path))[:3] == ["plugin", "schema_version", "config_version"]
+
+    def test_set_cup_connect_inserts_block_before_splunk_defaults(self, tmp_path, monkeypatch):
+        """CFG-LAYOUT-001. spa config set cup.connect true inserts cup just before splunk_defaults."""
+        monkeypatch.setattr(
+            "spa.cup.shutil.which",
+            lambda name, **_kw: "/usr/bin/cup" if name == "cup" else None,
+        )
+        path = _config(
+            tmp_path,
+            """\
+plugin: splunk-platform-automator
+splunk_defaults:
+  splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
+unknown_root: 1
+splunk_hosts:
+  - name: sh
+    roles: [search_head]
+""",
+        )
+        result = config_set(path, PROJECT_ROOT, "cup.connect", "true")
+        assert result["changed"] is True
+        keys = list(_load(path))
+        assert keys.index("cup") + 1 == keys.index("splunk_defaults")
+        assert _load(path)["cup"]["connect"] is True
+        assert "unknown_root" in keys
 
     def test_app_deployment_scalars_sit_above_apps(self, tmp_path):
         """CFG-LAYOUT-001. Top-level splunk_app_deployment keys are written above apps."""
@@ -1253,6 +1279,53 @@ splunk_hosts:
         assert "'search_head'" not in text
         assert "'indexer'" not in text
         validate_config_file(str(path))
+
+
+class TestCupConnectGate:
+    _which = __import__("shutil").which
+
+    def _no_cup(self, name, **_kwargs):
+        if name == "cup":
+            return None
+        return self._which(name)
+
+    def test_set_connect_true_refuses_when_cup_missing(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("spa.cup.shutil.which", self._no_cup)
+        path = _config(tmp_path)
+        with pytest.raises(ConfigEditError, match="Install cup"):
+            config_set(path, PROJECT_ROOT, "cup.connect", "true")
+        assert "cup" not in _load(path)
+        with pytest.raises(ConfigEditError, match="Install cup"):
+            config_set(path, PROJECT_ROOT, "splunk_hosts[name=sh].cup.connect", "true")
+        assert "cup" not in (_load(path)["splunk_hosts"][0] or {})
+
+    def test_non_connect_writes_succeed_without_cup(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("spa.cup.shutil.which", self._no_cup)
+        path = _config(tmp_path)
+        root = config_set(path, PROJECT_ROOT, "cup.user", "cup_reader")
+        assert root["changed"] is True
+        assert _load(path)["cup"]["user"] == "cup_reader"
+        assert "connect" not in _load(path)["cup"]
+        host = config_set(
+            path, PROJECT_ROOT, "splunk_hosts[name=sh].cup.token_expire", "7"
+        )
+        assert host["changed"] is True
+        assert _load(path)["splunk_hosts"][0]["cup"]["token_expire"] == 7
+
+    def test_unrelated_write_succeeds_when_connect_already_true_without_cup(
+        self, tmp_path, monkeypatch
+    ):
+        path = _config(tmp_path)
+        monkeypatch.setattr(
+            "spa.cup.shutil.which", lambda name, **_k: "/usr/bin/cup" if name == "cup" else None
+        )
+        config_set(path, PROJECT_ROOT, "cup.connect", "true")
+        monkeypatch.setattr("spa.cup.shutil.which", self._no_cup)
+        result = config_set(path, PROJECT_ROOT, "cup.user", "cup_reader")
+        assert result["changed"] is True
+        assert _load(path)["cup"] == {"connect": True, "user": "cup_reader"}
+        with pytest.raises(ConfigEditError, match="Install cup"):
+            config_set(path, PROJECT_ROOT, "splunk_hosts[name=sh].cup.connect", "true")
 
 
 class TestAddContract:

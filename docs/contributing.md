@@ -99,7 +99,7 @@ Do not add a record with no schema paths. Those rows are unsupported and `spa co
 
 Guidance, notes, and snippets must not contain internal ids (`setting.`, `topology.`, `provider.`). Search does not index those ids either. `related` may cite `#NN` issues or another catalog id; a missing id is skipped, so delete the link when you delete the record. `discover` is a list of human `spa` commands (`spa provider aws survey`); explain prints them and never executes them. Do not parse discovery commands out of `when_to_use` prose.
 
-A new top-level schema root needs an entry in `CONFIG_AREAS` in `lib/spa/catalog.py`, in config-writing order: Identity, General, OS, Provider, Defaults, Hosts, Apps, Clustering. An unknown root lands in an "Other" section, which the settings dump must not have.
+A new top-level schema root needs an entry in `CONFIG_AREAS` in `lib/spa/catalog.py`, in config-writing order: Identity, General, OS, Provider, Clustering, Cup, Defaults, Hosts, Apps. An unknown root lands in an "Other" section, which the settings dump must not have.
 
 ### Check
 

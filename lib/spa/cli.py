@@ -86,7 +86,7 @@ _HIDDEN_ALIASES = {
 _VISIBLE_ALIAS: Dict[str, frozenset] = {}
 # These must keep working without a venv: they are how an operator inspects or
 # builds one. Every other command reads YAML or runs Ansible, so it is gated.
-VENV_OPTIONAL_COMMANDS = frozenset({"venv", "doctor", "agent", "init", "environment", "logs", "skills", "completion", "licenses", "version", "self"})
+VENV_OPTIONAL_COMMANDS = frozenset({"venv", "doctor", "agent", "init", "environment", "logs", "skills", "completion", "licenses", "cup", "version", "self"})
 GLOBAL_OPTS_WITH_VALUE = ("--start-dir", "--env")
 # Header flags take a value. Their value must not be read as a command word,
 # so `config header --intent set` stays `config header` and not `config header set`.
@@ -304,6 +304,7 @@ def _schema_help(head: Sequence[str]) -> Optional[int]:
     if tokens and tokens[0] == "run" and tokens[1:2] != ["list"]:
         return None
     from spa.agent import COMMAND_SCHEMA
+    from spa.cup import live_command_schema
 
     if not tokens:
         emit(
@@ -315,7 +316,7 @@ def _schema_help(head: Sequence[str]) -> Optional[int]:
                         "summary": row.get("summary") or "",
                         "help": "spa %s --help" % row["name"],
                     }
-                    for row in COMMAND_SCHEMA["commands"]
+                    for row in live_command_schema(COMMAND_SCHEMA["commands"])
                 ]
             },
             as_agent=True,
@@ -561,6 +562,16 @@ def _add_command(sub, name, aliases=(), accept_mode_flags=True, **kwargs):
     return parser
 
 
+def _hide_parser_from_help(sub, name: str) -> None:
+    """Keep the parser, omit it from parent --help. argparse.SUPPRESS prints as text here."""
+    actions = getattr(sub, "_choices_actions", None)
+    if not actions:
+        return
+    sub._choices_actions = [
+        row for row in actions if getattr(row, "dest", None) != name
+    ]
+
+
 def _add_action(sub, name, aliases=(), **kwargs):
     """Nested command. The handler reads canonical_action, not the typed alias."""
     parser = sub.add_parser(name, **kwargs)
@@ -690,6 +701,11 @@ LICENSES_NEEDS_ACTION = (
     "spa licenses needs an action.\n"
     "List: spa licenses list\n"
     "Add:  spa licenses add FILE --yes"
+)
+CUP_NEEDS_ACTION = (
+    "spa cup needs an action.\n"
+    "List:    spa cup list\n"
+    "Connect: spa cup connect --yes"
 )
 
 
@@ -3018,6 +3034,39 @@ def _run(argv: Sequence[str]) -> int:
         default=argparse.SUPPRESS,
         help="Confirm without prompting",
     )
+    from spa.cup import cup_is_installed
+
+    p_cup = _add_command(
+        sub,
+        "cup",
+        help="List selected hosts or register cup enterprise profiles",
+        description="List selected hosts or register cup enterprise profiles",
+        epilog=CUP_NEEDS_ACTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    if not cup_is_installed():
+        _hide_parser_from_help(sub, "cup")
+    _add_env_selector(p_cup)
+    cup_sub = p_cup.add_subparsers(dest="cup_cmd", metavar="ACTION")
+    p_cup_list = _add_action(
+        cup_sub,
+        "list",
+        help="List selected hosts, intended profile names, and whether each is connected",
+    )
+    _add_mode_flags(p_cup_list)
+    p_cup_connect = _add_action(
+        cup_sub,
+        "connect",
+        help="Mint Splunk auth tokens and register cup enterprise profiles",
+    )
+    _add_mode_flags(p_cup_connect)
+    p_cup_connect.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Confirm without prompting",
+    )
 
     p_architecture = _add_command(
         sub,
@@ -3195,6 +3244,10 @@ def _run(argv: Sequence[str]) -> int:
         args, "architecture_cmd"
     ) in {None, "plan"}
     licenses_without_env = args.command == "licenses"
+    cup_without_env = args.command == "cup" and _action(args, "cup_cmd") not in {
+        "list",
+        "connect",
+    }
     provider_without_env = args.command == "provider" and getattr(
         args, "ccm_action", None
     ) not in {"set", "extend"}
@@ -3204,6 +3257,7 @@ def _run(argv: Sequence[str]) -> int:
         and not config_without_env
         and not architecture_without_env
         and not licenses_without_env
+        and not cup_without_env
         and not provider_without_env
     ):
         missing = env_dir_required_error(paths)
@@ -4140,6 +4194,35 @@ def _run(argv: Sequence[str]) -> int:
             print(result.error, file=sys.stderr)
             return result.code
         sys.stdout.write(licenses_mod.format_licenses_text(result.data or {}))
+        _print_next(result.data if isinstance(result.data, dict) else {})
+        return result.code
+
+    if args.command == "cup":
+        cup_cmd = _action(args, "cup_cmd")
+        if cup_cmd not in {"list", "connect"}:
+            return _reject(CUP_NEEDS_ACTION, as_agent)
+        from spa import cup as cup_mod
+
+        if cup_cmd == "connect":
+            result = session.cup_connect(
+                confirm=bool(getattr(args, "yes", False)),
+                agent=as_agent,
+            )
+            if as_agent:
+                return _emit_result(result, True)
+            if result.error:
+                print(result.error, file=sys.stderr)
+            if result.data is not None:
+                sys.stdout.write(cup_mod.format_cup_connect_text(result.data or {}))
+                _print_next(result.data if isinstance(result.data, dict) else {})
+            return result.code
+        result = session.cup_list()
+        if as_agent:
+            return _emit_result(result, True)
+        if result.error:
+            print(result.error, file=sys.stderr)
+            return result.code
+        sys.stdout.write(cup_mod.format_cup_list_text(result.data or {}))
         _print_next(result.data if isinstance(result.data, dict) else {})
         return result.code
 

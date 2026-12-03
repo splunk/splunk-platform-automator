@@ -8,7 +8,7 @@ Install the framework first ([install guide](install.md)). For a first lab (Soft
 
 If `spa init` fails the host prerequisite check, a dest that did not exist before the command is removed and the command reports that the environment has not been created. Init stays silent when those checks pass and prints only warnings and failures; `spa doctor` still prints the full report.
 
-`spa deploy` creates missing hosts if needed, then runs an Ansible ping with become for the selected hosts after you confirm and before the playbook, then compares `splunk_architecture` with the machine. The expected value is the host override, then that host's `splunk_environments` entry, then `splunk_defaults`, then `amd64`. A failed check fails deploy; it does not recreate hosts. `spa hosts check` is that check on its own. Before `spa run` of a playbook that needs root, run `spa hosts check`.
+`spa deploy` creates missing hosts if needed, then runs an Ansible ping with become for the selected hosts after you confirm and before the playbook, then compares `splunk_architecture` with the machine. The expected value is the host override, then that host's `splunk_environments` entry, then `splunk_defaults`, then `amd64`. A failed check fails deploy; it does not recreate hosts. `spa hosts check` is that check on its own. Before `spa run` of a playbook that needs root, run `spa hosts check`. When any Splunk Enterprise host has `cup.connect: true`, a successful deploy then registers cup profiles (`spa cup connect`); a failed cup row fails deploy but leaves the lab up. Re-run `spa cup connect --yes`.
 
 Use `--provider virtualbox` with a topology such as `single_node` for local VMs. Before production, review the deployment-intent work tracked in [ROADMAP #80](../ROADMAP.md); default examples are intentionally permissive.
 
@@ -160,6 +160,8 @@ flowchart TD
 | Stop compute and retain disks | `spa suspend --yes` |
 | Start compute | `spa resume --yes` |
 | Remove managed infrastructure | `spa destroy --yes` |
+| List cup profiles for selected hosts | `spa cup list` |
+| Mint tokens and register cup profiles | `spa cup connect --yes` |
 | Discover other playbooks | `spa run list` |
 | Inspect a playbook | `spa run NAME --help` |
 | Show a run transcript | `spa logs list` / `spa logs RUN_ID` / `spa logs --last` / `spa logs --follow` / `spa logs --follow --wait` |
@@ -211,6 +213,23 @@ Mutating Ansible/Terraform work writes a timestamped JSONL transcript under `$SP
 Press Tab twice to list matches for every `spa` command, subcommand, and flag. Tab also lists local values for the argument being typed, such as host names, config paths, playbooks, environments, and run ids. Tab also completes local files and directories when spa has no other match. `spa shell` then Tab lists host names from the local config. Agents use `spa agent schema`.
 
 Load the function from [Install](install.md#shell-completion).
+
+## Connect cup (optional)
+
+[cup](https://github.com/splunk/cup) is optional. SPA works without it. Set `cup.connect: true` (root or per host) so selected Splunk Enterprise hosts get a cup enterprise profile after deploy. Universal Forwarders and ldap hosts are never selected. `spa validate`, `spa doctor`, and `spa deploy` require the `cup` binary on PATH when any `connect` is true.
+
+```bash
+spa config set cup.connect true --yes
+spa validate
+spa deploy --yes
+spa cup list
+```
+
+Re-run `spa cup connect --yes` on an existing lab without deploying again. `spa deploy --hosts NAME` connects only the named hosts. A host is skipped when its profile passes `cup auth test` and `cup auth whoami` reports that profile, target `enterprise`, and `cup.user`; otherwise SPA mints a new token. After each login SPA runs the same `whoami` check and reports the host as failed when the user does not match. Profile name is `spa-{env}-{hostname}`, where `{env}` is the SPA environment name that `spa init` registered (the directory name when init was given no name; never `splunk_env_name`), unless `cup.name_prefix` is set. Changing `name_prefix` or re-registering the environment under another name orphans the old names; remove them with `cup auth remove OLD_NAME`. `spa destroy --yes` removes the exact profiles this config owns; it does not glob `spa-{env}-*`.
+
+Cup stores the Splunk auth token in the operator's cup profile store. SPA never prints the token. Cup's permissions on that host are `cup.user`'s Splunk roles (default `admin`). Copy files with `spa hosts copy` and open a shell with `spa hosts ssh`; do not use cup's SSH stack for a SPA host.
+
+On macOS Keychain, `cup auth login` / `cup auth test` may prompt Touch ID once per host. That prompt is cup's, not spa's. A non-interactive agent should use whatever cup already uses in that environment.
 
 ## Work with hosts and apps
 

@@ -1,0 +1,43 @@
+---
+# cup_connect role defaults.
+# Inventory cup_* hostvars override these per host.
+
+# From nested cup: in splunk_config.yml (root or splunk_hosts[].cup).
+# Keep in sync with spa.cup.CUP_DEFAULTS.
+
+# cup.connect — mint a token and register a cup profile for selected hosts.
+cup_connect: false
+# cup.user — Splunk user the minted token is issued to.
+cup_user: admin
+# cup.token_expire — token lifetime in days (expires_on=+Nd).
+cup_token_expire: 999
+# cup.insecure — skip TLS certificate verification (typical for lab hosts).
+cup_insecure: true
+# cup.name_prefix — first label of the cup profile name (prefix-env-host).
+cup_name_prefix: spa
+
+# Role-only. Not in splunk_config.yml.
+
+# Token audience used when minting and when pruning older cup tokens.
+cup_audience: cup
+# Fallback splunkd port when the host has no splunkd_port hostvar.
+cup_splunkd_port: 8089
+# TCP probe timeout (seconds) before classifying a host as unreachable.
+cup_probe_timeout: 5
+# Inventory hostnames to connect; empty means every selected host. spa deploy --hosts sets it.
+cup_limit_hosts: []
+# KV store readiness poll before minting (token auth needs KV store; it lags splunkd restart).
+cup_kvstore_wait_retries: 40
+cup_kvstore_wait_delay: 15
+# Dummy inventory host so the mint play can run when no host needs a token.
+cup_mint_placeholder_host: cup_mint_none
+# Inventory groups treated as Splunk Enterprise (UF/Windows UF/LDAP are skipped).
+cup_enterprise_groups:
+  - role_search_head
+  - role_indexer
+  - role_cluster_manager
+  - role_deployer
+  - role_deployment_server
+  - role_heavy_forwarder
+  - role_license_manager
+  - role_monitoring_console

@@ -399,6 +399,15 @@ class SpaSession(Protocol):
         agent: bool = False,
     ) -> CommandResult: ...
 
+    def cup_list(self) -> CommandResult: ...
+
+    def cup_connect(
+        self,
+        confirm: bool = False,
+        agent: bool = False,
+        limit_hosts: Optional[Sequence[str]] = None,
+    ) -> CommandResult: ...
+
     def hosts_list(
         self, status: bool = False, hosts: Optional[Sequence[str]] = None
     ) -> CommandResult: ...
@@ -636,13 +645,16 @@ class LocalSpaSession:
         blocked = self._env_gate()
         if blocked:
             return blocked
-        from spa.playbooks import MetadataError, catalog
+        from spa.playbooks import MetadataError, catalog, required_binary_error
 
         try:
             rows = catalog(self.paths, extra_dir=extra_dir)
         except MetadataError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
-        return CommandResult(ok=True, data=rows)
+        visible = [
+            row for row in rows if not required_binary_error(row.get("metadata"))
+        ]
+        return CommandResult(ok=True, data=visible)
 
     def describe_playbook(self, name: str, extra_dir: Optional[str] = None) -> CommandResult:
         blocked = self._env_gate()
@@ -1721,7 +1733,7 @@ class LocalSpaSession:
         blocked = self._env_gate()
         if blocked:
             return blocked
-        return self._lifecycle_playbook(
+        result = self._lifecycle_playbook(
             "destroy",
             extra,
             confirm,
@@ -1732,6 +1744,9 @@ class LocalSpaSession:
             timestamps=timestamps,
             color=color,
         )
+        if result.ok:
+            return self._prune_cup_after_destroy(result)
+        return result
 
     def _begin_lifecycle(self, command: str):
         from spa.runlog import LifecycleInProgress, claim_lifecycle_lock
@@ -2111,6 +2126,16 @@ class LocalSpaSession:
                 },
             )
 
+        from spa.cup import require_cup_binary
+
+        try:
+            config = load_config_mapping(Path(self.paths.config_file))
+        except Exception:
+            config = {}
+        cup_error = require_cup_binary(config)
+        if cup_error:
+            return CommandResult(ok=False, error=cup_error, code=1)
+
         will_create, blocked = self._deploy_create_needed(hosts)
         if blocked:
             return blocked
@@ -2225,6 +2250,16 @@ class LocalSpaSession:
         if resolved:
             data["hosts"] = resolved
         if rc == 0:
+            cup_result = self._connect_cup_after_deploy(config, agent=agent, hosts=resolved)
+            if cup_result is not None:
+                data["cup"] = cup_result.data or {}
+                if not cup_result.ok:
+                    return CommandResult(
+                        ok=False,
+                        error=cup_result.error or "cup connect failed",
+                        code=cup_result.code or 1,
+                        data=data,
+                    )
             data = self._lifecycle_next("deploy", data)
         return CommandResult(
             ok=rc == 0,
@@ -2360,10 +2395,19 @@ class LocalSpaSession:
             MetadataError,
             PlaybookError,
             parse_playbook_metadata,
+            required_binary_error,
             resolve_named,
             run_playbook,
         )
 
+        try:
+            playbook, renamed_from, canonical = resolve_named(name, self.paths, extra_dir=extra_dir)
+            meta = parse_playbook_metadata(playbook)
+        except (PlaybookError, MetadataError) as exc:
+            return CommandResult(ok=False, error=str(exc), code=1)
+        missing_binary = required_binary_error(meta)
+        if missing_binary:
+            return CommandResult(ok=False, error=missing_binary, code=1)
         try:
             resolved = self._resolve_hosts(hosts)
         except HostLookupError as exc:
@@ -2382,11 +2426,6 @@ class LocalSpaSession:
                 return CommandResult(ok=False, error=str(exc), code=2)
             args = run_extra_vars(row) + args
         args = with_ansible_limit(args, resolved)
-        try:
-            playbook, renamed_from, canonical = resolve_named(name, self.paths, extra_dir=extra_dir)
-            meta = parse_playbook_metadata(playbook)
-        except (PlaybookError, MetadataError) as exc:
-            return CommandResult(ok=False, error=str(exc), code=1)
         missing = meta is None
         risk = None if missing else meta.get("risk")
         if requires_confirmation(risk=risk, missing_metadata=missing):
@@ -2595,6 +2634,117 @@ class LocalSpaSession:
         if follow:
             data["next"] = follow
         return _mutation_result("licenses add", data)
+
+    def _connect_cup_after_deploy(
+        self, config: Any, agent: bool, hosts: Optional[Sequence[str]] = None
+    ) -> Optional[CommandResult]:
+        from spa.cup import cup_env_name, selected_cup_hosts
+
+        selected = {
+            row["host"]
+            for row in selected_cup_hosts(config, cup_env_name(self.paths.spa_env_dir))
+        }
+        if hosts:
+            selected &= set(hosts)
+        if not selected:
+            return None
+        return self.cup_connect(confirm=True, agent=agent, limit_hosts=hosts)
+
+    def _prune_cup_after_destroy(self, result: CommandResult) -> CommandResult:
+        from spa.cup import (
+            cup_connect_is_enabled,
+            cup_env_name,
+            cup_is_installed,
+            prune_cup_auth_profiles,
+        )
+        from spa.preflight import load_config_mapping
+
+        try:
+            config = load_config_mapping(Path(self.paths.config_file))
+        except Exception:
+            return result
+        if not cup_connect_is_enabled(config) or not cup_is_installed():
+            return result
+        rows = prune_cup_auth_profiles(config, cup_env_name(self.paths.spa_env_dir))
+        if not rows:
+            return result
+        data = dict(result.data or {})
+        data["cup"] = {"hosts": rows}
+        return CommandResult(
+            ok=result.ok,
+            code=result.code,
+            error=result.error,
+            data=data,
+        )
+
+    def cup_list(self) -> CommandResult:
+        blocked = self._env_gate()
+        if blocked:
+            return blocked
+        from spa.cup import (
+            cup_env_name,
+            cup_is_installed,
+            cup_list_data,
+            list_cup_auth_profiles,
+        )
+        from spa.next_steps import cup_list_next
+        from spa.preflight import load_config_mapping
+
+        config = load_config_mapping(Path(self.paths.config_file))
+        installed = cup_is_installed()
+        profiles = list_cup_auth_profiles() if installed else None
+        data = cup_list_data(
+            config,
+            cup_env_name(self.paths.spa_env_dir),
+            profiles=profiles,
+            installed=installed,
+        )
+        if installed:
+            follow = cup_list_next(data)
+            if follow:
+                data["next"] = follow
+        return CommandResult(ok=True, data=data)
+
+    def cup_connect(
+        self,
+        confirm: bool = False,
+        agent: bool = False,
+        limit_hosts: Optional[Sequence[str]] = None,
+    ) -> CommandResult:
+        blocked = self._env_gate()
+        if blocked:
+            return blocked
+        from spa.cup import (
+            CUP_NOT_INSTALLED,
+            cup_connect_error,
+            cup_connect_extra_from_run,
+            cup_connect_rows_from_run,
+            cup_is_installed,
+            shape_cup_connect_result,
+        )
+
+        if not cup_is_installed():
+            return CommandResult(ok=False, error=CUP_NOT_INSTALLED, code=1)
+        extra = None
+        if limit_hosts:
+            extra = ["-e", json.dumps({"cup_limit_hosts": list(limit_hosts)})]
+        result = self.run("cup_connect", extra=extra, confirm=confirm, agent=agent)
+        payload = result.data if isinstance(result.data, dict) else None
+        rows = cup_connect_rows_from_run(payload)
+        if not rows and not result.ok:
+            return result
+        data = shape_cup_connect_result(rows, extra=cup_connect_extra_from_run(payload))
+        error = cup_connect_error(data.get("hosts") or [])
+        if error:
+            return CommandResult(ok=False, error=error, code=1, data=data)
+        if not result.ok:
+            return CommandResult(
+                ok=False,
+                error=result.error or "playbook failed",
+                code=result.code or 1,
+                data=data,
+            )
+        return CommandResult(ok=True, data=data)
 
     def architecture_plan(self, path: str) -> CommandResult:
         """Read a splunk.architecture file and plan the overlay. Read-only."""

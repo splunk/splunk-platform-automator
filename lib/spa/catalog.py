@@ -20,7 +20,10 @@ USED_IN_CODE_KEYS: frozenset[str] = frozenset()
 # labels, not catalog choices, so spa config keys does not require a features.yml row.
 CATALOG_OPTIONAL_KEYS: frozenset[str] = frozenset({"schema_version", "config_version"})
 
-_SECRET_LEAF = re.compile(r"password|secret|token|private_key", re.IGNORECASE)
+_SECRET_LEAF = re.compile(
+    r"(?:password|secret|token|private_key)(?:_file|_path)?$",
+    re.IGNORECASE,
+)
 _INTERNAL_ID = re.compile(r"\b(?:setting|topology|provider)\.[A-Za-z0-9_.]+\b")
 _PASSWORD_LITERAL = re.compile(
     r"(?im)^[ \t-]*[\w.]*password\w*\s*:\s*(?!.*(?:lookup\(|vault)).+$"
@@ -1000,7 +1003,7 @@ def description_is_useful(path: str, text: str) -> bool:
     return True
 
 
-_OVERRIDE_ROOTS = ("os", "virtualbox", "terraform")
+_OVERRIDE_ROOTS = ("os", "virtualbox", "terraform", "cup")
 _ENDPOINT_LABELS = (
     (".splunk_ssl.web", "Splunk Web"),
     (".splunk_ssl.inputs", "receiving inputs"),
@@ -1108,6 +1111,7 @@ CONFIG_AREAS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
     ("os", "OS", ("os",)),
     ("provider", "Provider", ("terraform", "virtualbox", "ccm", "external")),
     ("clustering", "Clustering", ("splunk_idxclusters", "splunk_shclusters", "splunk_hec")),
+    ("cup", "Cup", ("cup",)),
     ("defaults", "Defaults", ("splunk_defaults", "splunk_dirs", "splunk_systemd", "splunk_environments")),
     ("hosts", "Hosts", ("splunk_hosts",)),
     ("apps", "Apps", ("splunk_app_deployment", "splunk_apps")),

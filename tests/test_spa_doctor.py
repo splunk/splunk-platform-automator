@@ -340,6 +340,107 @@ def test_config_providers_ignores_comments_and_nested_keys():
     assert _config_providers("# ccm: nope\nsplunk_hosts:\n  - ccm: {}\n") == set()
 
 
+def test_config_cup_connect_ignores_comments_and_connect_false():
+    from spa.doctor import _config_cup_connect
+
+    assert _config_cup_connect("cup:\n  connect: true\n") is True
+    assert _config_cup_connect("cup:\n  connect: false\n  user: admin\n") is False
+    assert _config_cup_connect("cup:\n  user: admin\n") is False
+    assert _config_cup_connect("# cup:\n#   connect: true\n") is False
+    assert (
+        _config_cup_connect(
+            "splunk_hosts:\n  - name: sh1\n    cup:\n      connect: true\n"
+        )
+        is True
+    )
+    assert (
+        _config_cup_connect(
+            "splunk_hosts:\n  - name: sh1\n    cup:\n      connect: false\n"
+        )
+        is False
+    )
+
+
+def test_config_cup_connect_reads_flow_style_and_list_item_cup():
+    from spa.doctor import _config_cup_connect
+
+    assert _config_cup_connect("cup: {connect: true}\n") is True
+    assert _config_cup_connect("cup: {user: admin, connect: false}\n") is False
+    assert _config_cup_connect("splunk_hosts:\n  - name: sh1\n    cup: {connect: yes}\n") is True
+    assert _config_cup_connect("splunk_hosts:\n  - cup:\n      connect: true\n    name: sh1\n") is True
+    assert (
+        _config_cup_connect(
+            "splunk_hosts:\n  - name: sh1\n    cup:\n      connect: false\n"
+            "  - name: sh2\n    connect: true\n"
+        )
+        is False
+    )
+
+
+def _cup_doctor_env(tmp_path, body):
+    dest = tmp_path / "env"
+    dest.mkdir()
+    (dest / "config").mkdir()
+    (dest / "config" / "splunk_config.yml").write_text(body, encoding="utf-8")
+    return dest
+
+
+def _patch_which(monkeypatch, module, *, cup=None):
+    real_which = module.shutil.which
+
+    def fake_which(name, *args, **kwargs):
+        if name == "cup":
+            return cup
+        return real_which(name, *args, **kwargs)
+
+    monkeypatch.setattr(module.shutil, "which", fake_which)
+
+
+def test_doctor_fails_when_cup_connect_true_and_cup_missing(tmp_path, monkeypatch):
+    from spa import doctor as doctor_mod
+    from spa.cup import CUP_MISSING_ERROR
+
+    dest = _cup_doctor_env(
+        tmp_path,
+        "cup:\n  connect: true\nsplunk_hosts:\n  - name: sh1\n    roles: [search_head]\n",
+    )
+    _patch_which(monkeypatch, doctor_mod, cup=None)
+    result = doctor_mod.collect_checks(spa_home=str(PROJECT_ROOT), env_dir=str(dest))
+    by_id = {row["id"]: row for row in result.data["checks"]}
+    assert result.ok is False
+    assert result.code == 1
+    assert by_id["cup"]["level"] == "error"
+    assert by_id["cup"]["message"] == CUP_MISSING_ERROR
+    assert "Install cup" in (by_id["cup"].get("fix") or CUP_MISSING_ERROR)
+
+
+def test_doctor_skips_cup_when_connect_false_without_cup(tmp_path, monkeypatch):
+    from spa import doctor as doctor_mod
+
+    dest = _cup_doctor_env(
+        tmp_path,
+        "cup:\n  connect: false\nsplunk_hosts:\n  - name: sh1\n    roles: [search_head]\n",
+    )
+    _patch_which(monkeypatch, doctor_mod, cup=None)
+    result = doctor_mod.collect_checks(spa_home=str(PROJECT_ROOT), env_dir=str(dest))
+    by_id = {row["id"]: row for row in result.data["checks"]}
+    assert "cup" not in by_id
+
+
+def test_doctor_ok_when_cup_connect_true_and_cup_on_path(tmp_path, monkeypatch):
+    from spa import doctor as doctor_mod
+
+    dest = _cup_doctor_env(
+        tmp_path,
+        "cup:\n  connect: true\nsplunk_hosts:\n  - name: sh1\n    roles: [search_head]\n",
+    )
+    _patch_which(monkeypatch, doctor_mod, cup="/usr/bin/cup")
+    result = doctor_mod.collect_checks(spa_home=str(PROJECT_ROOT), env_dir=str(dest))
+    by_id = {row["id"]: row for row in result.data["checks"]}
+    assert by_id["cup"]["level"] == "ok"
+    assert "cup is on PATH" in by_id["cup"]["message"]
+
+
 def test_doctor_env_provider_terraform_aws(tmp_path):
     dest = tmp_path / "env"
     run_spa_init(

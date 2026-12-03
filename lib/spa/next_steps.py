@@ -443,6 +443,24 @@ def licenses_add_next(
     return rows
 
 
+def cup_list_next(data: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Advertise spa cup connect when cup is on PATH and a selected host is not connected."""
+    if not data.get("cup_installed"):
+        return []
+    hosts = [row for row in (data.get("hosts") or []) if isinstance(row, dict)]
+    if not hosts:
+        return []
+    if all(row.get("profile") == "present" for row in hosts):
+        return []
+    return [
+        item(
+            "cup.connect",
+            "Connect cup for hosts that are not connected yet?",
+            "spa --agent cup connect --yes",
+        )
+    ]
+
+
 def licenses_list_next(scan: Dict[str, Any]) -> List[Dict[str, Any]]:
     proposed = [str(name) for name in (scan.get("proposed_splunk_license_file") or []) if name]
     if not proposed:

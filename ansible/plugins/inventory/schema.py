@@ -117,6 +117,45 @@ class VirtualBoxSyncedFolder(BaseModel):
     target: str = Field(..., description="Path inside the guest where the controller folder is mounted. Required.")
 
 
+class CupConfig(BaseModel):
+    """Optional cup enterprise login after deploy. Same model at root and per host."""
+    model_config = ConfigDict(extra="forbid")
+
+    connect: Optional[bool] = Field(
+        None,
+        description=(
+            "When true, mint a Splunk auth token and register a cup enterprise profile "
+            "for selected Splunk Enterprise hosts. Default false. Omit the key to keep that."
+        ),
+    )
+    user: Optional[str] = Field(
+        None,
+        min_length=1,
+        description="Splunk user the minted token is issued to. Default admin. Omit the key to keep that.",
+    )
+    token_expire: Optional[int] = Field(
+        None,
+        ge=1,
+        description="Token lifetime in days, sent as expires_on=+Nd. Minimum 1. Default 999. Omit the key to keep that.",
+    )
+    insecure: Optional[bool] = Field(
+        None,
+        description=(
+            "When true, cup skips certificate verification for lab hosts. Default true. "
+            "Omit the key to keep that."
+        ),
+    )
+    name_prefix: Optional[str] = Field(
+        None,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+        description=(
+            "First label of the cup profile name, joined as prefix-env-host, where env is "
+            "the SPA environment name from spa init. "
+            "Default spa. Omit the key to keep that."
+        ),
+    )
+
+
 class VirtualBoxConfig(BaseModel):
     """VirtualBox virtualization settings."""
     model_config = ConfigDict(extra='allow')
@@ -1483,6 +1522,11 @@ def _copy_without_password_keys(mapping: Dict[str, Any]) -> tuple:
 
 
 HEC_ROLES = {AllowedRole.indexer, AllowedRole.heavy_forwarder, AllowedRole.search_head}
+CUP_FORBIDDEN_ROLES = {
+    AllowedRole.universal_forwarder,
+    AllowedRole.universal_forwarder_windows,
+    AllowedRole.ldap_server,
+}
 
 
 class HecHttpConfig(BaseModel):
@@ -1664,6 +1708,10 @@ class SplunkHost(BaseModel):
         None,
         description="Terraform settings for this host only. Holds no value itself.",
     )
+    cup: Optional[CupConfig] = Field(
+        None,
+        description="Optional cup login to Splunk Enterprise hosts after deploy. Holds no value itself.",
+    )
 
     @model_validator(mode='before')
     @classmethod
@@ -1800,6 +1848,16 @@ class SplunkHost(BaseModel):
             raise ValueError("'hec' is only allowed for roles: %s (got %s)" % (allowed, got))
         return self
 
+    @model_validator(mode="after")
+    def validate_cup_roles(self) -> "SplunkHost":
+        """cup is not allowed on universal forwarders or ldap_server."""
+        if self.cup is None:
+            return self
+        for role in self.roles or []:
+            if role in CUP_FORBIDDEN_ROLES:
+                raise ValueError("cup is not allowed on %s" % role.value)
+        return self
+
 
 # =============================================================================
 # Root configuration model
@@ -1921,6 +1979,10 @@ class SplunkConfig(BaseModel):
     terraform: Optional[TerraformConfig] = Field(
         None,
         description="Terraform provider settings. Holds no value itself.",
+    )
+    cup: Optional[CupConfig] = Field(
+        None,
+        description="Optional cup login to Splunk Enterprise hosts after deploy. Holds no value itself.",
     )
     splunk_defaults: Optional[SplunkDefaultsConfig] = Field(
         None,

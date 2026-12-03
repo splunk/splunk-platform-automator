@@ -1,0 +1,93 @@
+---
+- name: Compute cup profile name
+  ansible.builtin.set_fact:
+    cup_profile_name: "{{ hostvars[cup_host].cup_login }}"
+    cup_probe_host: "{{ hostvars[cup_host].ansible_host }}"
+    cup_probe_port: "{{ hostvars[cup_host].splunkd_port | default(cup_splunkd_port) }}"
+    cup_probe_user: "{{ hostvars[cup_host].cup_user | default(cup_user) }}"
+
+- name: Probe splunkd from the operator machine
+  ansible.builtin.wait_for:
+    host: "{{ cup_probe_host }}"
+    port: "{{ cup_probe_port }}"
+    timeout: "{{ cup_probe_timeout }}"
+    state: started
+  register: cup_probe
+  ignore_errors: true
+  changed_when: false
+
+- name: Skip unreachable cup host
+  ansible.builtin.set_fact:
+    cup_connect_rows: "{{ cup_connect_rows + [cup_unreachable_row] }}"
+  vars:
+    cup_unreachable_row:
+      host: "{{ cup_host }}"
+      login: "{{ cup_profile_name }}"
+      user: "{{ cup_probe_user }}"
+      status: skipped
+      reason: "{{ cup_probe_host }}:{{ cup_probe_port }} unreachable from operator machine"
+  when: cup_probe is failed
+
+- name: Test existing cup profile
+  ansible.builtin.command:
+    argv:
+      - cup
+      - --no-agent
+      - auth
+      - test
+      - --profile
+      - "{{ cup_profile_name }}"
+  register: cup_auth_test
+  failed_when: false
+  changed_when: false
+  environment: "{{ {'SPLUNK_INSECURE': '1'} if (hostvars[cup_host].cup_insecure | default(cup_insecure) | bool) else {} }}"
+  when: cup_probe is succeeded
+
+- name: Reset identity check for this host
+  ansible.builtin.set_fact:
+    cup_verify_ok: false
+    cup_verify_reason: ""
+
+- name: Check the existing profile still signs in as cup.user
+  ansible.builtin.include_tasks: verify.yml
+  vars:
+    cup_verify_name: "{{ cup_profile_name }}"
+    cup_verify_user: "{{ cup_probe_user }}"
+    cup_verify_insecure: "{{ hostvars[cup_host].cup_insecure | default(cup_insecure) }}"
+  when:
+    - cup_probe is succeeded
+    - cup_auth_test.rc | default(1) | int == 0
+
+- name: Record whether the existing profile can be kept
+  ansible.builtin.set_fact:
+    cup_keep_profile: >-
+      {{ (cup_probe is succeeded)
+         and (cup_auth_test.rc | default(1) | int == 0)
+         and (cup_verify_ok | bool) }}
+
+- name: Skip host when the existing profile is valid for cup.user
+  ansible.builtin.set_fact:
+    cup_connect_rows: "{{ cup_connect_rows + [cup_skip_row] }}"
+  vars:
+    cup_skip_row:
+      host: "{{ cup_host }}"
+      login: "{{ cup_profile_name }}"
+      user: "{{ cup_probe_user }}"
+      status: skipped
+      reason: profile already signs in as {{ cup_probe_user }}
+  when: cup_keep_profile | bool
+
+- name: Queue host for token mint
+  ansible.builtin.set_fact:
+    cup_mint_hosts: "{{ cup_mint_hosts + [cup_host] }}"
+  when:
+    - cup_probe is succeeded
+    - not (cup_keep_profile | bool)
+
+- name: Add mint host to in-memory inventory
+  ansible.builtin.add_host:
+    name: "{{ cup_host }}"
+    groups: cup_mint
+  when:
+    - cup_probe is succeeded
+    - not (cup_keep_profile | bool)

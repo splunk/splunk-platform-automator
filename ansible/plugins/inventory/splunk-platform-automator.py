@@ -76,6 +76,13 @@ except ImportError:
     missing_archive_reason = None
     splunk_archive_glob = None
 
+try:
+    from spa.cup import cup_env_name as resolve_cup_env_name
+    from spa.cup import cup_hostvars as resolve_cup_hostvars
+except ImportError:
+    resolve_cup_env_name = None
+    resolve_cup_hostvars = None
+
 _OS_MASK_KEYS = (
     "set_hostname",
     "update_hosts_file",
@@ -86,7 +93,7 @@ _OS_MASK_KEYS = (
 )
 _HOST_VAR_SKIP = (
     "name", "list", "iter", "splunk_env", "roles", "virtualbox", "external",
-    "idxcluster", "shcluster", "hec", "site", "cname",
+    "idxcluster", "shcluster", "hec", "site", "cname", "cup",
 )
 
 
@@ -136,7 +143,7 @@ def _connection_address(host):
     return host.get("ip_addr")
 
 
-def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=None):
+def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=None, env_dir=None):
     """Publish connection and OS variables. First-class ansible_host wins."""
     all_vars = all_vars or {}
     for key, value in external_os_mask(splunkhost, config).items():
@@ -157,6 +164,10 @@ def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=Non
         inventory.set_variable(hostname, "ansible_host", address)
     if splunkhost.get("hec"):
         inventory.set_variable(hostname, "splunk_hec_name", splunkhost["hec"])
+    if resolve_cup_hostvars is not None:
+        env_name = resolve_cup_env_name(env_dir) if env_dir else None
+        for key, value in resolve_cup_hostvars(config or {}, splunkhost, env_name).items():
+            inventory.set_variable(hostname, key, value)
 
 
 class InventoryModule(BaseInventoryPlugin):
@@ -665,6 +676,7 @@ class InventoryModule(BaseInventoryPlugin):
                     splunkhost,
                     self.groups.get("all") or {},
                     self.configfiles,
+                    env_dir=getattr(getattr(self, "spa_paths", None), "spa_env_dir", None),
                 )
 
         # Check the archive availability for all versions needed
@@ -762,7 +774,7 @@ class InventoryModule(BaseInventoryPlugin):
         optional_sections = [
             'general', 'custom', 'os', 'splunk_dirs', 'splunk_defaults', 'splunk_environments',
             'splunk_apps', 'splunk_app_deployment', 'splunk_systemd', 'splunk_idxclusters', 'splunk_shclusters',
-            'splunk_hec', 'virtualbox', 'terraform'
+            'splunk_hec', 'virtualbox', 'terraform', 'cup'
         ]
         configfiles = {}
         for section in required_sections:

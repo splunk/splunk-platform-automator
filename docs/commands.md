@@ -1364,6 +1364,42 @@ Example:
 spa --agent licenses add FILE --yes
 ```
 
+## `cup`
+
+Cup enterprise profiles for selected Splunk hosts. Bare spa cup exits 2.
+
+Example:
+
+```bash
+spa --agent cup list
+```
+
+## `cup list`
+
+List selected hosts, intended cup profile names, and whether each profile is present.
+
+Example:
+
+```bash
+spa --agent cup list
+```
+
+## `cup connect`
+
+Mint Splunk auth tokens and register cup enterprise profiles for selected hosts.
+
+Requires confirmation: yes (`--yes`).
+
+| Flag | Description |
+| --- | --- |
+| `-y`, `--yes` | Confirm without prompting |
+
+Example:
+
+```bash
+spa --agent cup connect --yes
+```
+
 ## `run`
 
 Run a playbook by stem. Discover: spa --agent run list then spa run NAME --help. Honor data[].requires_confirmation with --yes.

@@ -598,7 +598,7 @@ def _redacted_diff(before: Any, after: Any) -> str:
     )
 
 
-def _validate(path: Path, spa_home: Path) -> None:
+def _validate(path: Path, spa_home: Path, before_path: Optional[Path] = None) -> None:
     import sys
 
     plugin = spa_home / "ansible" / "plugins" / "inventory"
@@ -608,6 +608,17 @@ def _validate(path: Path, spa_home: Path) -> None:
         from schema import validate_config_file  # type: ignore
 
         validate_config_file(str(path))
+        from spa.cup import require_cup_binary
+
+        loaded = _yaml().load(path.read_text(encoding="utf-8")) or {}
+        before = None
+        if before_path is not None and before_path.is_file():
+            before = _yaml().load(before_path.read_text(encoding="utf-8")) or {}
+        cup_error = require_cup_binary(loaded, before=before)
+        if cup_error:
+            raise ConfigEditError(cup_error)
+    except ConfigEditError:
+        raise
     except Exception as exc:
         raise ConfigEditError("Config validation failed: %s" % exc) from exc
 
@@ -849,7 +860,7 @@ def _transact(
             _dump(document, temp_path)
             os.chmod(temp_path, stat.S_IMODE(config_path.stat().st_mode))
             if validate:
-                _validate(temp_path, spa_home)
+                _validate(temp_path, spa_home, before_path=config_path)
             candidate_raw = temp_path.read_bytes()
             result = {
                 "changed": True,

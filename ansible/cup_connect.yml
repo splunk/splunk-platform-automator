@@ -1,0 +1,53 @@
+---
+# spa-run:
+#   schema: 1
+#   summary: Mint Splunk auth tokens and register cup enterprise profiles.
+#   description: >
+#     Enable token auth on selected Splunk Enterprise hosts, mint a token for
+#     cup.user, and register a cup profile on the controller as the operator's
+#     shell user. Prefer spa cup connect.
+#   category: operations
+#   risk: mutating
+#   requires_provisioned: true
+#   requires_binary: cup
+#   examples:
+#     - spa cup connect
+- name: Prepare cup connect
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Classify selected hosts and prune stale cup profiles
+      ansible.builtin.include_role:
+        name: cup_connect
+        tasks_from: prepare
+
+- name: Mint cup tokens
+  hosts: cup_mint
+  become: "{{ false if (cup_mint_placeholder | default(false) | bool) else true }}"
+  become_user: root
+  gather_facts: false
+  # With the always-present placeholder host, a play where every real host fails
+  # does not stop the playbook, so the login play still reports failed rows.
+  ignore_unreachable: true
+  tasks:
+    - name: Skip placeholder mint host
+      ansible.builtin.meta: end_host
+      when: cup_mint_placeholder | default(false) | bool
+
+    - name: Enable token auth and mint a cup token
+      ansible.builtin.include_role:
+        name: cup_connect
+        tasks_from: mint
+
+- name: Register cup profiles
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Login cup profiles and emit per-host stats
+      ansible.builtin.include_role:
+        name: cup_connect
+        tasks_from: login

@@ -1,0 +1,160 @@
+---
+# Every task here records failure instead of failing the host, so the
+# localhost login play still runs and reports a named failed row.
+- name: Read token-auth state
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/admin/token-auth/tokens_auth?output_mode=json"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: GET
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200]
+  register: cup_token_auth_state
+  no_log: true
+  ignore_errors: true
+
+- name: Enable token authentication
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/admin/token-auth/tokens_auth"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      disabled: "false"
+      output_mode: json
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200, 201]
+  register: cup_token_auth_enable
+  no_log: true
+  ignore_errors: true
+  when:
+    - not (cup_token_auth_state.unreachable | default(false))
+    - >-
+      cup_token_auth_state is failed
+      or (cup_token_auth_state.json.entry[0].content.disabled | default(true) | bool)
+
+- name: Record whether token auth is usable
+  ansible.builtin.set_fact:
+    cup_token_auth_ready: >-
+      {{ not (cup_token_auth_state.unreachable | default(false))
+         and (cup_token_auth_enable is skipped or cup_token_auth_enable is succeeded) }}
+
+- name: Wait for KV store ready
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/kvstore/status?output_mode=json"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: GET
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200]
+  register: cup_kvstore_status
+  until: >-
+    (cup_kvstore_status.json.entry[0].content.current.status | default('') == 'ready')
+    or (cup_kvstore_status.json.entry[0].content.current.disabled | default(false) | bool)
+  retries: "{{ cup_kvstore_wait_retries }}"
+  delay: "{{ cup_kvstore_wait_delay }}"
+  no_log: true
+  ignore_errors: true
+  when: cup_token_auth_ready | bool
+
+- name: List existing tokens for cup.user
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/authorization/tokens?username={{ cup_user | urlencode }}&output_mode=json"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: GET
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200]
+  register: cup_existing_tokens
+  no_log: true
+  ignore_errors: true
+  when: cup_token_auth_ready | bool
+
+- name: Collect older audience=cup token ids
+  ansible.builtin.set_fact:
+    cup_old_token_ids: "{{ cup_old_token_ids | default([]) + [item.content.id] }}"
+  loop: "{{ (cup_existing_tokens.json.entry | default([])) if cup_existing_tokens is succeeded else [] }}"
+  when:
+    - item.content is defined
+    - item.content.id is defined
+    - >
+      (item.content.audience | default('') == cup_audience)
+      or (item.content.claims.aud | default('') == cup_audience)
+      or (cup_audience in (item.content.claims.aud | default([])))
+
+- name: Delete older audience=cup tokens
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/authorization/tokens/{{ cup_user | urlencode }}?id={{ item | urlencode }}&output_mode=json"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: DELETE
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200, 404]
+  loop: "{{ cup_old_token_ids | default([]) }}"
+  no_log: true
+  ignore_errors: true
+
+- name: Mint a token for cup.user
+  ansible.builtin.uri:
+    url: "https://localhost:{{ splunkd_port | default(cup_splunkd_port) }}/services/authorization/tokens"
+    user: "{{ splunk_admin_user | default('admin') }}"
+    password: "{{ splunk_admin_password }}"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      name: "{{ cup_user }}"
+      audience: "{{ cup_audience }}"
+      expires_on: "+{{ cup_token_expire }}d"
+      output_mode: json
+    force_basic_auth: true
+    validate_certs: false
+    return_content: true
+    status_code: [200, 201]
+  register: cup_mint_result
+  no_log: true
+  ignore_errors: true
+  when: cup_token_auth_ready | bool
+
+- name: Store minted token
+  ansible.builtin.set_fact:
+    cup_token: "{{ cup_mint_result.json.entry[0].content.token }}"
+    cup_mint_status: created
+  no_log: true
+  when:
+    - cup_mint_result is succeeded
+    - cup_mint_result.json.entry[0].content.token is defined
+
+# Splunk puts its error text in messages[].text; uri msg only names the HTTP status.
+- name: Record mint failure
+  ansible.builtin.set_fact:
+    cup_mint_status: failed
+    cup_mint_reason: >-
+      {%- if cup_token_auth_state.unreachable | default(false) -%}
+      host unreachable over SSH
+      {%- elif not (cup_token_auth_ready | bool) -%}
+      token auth enable failed: {{ cup_enable_message | trim | truncate(200) }}
+      {%- elif cup_mint_message is search('not found|does not exist|unknown user|invalid user', ignorecase=true) -%}
+      user {{ cup_user }} not found
+      {%- else -%}
+      mint failed: {{ cup_mint_message | trim | truncate(200) }}
+      {%- endif -%}
+  vars:
+    cup_enable_message: >-
+      {{ (((cup_token_auth_enable.json | default({})).messages | default([{}]))[0].text
+          | default(cup_token_auth_enable.msg | default('unknown error'))) }}
+    cup_mint_message: >-
+      {{ (((cup_mint_result.json | default({})).messages | default([{}]))[0].text
+          | default(cup_mint_result.msg | default('unknown error'))) }}
+  no_log: true
+  when: cup_mint_status is not defined

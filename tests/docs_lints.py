@@ -209,7 +209,7 @@ def _is_placeholder(token: str) -> bool:
 
 
 def _schema_flags(name: str) -> dict[str, Mapping]:
-    entry = _entry(name)
+    entry = _entry(name, live=False)
     by_token: dict[str, Mapping] = {}
     for flag in _flags(entry):
         for key in ("long", "short"):
@@ -286,7 +286,7 @@ def validate_spa_command(command: str, *, require_aws_region: bool = False) -> s
         return "unparseable: %s (%s)" % (command, exc)
     if not words or not (words[0] == "spa" or str(words[0]).endswith("/spa")):
         return None
-    rows = _by_name()
+    rows = _by_name(live=False)
     parts, index = _collect_command_parts(words, 1, rows, [])
     if not parts and "--agent" in words:
         # spa --agent schema is agent schema; other --agent lines already matched.
@@ -342,8 +342,8 @@ def validate_spa_command(command: str, *, require_aws_region: bool = False) -> s
             continue
         extra.append(token)
         i += 1
-    children = set(_next_words(name))
-    entry = _entry(name)
+    children = set(_next_words(name, live=False))
+    entry = _entry(name, live=False)
     if extra and children and not _example_accepts_name(entry, name):
         first = extra[0]
         if COMMAND_WORD.match(first) and not _is_placeholder(first) and first not in children:

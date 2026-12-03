@@ -328,6 +328,15 @@ def test_command_lint_survives_bare_spa_agent_schema_and_unlisted_flags():
     assert validate_spa_command("spa validate --splunk-config-aws") is not None
 
 
+def test_command_lint_accepts_cup_when_binary_is_missing(monkeypatch):
+    """Docs match the full catalog; live help still hides cup until it is on PATH."""
+    from docs_lints import validate_spa_command
+
+    monkeypatch.setattr("spa.cup.cup_is_installed", lambda: False)
+    assert validate_spa_command("spa cup list") is None
+    assert validate_spa_command("spa cup connect --yes") is None
+
+
 def test_operator_docs_and_skills_match_agent_schema():
     """Every extracted spa line in operator docs and skills matches spa --agent schema."""
     from docs_lints import lint_operator_docs_and_skills
