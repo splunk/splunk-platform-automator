@@ -181,6 +181,27 @@ def test_completion_offers_canonical_names_only():
     assert "aws" not in names
 
 
+def test_completion_omits_cup_when_not_installed(monkeypatch):
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: None if name == "cup" else __import__("shutil").which(name),
+    )
+    names = complete(["spa", ""], 1)
+    assert "cup" not in names
+
+
+def test_completion_offers_cup_when_installed(monkeypatch):
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    names = complete(["spa", ""], 1)
+    assert "cup" in names
+    actions = complete(["spa", "cup", ""], 2)
+    assert "list" in actions
+    assert "connect" in actions
+
+
 def test_completion_offers_provider_when_ccm_token_is_set(monkeypatch):
     monkeypatch.setenv("CCM_TOKEN", "test-ccm-pat-value")
     names = complete(["spa", ""], 1)

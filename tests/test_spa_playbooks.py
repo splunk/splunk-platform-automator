@@ -90,6 +90,102 @@ def test_parse_metadata_missing_summary(tmp_path):
         parse_playbook_metadata(path)
 
 
+def test_parse_metadata_requires_binary(tmp_path):
+    path = tmp_path / "need_cup.yml"
+    path.write_text(
+        "---\n"
+        "# spa-run:\n"
+        "#   schema: 1\n"
+        "#   summary: Connect cup.\n"
+        "#   description: Register profiles.\n"
+        "#   category: operations\n"
+        "#   risk: mutating\n"
+        "#   requires_provisioned: true\n"
+        "#   requires_binary: cup\n"
+        "- hosts: localhost\n"
+    )
+    assert parse_playbook_metadata(path)["requires_binary"] == "cup"
+    bad = tmp_path / "badbin.yml"
+    bad.write_text(
+        "---\n"
+        "# spa-run:\n"
+        "#   schema: 1\n"
+        "#   summary: x\n"
+        "#   description: y\n"
+        "#   category: operations\n"
+        "#   risk: mutating\n"
+        "#   requires_binary: 1\n"
+        "- hosts: localhost\n"
+    )
+    with pytest.raises(MetadataError, match="requires_binary"):
+        parse_playbook_metadata(bad)
+
+
+def test_run_list_omits_requires_binary_when_missing(monkeypatch):
+    from spa.api import open_session
+    from spa.cup import CUP_NOT_INSTALLED
+    from spa.playbooks import catalog, resolve_named
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: None if name == "cup" else __import__("shutil").which(name),
+    )
+    session = open_session()
+    custom = session.paths.spa_env_dir / "ancustom"
+    custom.mkdir(exist_ok=True)
+    (custom / "need_cup.yml").write_text(
+        "---\n"
+        "# spa-run:\n"
+        "#   schema: 1\n"
+        "#   summary: Connect cup.\n"
+        "#   description: Register profiles.\n"
+        "#   category: operations\n"
+        "#   risk: mutating\n"
+        "#   requires_provisioned: true\n"
+        "#   requires_binary: cup\n"
+        "- hosts: localhost\n",
+        encoding="utf-8",
+    )
+    listed = {row["name"] for row in (session.catalog().data or [])}
+    assert "ancustom/need_cup" not in listed
+    path, _renamed, canonical = resolve_named("ancustom/need_cup", session.paths)
+    assert path.is_file()
+    assert canonical == "ancustom/need_cup"
+    all_rows = catalog(session.paths)
+    assert "ancustom/need_cup" in {row["name"] for row in all_rows}
+    result = session.run("ancustom/need_cup", confirm=True, agent=True)
+    assert result.ok is False
+    assert result.code == 1
+    assert result.error == CUP_NOT_INSTALLED
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name),
+    )
+    visible = {row["name"] for row in (session.catalog().data or [])}
+    assert "ancustom/need_cup" in visible
+
+
+def test_run_list_omits_cup_connect_when_cup_missing(monkeypatch):
+    import json
+
+    from spa.cup import CUP_NOT_INSTALLED
+
+    monkeypatch.setattr(
+        "spa.cup.shutil.which",
+        lambda name, **_k: None if name == "cup" else __import__("shutil").which(name),
+    )
+    listed = run_spa_inprocess(["--json", "run", "list"])
+    assert listed.returncode == 0, listed.stderr
+    names = {row["name"] for row in json.loads(listed.stdout)["data"]}
+    assert "cup_connect" not in names
+    ran = run_spa_inprocess(["--no-agent", "run", "cup_connect", "--yes"])
+    assert ran.returncode == 1
+    assert CUP_NOT_INSTALLED in ran.stderr
+    assert "Unknown playbook" not in ran.stderr
+    assert "invalid choice" not in ran.stderr
+
+
 def test_parse_metadata_requires_provisioned(tmp_path):
     path = tmp_path / "hosts.yml"
     path.write_text(

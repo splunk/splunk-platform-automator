@@ -277,8 +277,9 @@ def _schema(
     paths: Any = None,
 ) -> List[Dict[str, Any]]:
     from spa.agent import COMMAND_SCHEMA
+    from spa.cup import live_command_schema
 
-    return list(COMMAND_SCHEMA.get("commands") or [])
+    return live_command_schema(COMMAND_SCHEMA.get("commands") or [])
 
 
 def _by_name(
@@ -593,10 +594,14 @@ def _catalog_values(kind: str, config: Optional[Mapping[str, Any]], paths: Any) 
         return values
     if kind == "run list":
         from spa.paths import resolve_spa_paths
-        from spa.playbooks import catalog
+        from spa.playbooks import catalog, required_binary_error
 
         rows = catalog(paths or resolve_spa_paths())
-        return [str(row.get("name")) for row in rows if row.get("name")]
+        return [
+            str(row.get("name"))
+            for row in rows
+            if row.get("name") and not required_binary_error(row.get("metadata"))
+        ]
     if kind == "apps playbooks":
         from spa.app_playbooks import list_app_playbooks
 

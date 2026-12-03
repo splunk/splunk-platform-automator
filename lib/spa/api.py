@@ -399,6 +399,10 @@ class SpaSession(Protocol):
         agent: bool = False,
     ) -> CommandResult: ...
 
+    def cup_list(self) -> CommandResult: ...
+
+    def cup_connect(self, confirm: bool = False, agent: bool = False) -> CommandResult: ...
+
     def hosts_list(
         self, status: bool = False, hosts: Optional[Sequence[str]] = None
     ) -> CommandResult: ...
@@ -636,13 +640,16 @@ class LocalSpaSession:
         blocked = self._env_gate()
         if blocked:
             return blocked
-        from spa.playbooks import MetadataError, catalog
+        from spa.playbooks import MetadataError, catalog, required_binary_error
 
         try:
             rows = catalog(self.paths, extra_dir=extra_dir)
         except MetadataError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
-        return CommandResult(ok=True, data=rows)
+        visible = [
+            row for row in rows if not required_binary_error(row.get("metadata"))
+        ]
+        return CommandResult(ok=True, data=visible)
 
     def describe_playbook(self, name: str, extra_dir: Optional[str] = None) -> CommandResult:
         blocked = self._env_gate()
@@ -2360,10 +2367,19 @@ class LocalSpaSession:
             MetadataError,
             PlaybookError,
             parse_playbook_metadata,
+            required_binary_error,
             resolve_named,
             run_playbook,
         )
 
+        try:
+            playbook, renamed_from, canonical = resolve_named(name, self.paths, extra_dir=extra_dir)
+            meta = parse_playbook_metadata(playbook)
+        except (PlaybookError, MetadataError) as exc:
+            return CommandResult(ok=False, error=str(exc), code=1)
+        missing_binary = required_binary_error(meta)
+        if missing_binary:
+            return CommandResult(ok=False, error=missing_binary, code=1)
         try:
             resolved = self._resolve_hosts(hosts)
         except HostLookupError as exc:
@@ -2382,11 +2398,6 @@ class LocalSpaSession:
                 return CommandResult(ok=False, error=str(exc), code=2)
             args = run_extra_vars(row) + args
         args = with_ansible_limit(args, resolved)
-        try:
-            playbook, renamed_from, canonical = resolve_named(name, self.paths, extra_dir=extra_dir)
-            meta = parse_playbook_metadata(playbook)
-        except (PlaybookError, MetadataError) as exc:
-            return CommandResult(ok=False, error=str(exc), code=1)
         missing = meta is None
         risk = None if missing else meta.get("risk")
         if requires_confirmation(risk=risk, missing_metadata=missing):
@@ -2595,6 +2606,39 @@ class LocalSpaSession:
         if follow:
             data["next"] = follow
         return _mutation_result("licenses add", data)
+
+    def cup_list(self) -> CommandResult:
+        blocked = self._env_gate()
+        if blocked:
+            return blocked
+        from spa.cup import cup_is_installed, cup_list_data, list_cup_auth_profiles
+        from spa.next_steps import cup_list_next
+        from spa.preflight import load_config_mapping
+
+        config = load_config_mapping(Path(self.paths.config_file))
+        installed = cup_is_installed()
+        profiles = list_cup_auth_profiles() if installed else None
+        data = cup_list_data(
+            config,
+            profiles=profiles,
+            installed=installed,
+            env_dir=self.paths.spa_env_dir,
+        )
+        if installed:
+            follow = cup_list_next(data)
+            if follow:
+                data["next"] = follow
+        return CommandResult(ok=True, data=data)
+
+    def cup_connect(self, confirm: bool = False, agent: bool = False) -> CommandResult:
+        blocked = self._env_gate()
+        if blocked:
+            return blocked
+        from spa.cup import CUP_NOT_INSTALLED, cup_is_installed
+
+        if not cup_is_installed():
+            return CommandResult(ok=False, error=CUP_NOT_INSTALLED, code=1)
+        return self.run("cup_connect", confirm=confirm, agent=agent)
 
     def architecture_plan(self, path: str) -> CommandResult:
         """Read a splunk.architecture file and plan the overlay. Read-only."""

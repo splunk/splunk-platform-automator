@@ -540,6 +540,24 @@ HELP_CONTRACTS = [
         ],
     ),
     (
+        ["cup", "--help"],
+        [
+            "usage: spa cup",
+            "ACTION",
+            "list",
+            "connect",
+            "spa cup needs an action",
+        ],
+    ),
+    (
+        ["cup", "list", "--help"],
+        ["usage: spa cup list"],
+    ),
+    (
+        ["cup", "connect", "--help"],
+        ["usage: spa cup connect", "--yes"],
+    ),
+    (
         ["skills", "--help"],
         [
             "usage: spa skills",
@@ -645,7 +663,7 @@ def test_complete_help_contract(argv, required):
 
 # Help rows look like "    validate (val)      Validate splunk_config.yml".
 _COMMAND_ROW = re.compile(r"^    ([a-z][a-z0-9_-]*)(?: \(([a-z0-9]+)\))?\s{2,}\S", re.MULTILINE)
-_ACTION_PARENTS = ("environment", "hosts", "apps", "licenses")
+_ACTION_PARENTS = ("environment", "hosts", "apps", "licenses", "cup")
 
 
 def _command_rows(help_text: str):
@@ -1061,7 +1079,23 @@ def _help_action_names():
     names = set()
     for name, _alias in _command_rows(root.stdout):
         names.add("agent schema" if name == "agent" else name)
-    for parent in ("environment", "hosts", "apps", "config", "skills", "venv", "completion", "architecture", "licenses", "provider", "version", "self"):
+    parents = [
+        "environment",
+        "hosts",
+        "apps",
+        "config",
+        "skills",
+        "venv",
+        "completion",
+        "architecture",
+        "licenses",
+        "provider",
+        "version",
+        "self",
+    ]
+    if "cup" in names:
+        parents.insert(parents.index("provider"), "cup")
+    for parent in parents:
         child = run_spa_inprocess(["--no-agent", parent, "--help"])
         assert child.returncode == 0, child.stderr
         for name, _alias in _command_rows(child.stdout):
@@ -1169,7 +1203,14 @@ def test_agent_schema_is_complete_and_documented():
     assert payload["ok"] is True
     commands = payload["data"]["commands"]
     schema_names = {row["name"] for row in commands}
-    assert schema_names == _help_action_names()
+    help_names = _help_action_names()
+    from spa.cup import CUP_COMMAND_NAMES, cup_is_installed
+
+    if cup_is_installed():
+        assert schema_names == help_names
+    else:
+        assert schema_names == help_names | CUP_COMMAND_NAMES
+        assert help_names.isdisjoint(CUP_COMMAND_NAMES)
     encoded = json.dumps(commands)
     assert "--list" not in encoded
     for row in commands:
@@ -1251,6 +1292,7 @@ def test_agent_schema_is_complete_and_documented():
         "run": ("spa run list", "spa run NAME --help", "spa run NAME"),
         "logs": ("spa logs list", "spa logs RUN_ID", "spa logs --last"),
         "licenses": ("spa licenses list", "spa licenses add FILE --yes"),
+        "cup": ("spa cup list", "spa cup connect --yes"),
         "provider aws": (
             "spa provider aws check-auth",
             "spa provider aws latest-ami --os OS",
@@ -1396,6 +1438,86 @@ def test_licenses_list_is_the_catalog():
     assert add_payload["ok"] is True
     assert add_payload["schema_version"] == 1
     assert add_payload["data"]["name"] == "licenses add"
+
+
+def test_cup_family_is_the_catalog():
+    """spa cup is a catalog parent. Schema always lists it; live help may hide it."""
+    from spa.agent import COMMAND_SCHEMA
+
+    needs_action = (
+        "spa cup needs an action.\n"
+        "List:    spa cup list\n"
+        "Connect: spa cup connect --yes"
+    )
+    human = run_spa_inprocess(["--no-agent", "cup"])
+    assert human.returncode == 2
+    assert human.stdout.strip() == ""
+    assert human.stderr.strip() == needs_action
+    agent = run_spa_inprocess(["--json", "cup"])
+    assert agent.returncode == 2
+    assert agent.stderr == ""
+    body = json.loads(agent.stdout)
+    assert body["ok"] is False
+    assert body["schema_version"] == 1
+    assert "data" not in body
+    assert body["error"] == needs_action
+
+    help_text = run_spa_inprocess(["--no-agent", "cup", "--help"])
+    assert help_text.returncode == 0, help_text.stderr
+    assert "usage: spa cup" in help_text.stdout
+    assert "list" in help_text.stdout
+    assert "connect" in help_text.stdout
+    list_help = run_spa_inprocess(["--no-agent", "cup", "list", "--help"])
+    assert list_help.returncode == 0, list_help.stderr
+    assert "usage: spa cup list" in list_help.stdout
+    connect_help = run_spa_inprocess(["--no-agent", "cup", "connect", "--help"])
+    assert connect_help.returncode == 0, connect_help.stderr
+    assert "usage: spa cup connect" in connect_help.stdout
+    assert "--yes" in connect_help.stdout
+
+    by_name = {row["name"]: row for row in COMMAND_SCHEMA["commands"]}
+    assert by_name["cup"]["example"] == "spa --agent cup list"
+    assert "flags" not in by_name["cup"]
+    assert by_name["cup list"]["example"] == "spa --agent cup list"
+    connected = by_name["cup connect"]
+    assert connected["example"] == "spa --agent cup connect --yes"
+    assert connected["requires_confirmation"] is True
+    assert "--yes" in {flag["long"] for flag in connected["flags"]}
+
+    parent_help = run_spa_inprocess(["--agent", "cup", "--help"])
+    assert json.loads(parent_help.stdout)["data"]["name"] == "cup"
+    list_schema = run_spa_inprocess(["--agent", "cup", "list", "--help"])
+    assert json.loads(list_schema.stdout)["data"]["name"] == "cup list"
+    connect_schema = run_spa_inprocess(["--agent", "cup", "connect", "--help"])
+    assert json.loads(connect_schema.stdout)["data"]["name"] == "cup connect"
+
+
+def test_cup_omitted_from_live_help_when_not_installed(monkeypatch):
+    monkeypatch.setattr("spa.cup.shutil.which", lambda name, **_k: None if name == "cup" else __import__("shutil").which(name))
+    root = run_spa_inprocess(["--no-agent", "--help"])
+    assert root.returncode == 0, root.stderr
+    names = {name for name, _alias in _command_rows(root.stdout)}
+    assert "cup" not in names
+    agent = run_spa_inprocess(["--agent", "--help"])
+    payload = json.loads(agent.stdout)
+    advertised = {row["name"] for row in payload["data"]["commands"]}
+    assert "cup" not in advertised
+    assert "cup list" not in advertised
+    assert "cup connect" not in advertised
+    invoked = run_spa_inprocess(["--no-agent", "cup", "--help"])
+    assert invoked.returncode == 0, invoked.stderr
+    assert "usage: spa cup" in invoked.stdout
+
+
+def test_cup_advertised_in_live_help_when_installed(monkeypatch):
+    monkeypatch.setattr("spa.cup.shutil.which", lambda name, **_k: "/usr/bin/cup" if name == "cup" else __import__("shutil").which(name))
+    root = run_spa_inprocess(["--no-agent", "--help"])
+    assert root.returncode == 0, root.stderr
+    names = {name for name, _alias in _command_rows(root.stdout)}
+    assert "cup" in names
+    agent = run_spa_inprocess(["--agent", "--help"])
+    advertised = {row["name"] for row in json.loads(agent.stdout)["data"]["commands"]}
+    assert {"cup", "cup list", "cup connect"} <= advertised
 
 
 def _license_add_xml(*, expiration="4102444800"):

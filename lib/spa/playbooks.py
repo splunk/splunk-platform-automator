@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -280,7 +281,30 @@ def _validate_metadata(data: Dict[str, Any], path: Path) -> Dict[str, Any]:
         if not isinstance(related_dir, str) or not related_dir.strip():
             raise MetadataError("%s: spa-run.related_dir must be a non-empty string" % path)
         out["related_dir"] = related_dir.strip()
+    requires_binary = data.get("requires_binary")
+    if requires_binary is not None:
+        if not isinstance(requires_binary, str) or not requires_binary.strip():
+            raise MetadataError(
+                "%s: spa-run.requires_binary must be a non-empty string" % path
+            )
+        out["requires_binary"] = requires_binary.strip()
     return out
+
+
+def required_binary_error(meta: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Error when spa-run.requires_binary is set and that binary is not on PATH."""
+    binary = (meta or {}).get("requires_binary")
+    if not binary:
+        return None
+    if str(binary) == "cup":
+        from spa.cup import CUP_NOT_INSTALLED, cup_is_installed
+
+        if cup_is_installed():
+            return None
+        return CUP_NOT_INSTALLED
+    if shutil.which(str(binary)):
+        return None
+    return "%s not installed" % binary
 
 
 def _row_from_stem(stem: str, source: str, path: Path, require_meta: bool) -> Dict[str, Any]:

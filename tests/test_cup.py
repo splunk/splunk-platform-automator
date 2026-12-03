@@ -9,7 +9,7 @@ import pytest
 
 from spa.paths import resolve_spa_paths
 from spa.validate import validate_env
-from spa_testutil import PROJECT_ROOT
+from spa_testutil import PROJECT_ROOT, run_spa_inprocess, write_min_env
 
 pytestmark = [pytest.mark.local, pytest.mark.cli, pytest.mark.cli_config]
 
@@ -161,3 +161,162 @@ splunk_hosts:
     result = validate_env(_paths(tmp_path, body))
     assert result.ok is False
     assert result.error == CUP_MISSING_ERROR
+
+
+SELECTION_CONFIG = {
+    "splunk_defaults": {"splunk_env_name": "lab"},
+    "cup": {"connect": True},
+    "splunk_hosts": [
+        {"name": "sh1", "roles": ["search_head"]},
+        {"name": "idx1", "roles": ["indexer"]},
+        {
+            "name": "sh2",
+            "roles": ["search_head"],
+            "cup": {"name_prefix": "other", "user": "cup_reader"},
+        },
+        {"name": "uf1", "roles": ["universal_forwarder"]},
+        {"name": "ldap1", "roles": ["ldap_server"]},
+    ],
+}
+
+
+def test_selected_hosts_default_profile_name_and_host_prefix_override():
+    from spa.cup import selected_cup_hosts
+
+    rows = selected_cup_hosts(SELECTION_CONFIG)
+    by_host = {row["host"]: row for row in rows}
+    assert set(by_host) == {"sh1", "idx1", "sh2"}
+    assert by_host["sh1"]["login"] == "spa-lab-sh1"
+    assert by_host["sh1"]["user"] == "admin"
+    assert by_host["sh1"]["token_expire"] == 999
+    assert by_host["sh1"]["insecure"] is True
+    assert by_host["idx1"]["login"] == "spa-lab-idx1"
+    assert by_host["sh2"]["login"] == "other-lab-sh2"
+    assert by_host["sh2"]["user"] == "cup_reader"
+    assert by_host["sh1"]["login"] != by_host["sh2"]["login"]
+
+
+def test_prune_set_uses_exact_profile_names_only():
+    from spa.cup import prune_profile_names, prune_set
+
+    names = prune_profile_names(SELECTION_CONFIG)
+    assert names == {"spa-lab-sh1", "spa-lab-idx1", "other-lab-sh2"}
+    assert "spa-lab-uf1" not in names
+    existing = {"spa-lab-sh1", "spa-lab-2-sh1", "other-lab-sh2", "hand-made"}
+    assert prune_set(SELECTION_CONFIG, existing) == {"spa-lab-sh1", "other-lab-sh2"}
+    assert "spa-lab-2-sh1" not in prune_set(SELECTION_CONFIG, existing)
+
+
+def test_host_only_connect_selects_without_root_cup_block():
+    from spa.cup import selected_cup_hosts
+
+    config = {
+        "splunk_defaults": {"splunk_env_name": "lab"},
+        "splunk_hosts": [
+            {"name": "sh1", "roles": ["search_head"], "cup": {"connect": True}},
+            {"name": "idx1", "roles": ["indexer"]},
+        ],
+    }
+    rows = selected_cup_hosts(config)
+    assert [row["host"] for row in rows] == ["sh1"]
+    assert rows[0]["login"] == "spa-lab-sh1"
+
+
+def test_env_name_falls_back_to_env_dir_basename():
+    from spa.cup import cup_env_name
+
+    assert cup_env_name({"splunk_defaults": {"splunk_env_name": "lab"}}) == "lab"
+    assert cup_env_name({}, env_dir="/tmp/my-lab") == "my-lab"
+
+
+def test_cup_list_data_absent_when_cup_missing_and_present_from_auth_list():
+    from spa.cup import CUP_NOT_INSTALLED, cup_list_data, format_cup_list_text
+
+    missing = cup_list_data(SELECTION_CONFIG, profiles=None, installed=False)
+    assert missing["cup_installed"] is False
+    assert missing["reason"] == CUP_NOT_INSTALLED
+    assert "next" not in missing
+    by_host = {row["host"]: row for row in missing["hosts"]}
+    assert by_host["sh1"]["profile"] == "absent"
+    assert by_host["sh1"]["login"] == "spa-lab-sh1"
+    assert by_host["sh2"]["user"] == "cup_reader"
+    text = format_cup_list_text(missing)
+    assert "cup: not installed" in text
+    assert "spa-lab-sh1" in text
+    for row in missing["hosts"]:
+        assert set(row) <= {
+            "host",
+            "login",
+            "user",
+            "token_expire",
+            "insecure",
+            "profile",
+        }
+
+    present = cup_list_data(
+        SELECTION_CONFIG, profiles={"spa-lab-sh1", "spa-lab-2-sh1"}, installed=True
+    )
+    assert present["cup_installed"] is True
+    assert "reason" not in present
+    listed = {row["host"]: row for row in present["hosts"]}
+    assert listed["sh1"]["profile"] == "present"
+    assert listed["idx1"]["profile"] == "absent"
+    assert listed["sh2"]["profile"] == "absent"
+
+
+LIST_CONFIG = """\
+plugin: splunk-platform-automator
+schema_version: 1
+splunk_defaults:
+  splunk_env_name: lab
+  splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
+cup:
+  connect: true
+splunk_hosts:
+  - name: sh1
+    roles: [search_head]
+  - name: uf1
+    roles: [universal_forwarder]
+"""
+
+
+def test_cup_list_cli_shows_selection_when_cup_missing(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
+    dest = write_min_env(tmp_path / "env")
+    (dest / "config" / "splunk_config.yml").write_text(LIST_CONFIG, encoding="utf-8")
+    env = {"SPA_HOME": str(PROJECT_ROOT), "SPA_ENV_DIR": str(dest)}
+    human = run_spa_inprocess(["--no-agent", "cup", "list"], extra_env=env)
+    assert human.returncode == 0, human.stderr
+    assert "cup: not installed" in human.stdout
+    assert "spa-lab-sh1" in human.stdout
+    assert "uf1" not in human.stdout
+    assert "Next:" not in human.stderr
+    agent = run_spa_inprocess(["--agent", "cup", "list"], extra_env=env)
+    payload = json.loads(agent.stdout)
+    assert payload["ok"] is True
+    assert payload["data"]["cup_installed"] is False
+    assert payload["data"]["reason"] == "cup not installed"
+    assert "next" not in payload["data"]
+    hosts = {row["host"]: row for row in payload["data"]["hosts"]}
+    assert set(hosts) == {"sh1"}
+    assert hosts["sh1"]["login"] == "spa-lab-sh1"
+    assert hosts["sh1"]["profile"] == "absent"
+
+
+def test_cup_connect_skipped_when_cup_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr("spa.cup.shutil.which", _no_cup)
+    dest = write_min_env(tmp_path / "env")
+    (dest / "config" / "splunk_config.yml").write_text(LIST_CONFIG, encoding="utf-8")
+    env = {"SPA_HOME": str(PROJECT_ROOT), "SPA_ENV_DIR": str(dest)}
+    human = run_spa_inprocess(["--no-agent", "cup", "connect", "--yes"], extra_env=env)
+    assert human.returncode == 1
+    assert "cup not installed" in human.stderr
+    agent = run_spa_inprocess(["--agent", "cup", "connect", "--yes"], extra_env=env)
+    import json
+
+    payload = json.loads(agent.stdout)
+    assert payload["ok"] is False
+    assert payload["error"] == "cup not installed"
+    assert "data" not in payload

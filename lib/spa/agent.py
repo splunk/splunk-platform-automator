@@ -1181,6 +1181,25 @@ COMMAND_SCHEMA = {
             "example": "spa --agent licenses add FILE --yes",
         },
         {
+            "name": "cup",
+            "summary": "Cup enterprise profiles for selected Splunk hosts. Bare spa cup exits 2.",
+            "example": "spa --agent cup list",
+        },
+        {
+            "name": "cup list",
+            "summary": "List selected hosts, intended cup profile names, and whether each profile is present.",
+            "example": "spa --agent cup list",
+        },
+        {
+            "name": "cup connect",
+            "summary": "Mint Splunk auth tokens and register cup enterprise profiles for selected hosts.",
+            "requires_confirmation": True,
+            "flags": [
+                {"long": "--yes", "short": "-y", "help": "Confirm without prompting"},
+            ],
+            "example": "spa --agent cup connect --yes",
+        },
+        {
             "name": "run",
             "summary": "Run a playbook by stem. Discover: spa --agent run list then spa run NAME --help. Honor data[].requires_confirmation with --yes.",
             "positionals": [

@@ -1,0 +1,23 @@
+---
+# spa-run:
+#   schema: 1
+#   summary: Mint Splunk auth tokens and register cup enterprise profiles.
+#   description: >
+#     Enable token auth on selected Splunk Enterprise hosts, mint a token for
+#     cup.user, and register a cup profile on the controller as the operator's
+#     shell user. Prefer spa cup connect.
+#   category: operations
+#   risk: mutating
+#   requires_provisioned: true
+#   requires_binary: cup
+#   examples:
+#     - spa cup connect
+- name: Register cup profiles
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Cup connect playbook body is implemented in a later slice
+      ansible.builtin.debug:
+        msg: Use spa cup connect
