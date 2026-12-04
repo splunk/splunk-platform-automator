@@ -614,6 +614,7 @@ HELP_CONTRACTS = [
             "ACTION",
             "list",
             "register",
+            "download",
             "spa software needs an action",
         ],
     ),
@@ -630,6 +631,20 @@ HELP_CONTRACTS = [
         ["software", "register", "--help"],
         [
             "usage: spa software register",
+            "--version",
+            "--build",
+            "--architecture",
+            "--product",
+            "--software-dir",
+            "--yes",
+            "Splunk General Terms",
+            "https://www.splunk.com/en_us/legal/splunk-general-terms.html",
+        ],
+    ),
+    (
+        ["software", "download", "--help"],
+        [
+            "usage: spa software download",
             "--version",
             "--build",
             "--architecture",
@@ -1293,6 +1308,25 @@ def test_agent_schema_is_complete_and_documented():
     assert "Splunk General Terms" in register_yes["help"]
     assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in register_yes["help"]
     assert "confirm" in register_yes["help"].lower()
+    assert by_name["software download"]["requires_confirmation"] is True
+    assert by_name["software download"]["example"] == (
+        "spa --agent software download --yes"
+    )
+    download_flags = {flag["long"] for flag in by_name["software download"].get("flags") or []}
+    assert download_flags == {
+        "--version",
+        "--build",
+        "--architecture",
+        "--product",
+        "--software-dir",
+        "--yes",
+    }
+    download_yes = next(
+        flag for flag in by_name["software download"]["flags"] if flag["long"] == "--yes"
+    )
+    assert "Splunk General Terms" in download_yes["help"]
+    assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in download_yes["help"]
+    assert "confirm" in download_yes["help"].lower()
     assert "--markdown" in {flag["long"] for flag in by_name["agent schema"]["flags"]}
     assert "features" not in by_name
     assert "--markdown" in {flag["long"] for flag in by_name["config schema"]["flags"]}
@@ -1354,6 +1388,7 @@ def test_agent_schema_is_complete_and_documented():
         "software": (
             "spa software list",
             "spa software register --version V --build B --yes",
+            "spa software download --yes",
         ),
         "cup": ("spa cup list", "spa cup connect --yes"),
         "provider aws": (

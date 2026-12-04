@@ -325,11 +325,57 @@ def _has_top_level_license(software: Path) -> bool:
     return any(entry.is_file() and entry.suffix.lower() == ".lic" for entry in entries)
 
 
+def _software_binaries_fix(software: Path, config: Optional[Dict[str, Any]]) -> str:
+    """Name register when identity is missing; download when the upload tarball is missing."""
+    from spa import software as software_mod
+    from spa.preflight import product_host_download, required_installer_specs
+
+    path = str(software)
+    missing_identity = False
+    missing_upload = False
+    if config:
+        for spec in required_installer_specs(config):
+            arch_type = spec["arch_type"]
+            if arch_type == "windowsforwarder":
+                continue
+            identity = None
+            try:
+                identity = software_mod.resolve_ga(
+                    software,
+                    product=arch_type,
+                    version=spec["version"],
+                    architecture=spec["architecture"],
+                    splunk_build=spec.get("build"),
+                )
+            except software_mod.SoftwareError:
+                identity = None
+            if identity is None:
+                missing_identity = True
+                continue
+            filename = software_mod.package_filename(
+                arch_type,
+                identity["version"],
+                identity["build"],
+                identity["architecture"],
+            )
+            if not (software / filename).is_file() and not product_host_download(
+                config, arch_type
+            ):
+                missing_upload = True
+    hint = (
+        software_mod.REGISTER_HINT
+        if missing_identity or not missing_upload
+        else software_mod.DOWNLOAD_HINT
+    )
+    return "%s; put tarballs in %s when not using host download, not SPA_HOME" % (
+        hint,
+        path,
+    )
+
+
 def _record_software_inventory(
     rec, software: Path, baseconfig: Path, config: Optional[Dict[str, Any]] = None
 ) -> None:
-    from spa.software import REGISTER_HINT
-
     path = str(software)
     exists = software.is_dir()
     if exists and _binaries_ok_for_config(software, config):
@@ -347,10 +393,7 @@ def _record_software_inventory(
             "no Splunk Enterprise and universal-forwarder tarballs in %s" % path,
             _MISSING_SOFTWARE_DIR_FIX
             if not exists
-            else (
-                "%s; put tarballs in %s when not using host download, not SPA_HOME"
-                % (REGISTER_HINT, path)
-            ),
+            else _software_binaries_fix(software, config),
         )
 
     bc_path = str(baseconfig)

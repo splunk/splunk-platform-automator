@@ -385,7 +385,17 @@ def software_archive_error(
                     return error
             continue
         if not local_file:
-            return missing_archive_reason(arch_type, version, suffix, str(directory))
+            return (
+                "No archive %s for %s version %s architecture %s in %s. %s"
+                % (
+                    expected,
+                    arch_type,
+                    version,
+                    suffix,
+                    directory,
+                    software_mod.DOWNLOAD_HINT,
+                )
+            )
     unique_latest = {resolved for _, resolved in latest_resolved}
     if len(latest_resolved) > 1 and len(unique_latest) > 1:
         parts = ", ".join("%s %s" % (arch_type, resolved) for arch_type, resolved in latest_resolved)

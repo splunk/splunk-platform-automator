@@ -417,6 +417,17 @@ class SpaSession(Protocol):
         agent: bool = False,
     ) -> CommandResult: ...
 
+    def software_download(
+        self,
+        version: Optional[str] = None,
+        build: Optional[str] = None,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+        confirm: bool = False,
+        agent: bool = False,
+    ) -> CommandResult: ...
+
     def cup_list(self) -> CommandResult: ...
 
     def cup_connect(
@@ -2719,6 +2730,44 @@ class LocalSpaSession:
             data["architecture"] = architecture or software_mod.DEFAULT_ARCHITECTURE
             data["product"] = product
         return _mutation_result("software register", data)
+
+    def software_download(
+        self,
+        version: Optional[str] = None,
+        build: Optional[str] = None,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+        confirm: bool = False,
+        agent: bool = False,
+    ) -> CommandResult:
+        from spa import software as software_mod
+
+        blocked = self._confirm_gate(
+            "spa software download",
+            confirm=confirm,
+            agent=agent,
+            details=[software_mod.REGISTER_YES_HELP],
+            risk="software_download",
+        )
+        if blocked:
+            return blocked
+        software = Path(software_dir).expanduser() if software_dir else Path(self.paths.software_dir)
+        if not software.is_absolute():
+            software = (Path.cwd() / software).resolve()
+        else:
+            software = software.resolve()
+        try:
+            data = software_mod.download_software(
+                software,
+                version=version,
+                build=build,
+                architecture=architecture,
+                product=product,
+            )
+        except software_mod.SoftwareError as exc:
+            return CommandResult(ok=False, error=str(exc), code=1)
+        return CommandResult(ok=True, data=data)
 
     def _connect_cup_after_deploy(
         self, config: Any, agent: bool, hosts: Optional[Sequence[str]] = None

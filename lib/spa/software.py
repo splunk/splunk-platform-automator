@@ -33,6 +33,7 @@ REGISTER_YES_HELP = (
     "for the software being downloaded" % TERMS_URL
 )
 REGISTER_HINT = "spa software register --version V --build B --yes"
+DOWNLOAD_HINT = "spa software download --yes"
 CDN_PRODUCT_SEGMENT = {"splunk": "splunk", "splunkforwarder": "universalforwarder"}
 GA_TARBALL = re.compile(
     r"^(splunk|splunkforwarder)-(\d+(?:\.\d+)*)-([0-9a-f]{12})-linux-"
@@ -362,6 +363,7 @@ class HeadResult:
     status: int
     url: str
     headers: Dict[str, str]
+    body: bytes = b""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -370,15 +372,33 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class _UrllibHttp:
-    def request(self, method: str, url: str, headers: Optional[Dict[str, str]] = None) -> HeadResult:
+    def request(
+        self,
+        method: str,
+        url: str,
+        headers: Optional[Dict[str, str]] = None,
+        dest: Optional[str] = None,
+    ) -> HeadResult:
         request = urllib.request.Request(url, method=method, headers=headers or {})
         opener = urllib.request.build_opener(_NoRedirect)
+        timeout = 30 if method == "HEAD" else 3600
         try:
-            with opener.open(request, timeout=30) as response:
+            with opener.open(request, timeout=timeout) as response:
+                body = b""
+                if dest:
+                    with open(dest, "wb") as handle:
+                        while True:
+                            chunk = response.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            handle.write(chunk)
+                elif method == "GET":
+                    body = response.read()
                 return HeadResult(
                     status=int(getattr(response, "status", 200) or 200),
                     url=str(getattr(response, "geturl", lambda: url)()),
                     headers={str(key): str(value) for key, value in response.headers.items()},
+                    body=body,
                 )
         except urllib.error.HTTPError as exc:
             return HeadResult(
@@ -419,6 +439,113 @@ def head(url: str, http: Any = None) -> HeadResult:
             continue
         return result
     raise SoftwareError("HEAD of %s exceeded redirect limit" % url)
+
+
+def download(url: str, dest: Path, http: Any = None) -> None:
+    """GET url into dest, following redirects. Writes dest's exact basename."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    client = http or _UrllibHttp()
+    current = url
+    try:
+        for _ in range(10):
+            try:
+                result = client.request("GET", current, dest=str(tmp))
+            except TypeError:
+                result = client.request("GET", current)
+            except OSError as exc:
+                raise SoftwareError("GET of %s failed: %s" % (current, exc)) from exc
+            if result.status in (301, 302, 303, 307, 308):
+                location = _header(result.headers, "Location")
+                if not location:
+                    raise SoftwareError("GET of %s redirected without Location" % current)
+                if tmp.exists():
+                    tmp.unlink()
+                current = urljoin(current, location)
+                continue
+            if result.status not in (200, 206):
+                raise SoftwareError(
+                    "GET of %s failed with status %s" % (current, result.status)
+                )
+            body = getattr(result, "body", b"") or b""
+            if body:
+                tmp.write_bytes(body)
+            if not tmp.is_file():
+                raise SoftwareError("GET of %s returned no body" % current)
+            tmp.replace(dest)
+            return
+        raise SoftwareError("GET of %s exceeded redirect limit" % url)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def download_software(
+    software_dir: Path,
+    *,
+    version: Optional[str] = None,
+    build: Optional[str] = None,
+    architecture: Optional[str] = None,
+    product: Optional[str] = None,
+    http: Any = None,
+) -> Dict[str, Any]:
+    """Resolve GA identity and GET each product tarball into Software (top level)."""
+    arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
+    products: Sequence[str] = (product,) if product else PRODUCTS
+    wanted_version = str(version or "latest").strip() or "latest"
+    wanted_build = str(build or "").strip()
+    root = Path(software_dir)
+    items: List[Dict[str, str]] = []
+    for prod in products:
+        if wanted_build and DOTTED_VERSION.fullmatch(wanted_version):
+            identity: Optional[Dict[str, str]] = {
+                "version": wanted_version,
+                "build": wanted_build,
+                "product": prod,
+                "architecture": arch,
+                "source": "pin",
+            }
+        else:
+            identity = resolve_ga(
+                root, product=prod, version=wanted_version, architecture=arch
+            )
+        if identity is None:
+            raise SoftwareError(
+                "No GA identity for %s version %s architecture %s. %s"
+                % (prod, wanted_version, arch, REGISTER_HINT)
+            )
+        filename = package_filename(
+            prod, identity["version"], identity["build"], identity["architecture"]
+        )
+        dest = root / filename
+        url = ga_download_url(
+            prod, identity["version"], identity["build"], identity["architecture"]
+        )
+        download(url, dest, http=http)
+        items.append(
+            {
+                "product": prod,
+                "version": identity["version"],
+                "build": identity["build"],
+                "architecture": identity["architecture"],
+                "filename": filename,
+                "path": str(dest),
+            }
+        )
+    return {"software_dir": str(root), "items": items}
+
+
+def format_software_download_text(data: Any) -> str:
+    if not isinstance(data, dict):
+        return str(data) + "\n"
+    lines: List[str] = []
+    for row in data.get("items") or []:
+        if isinstance(row, dict) and row.get("filename"):
+            lines.append("Downloaded %s" % row["filename"])
+    if not lines:
+        return "Downloaded software.\n"
+    return "\n".join(lines) + "\n"
 
 
 def validate_ga_head(

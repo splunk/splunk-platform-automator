@@ -52,6 +52,10 @@ CONSEQUENCE = {
         "will record this Splunk version and accept the Splunk General Terms "
         "for the software being downloaded"
     ),
+    "software_download": (
+        "will download Splunk software and accept the Splunk General Terms "
+        "for the software being downloaded"
+    ),
     "self_update": "will replace the SPA install prefix with a GitHub Release",
 }
 

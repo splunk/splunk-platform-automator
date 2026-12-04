@@ -2,7 +2,7 @@
 
 `spa init` already runs host prerequisite checks and stays quiet when they pass. Run `spa validate` before mutating infrastructure. `spa doctor` is the full host-tool catalog if you need it. When any `cup.connect` is true, doctor, validate, and deploy fail until cup is on PATH or `connect` is unset.
 
-A missing Linux installer identity names `spa software register --version V --build B --yes`. Copy version and build from the official Splunk download page (no login). Do not download the file yourself. Windows MSI still needs a local file under Software.
+A missing Linux installer identity names `spa software register --version V --build B --yes`. Copy version and build from the official Splunk download page (no login). When the identity is known but the upload tarball is missing, doctor and preflight name `spa software download --yes`. Windows MSI still needs a local file under Software.
 
 - Enterprise: https://www.splunk.com/en_us/download/splunk-enterprise.html
 - Universal Forwarder (Linux tgz and Windows MSI): https://www.splunk.com/en_us/download/universal-forwarder.html

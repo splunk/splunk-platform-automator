@@ -713,7 +713,8 @@ CUP_NEEDS_ACTION = (
 SOFTWARE_NEEDS_ACTION = (
     "spa software needs an action.\n"
     "List:     spa software list\n"
-    "Register: spa software register --version V --build B --yes"
+    "Register: spa software register --version V --build B --yes\n"
+    "Download: spa software download --yes"
 )
 
 
@@ -3047,8 +3048,8 @@ def _run(argv: Sequence[str]) -> int:
     p_software = _add_command(
         sub,
         "software",
-        help="List or register Splunk installer catalog and on-disk status",
-        description="List or register Splunk installer catalog and on-disk status",
+        help="List, register, or download Splunk installer catalog and on-disk status",
+        description="List, register, or download Splunk installer catalog and on-disk status",
         epilog=SOFTWARE_NEEDS_ACTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -3112,6 +3113,50 @@ def _run(argv: Sequence[str]) -> int:
         help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
     )
     p_software_register.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=REGISTER_YES_HELP,
+    )
+    p_software_download = _add_action(
+        software_sub,
+        "download",
+        help="Download a GA tarball from the public CDN into Software",
+        description=(
+            "Download a GA tarball from the public CDN into Software. "
+            "Resolves version and build from flags or from the catalog and disk. "
+            "No login. --yes confirms this mutation and accepts the "
+            "Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+            "for the software being downloaded."
+        ),
+    )
+    _add_mode_flags(p_software_download)
+    p_software_download.add_argument(
+        "--version",
+        dest="software_version",
+        help="Dotted GA version or latest (default: resolve from catalog and disk)",
+    )
+    p_software_download.add_argument(
+        "--build",
+        dest="software_build",
+        help="Twelve-character build id; omit to resolve from catalog or disk",
+    )
+    p_software_download.add_argument(
+        "--architecture",
+        choices=("amd64", "x86_64", "arm64"),
+        help="Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+    )
+    p_software_download.add_argument(
+        "--product",
+        choices=("splunk", "splunkforwarder"),
+        help="Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to download both.",
+    )
+    p_software_download.add_argument(
+        "--software-dir",
+        help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+    )
+    p_software_download.add_argument(
         "-y",
         "--yes",
         action="store_true",
@@ -4285,9 +4330,28 @@ def _run(argv: Sequence[str]) -> int:
 
     if args.command == "software":
         software_cmd = _action(args, "software_cmd")
-        if software_cmd not in {"list", "register"}:
+        if software_cmd not in {"list", "register", "download"}:
             return _reject(SOFTWARE_NEEDS_ACTION, as_agent)
         from spa import software as software_mod
+
+        if software_cmd == "download":
+            result = session.software_download(
+                version=getattr(args, "software_version", None),
+                build=getattr(args, "software_build", None),
+                software_dir=getattr(args, "software_dir", None),
+                architecture=getattr(args, "architecture", None),
+                product=getattr(args, "product", None),
+                confirm=bool(getattr(args, "yes", False)),
+                agent=as_agent,
+            )
+            if as_agent:
+                return _emit_result(result, True)
+            if result.error:
+                print(result.error, file=sys.stderr)
+                return result.code
+            sys.stdout.write(software_mod.format_software_download_text(result.data or {}))
+            _print_next(result.data if isinstance(result.data, dict) else {})
+            return result.code
 
         if software_cmd == "register":
             version = getattr(args, "software_version", None)

@@ -1942,6 +1942,7 @@ def _assert_usage_rejection(argv, message):
         (["software", "--json"], "spa software needs an action."),
         (["software"], "spa software list"),
         (["software"], "spa software register --version V --build B --yes"),
+        (["software"], "spa software download --yes"),
         (["config", "templates"], "spa config templates needs an action."),
         (["config", "tpl"], "spa config templates needs an action."),
         (["provider"], "spa provider aws check-auth"),

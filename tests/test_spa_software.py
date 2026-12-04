@@ -1,17 +1,19 @@
-"""spa software list/register: catalog, resolve, HEAD, and per-product preflight."""
+"""spa software list/register/download: catalog, resolve, HEAD/GET, and preflight."""
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from spa.paths import resolve_spa_paths
-from spa_testutil import PROJECT_ROOT, min_env_vars, run_spa, write_min_env
+from spa_testutil import PROJECT_ROOT, min_env_vars, run_spa, run_spa_inprocess, write_min_env
 
 pytestmark = [pytest.mark.local, pytest.mark.cli]
 
 _TERMS_URL = "https://www.splunk.com/en_us/legal/splunk-general-terms.html"
 _REGISTER_HINT = "spa software register --version V --build B --yes"
+_DOWNLOAD_HINT = "spa software download --yes"
 
 _CATALOG = """\
 schema_version: 1
@@ -127,22 +129,34 @@ class FakeHttp:
         self.responses = dict(responses)
         self.calls = []
 
-    def request(self, method, url, headers=None):
+    def request(self, method, url, headers=None, dest=None):
         from spa.software import HeadResult
 
-        self.calls.append((method, url, headers))
+        self.calls.append((method, url, headers, dest))
         value = self.responses.get((method, url), self.responses.get(url))
         if isinstance(value, BaseException):
             raise value
+        body = b""
         if isinstance(value, HeadResult):
-            return value
-        if isinstance(value, dict):
-            return HeadResult(
-                status=int(value.get("status") or 200),
-                url=str(value.get("url") or url),
-                headers=dict(value.get("headers") or {}),
-            )
-        raise AssertionError("no fake response for %s %s" % (method, url))
+            result = value
+            body = getattr(value, "body", b"") or b""
+        elif isinstance(value, dict):
+            body = value.get("body") or b""
+            kwargs = {
+                "status": int(value.get("status") or 200),
+                "url": str(value.get("url") or url),
+                "headers": dict(value.get("headers") or {}),
+            }
+            try:
+                result = HeadResult(body=body, **kwargs)
+            except TypeError:
+                result = HeadResult(**kwargs)
+                result.body = body
+        else:
+            raise AssertionError("no fake response for %s %s" % (method, url))
+        if dest is not None and body:
+            Path(dest).write_bytes(body)
+        return result
 
 
 def _software_env(tmp_path, catalog_text=None):
@@ -344,7 +358,8 @@ splunk_hosts:
     state = check_controller_data(_preflight_paths(tmp_path, mixed, software))
     assert state.ok is False
     assert "splunkforwarder" in state.reason
-    assert _REGISTER_HINT in state.reason or "splunkforwarder-10.6.2.5" in state.reason
+    assert _DOWNLOAD_HINT in state.reason
+    assert _REGISTER_HINT not in state.reason
 
     (software / _GA_FORWARDER).write_bytes(b"dummy")
     ok = check_controller_data(_preflight_paths(tmp_path, mixed, software))
@@ -419,3 +434,186 @@ def test_head_follows_redirects_and_range_fallback():
     assert ranged.status == 206
     assert refused.calls[1][0] == "GET"
     assert refused.calls[1][2]["Range"] == "bytes=0-0"
+
+
+def test_download_writes_exact_basename(tmp_path):
+    """GET writes the computed GA basename; no leftover temp name stays."""
+    from spa.software import download, ga_download_url, package_filename
+
+    filename = package_filename("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    payload = b"exact-tarball-bytes"
+    dest = tmp_path / filename
+    download(url, dest, http=FakeHttp({url: {"status": 200, "body": payload}}))
+    assert dest.is_file()
+    assert dest.name == filename
+    assert dest.read_bytes() == payload
+    leftover = [
+        path.name
+        for path in tmp_path.iterdir()
+        if path.is_file() and path.name != filename
+    ]
+    assert leftover == []
+
+
+def test_download_follows_302(tmp_path):
+    """Shared GET follows one 302 and accepts 206/200 at the redirect target."""
+    from spa.software import HeadResult, download
+
+    start = "https://download.splunk.com/products/splunk/releases/10.6.2.5/linux/a.tgz"
+    target = "https://download.splunk.com/products/splunk/releases/10.6.2.5/linux/b.tgz"
+    payload = b"redirected-bytes"
+    dest = tmp_path / "splunk-10.6.2.5-b07ce3b48d58-linux-amd64.tgz"
+    http = FakeHttp(
+        {
+            ("GET", start): HeadResult(
+                status=302, url=start, headers={"Location": target}
+            ),
+            ("GET", target): {"status": 206, "body": payload},
+        }
+    )
+    download(start, dest, http=http)
+    assert dest.read_bytes() == payload
+    assert dest.name == "splunk-10.6.2.5-b07ce3b48d58-linux-amd64.tgz"
+    assert list(tmp_path.glob("*.part")) == []
+    assert http.calls[0][0] == "GET"
+    assert http.calls[0][1] == start
+    assert http.calls[1][1] == target
+
+
+def test_software_download_command_requires_yes_and_writes_file(tmp_path, monkeypatch):
+    """download is long-running + confirm; --yes is terms acceptance; writes the GA basename."""
+    from spa.software import ga_download_url
+
+    _dest, software, env = _software_env(tmp_path, _CATALOG)
+    payload = b"cli-tarball-bytes"
+    url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    monkeypatch.setattr(
+        "spa.software._UrllibHttp",
+        lambda: FakeHttp({url: {"status": 200, "body": payload}}),
+    )
+
+    missing = run_spa(
+        [
+            "--agent",
+            "software",
+            "download",
+            "--version",
+            "10.6.2.5",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+        ],
+        extra_env=env,
+    )
+    assert missing.returncode == 1, missing.stderr
+    body = json.loads(missing.stdout)
+    assert body["ok"] is False
+    assert "requires -y/--yes" in body["error"]
+    assert not (software / _GA_ENTERPRISE).exists()
+
+    human_missing = run_spa(
+        [
+            "--no-agent",
+            "software",
+            "download",
+            "--version",
+            "10.6.2.5",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+        ],
+        extra_env=env,
+    )
+    assert human_missing.returncode == 2
+    assert "-y/--yes" in human_missing.stderr
+    assert "agent mode" not in human_missing.stderr
+
+    result = run_spa_inprocess(
+        [
+            "--agent",
+            "software",
+            "download",
+            "--version",
+            "10.6.2.5",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    payload_json = json.loads(result.stdout)
+    assert payload_json["ok"] is True
+    written = software / _GA_ENTERPRISE
+    assert written.is_file()
+    assert written.read_bytes() == payload
+    catalog = (software / "splunk-software.yml").read_text(encoding="utf-8")
+    assert "http" not in catalog
+    assert "url" not in catalog
+    assert _TERMS_URL not in result.stdout
+
+    empty_dir = tmp_path / "empty-software"
+    empty_dir.mkdir()
+    unresolved = run_spa(
+        [
+            "--agent",
+            "software",
+            "download",
+            "--version",
+            "10.6.2.5",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(empty_dir),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert unresolved.returncode == 1, unresolved.stderr
+    err = json.loads(unresolved.stdout)
+    assert err["ok"] is False
+    assert _REGISTER_HINT in err["error"]
+
+
+def test_doctor_upload_missing_tarball_names_download(tmp_path, monkeypatch):
+    """Doctor names download when a resolvable GA identity is missing its upload tarball."""
+    from spa import doctor as doctor_mod
+
+    spa_home = tmp_path / "spa_home"
+    spa_home.mkdir()
+    software = tmp_path / "Software"
+    _write_catalog(software)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("SPA_SOFTWARE_DIR", str(software))
+    monkeypatch.setenv("SPA_BASECONFIG_DIR", str(tmp_path / "baseconfigs"))
+    env = tmp_path / "env"
+    env.mkdir()
+    (env / "config").mkdir()
+    (env / "config" / "splunk_config.yml").write_text(
+        "plugin: splunk-platform-automator\n"
+        "schema_version: 1\n"
+        "external: {}\n"
+        "splunk_defaults:\n"
+        "  splunk_admin_password: x\n"
+        "  splunk_version: 10.6.2.5\n"
+        "  splunk_download:\n"
+        "    splunk: false\n"
+        "    splunkforwarder: false\n"
+        "splunk_hosts:\n"
+        "  - name: idx1\n"
+        "    roles: [indexer]\n",
+        encoding="utf-8",
+    )
+    result = doctor_mod.collect_checks(spa_home=str(spa_home), env_dir=str(env))
+    binaries = next(row for row in result.data["checks"] if row["id"] == "software_binaries")
+    assert binaries["level"] == "warn"
+    assert _DOWNLOAD_HINT in binaries["fix"]
+    assert _REGISTER_HINT not in binaries["fix"]

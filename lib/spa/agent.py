@@ -1182,7 +1182,7 @@ COMMAND_SCHEMA = {
         },
         {
             "name": "software",
-            "summary": "List or register Splunk installer catalog and on-disk status. Bare spa software exits 2.",
+            "summary": "List, register, or download Splunk installer catalog and on-disk status. Bare spa software exits 2.",
             "example": "spa --agent software list",
         },
         {
@@ -1256,6 +1256,54 @@ COMMAND_SCHEMA = {
                 },
             ],
             "example": "spa --agent software register --version V --build B --yes",
+        },
+        {
+            "name": "software download",
+            "summary": (
+                "Download a GA tarball from the public CDN into Software. "
+                "Resolves version and build from flags or catalog and disk. "
+                "--yes confirms and accepts the Splunk General Terms."
+            ),
+            "requires_confirmation": True,
+            "flags": [
+                {
+                    "long": "--version",
+                    "help": "Dotted GA version or latest (default: resolve from catalog and disk)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--build",
+                    "help": "Twelve-character build id; omit to resolve from catalog or disk",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--architecture",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "takes_value": True,
+                    "choices": ["amd64", "x86_64", "arm64"],
+                },
+                {
+                    "long": "--product",
+                    "help": "Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to download both.",
+                    "takes_value": True,
+                    "choices": ["splunk", "splunkforwarder"],
+                },
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--yes",
+                    "short": "-y",
+                    "help": (
+                        "Confirm this mutation and accept the Splunk General Terms "
+                        "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+                        "for the software being downloaded"
+                    ),
+                },
+            ],
+            "example": "spa --agent software download --yes",
         },
         {
             "name": "cup",
