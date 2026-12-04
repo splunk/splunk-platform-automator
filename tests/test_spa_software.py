@@ -623,6 +623,53 @@ _FETCHER_FAKE = "https://fetcher.example.invalid"
 _FETCHER_SURFACE = ("refresh", "--channel", "--source")
 
 
+def test_download_ga_latest_uses_catalog_then_cdn(tmp_path, monkeypatch):
+    """GA latest is catalog ∪ disk; GET is the public CDN only (no fetcher artifact)."""
+    from spa.software import SoftwareError, download_software, ga_download_url, package_filename
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    software = tmp_path / "Software"
+    software.mkdir()
+    filename = package_filename("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    cdn = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    artifact = "https://artifact.example.invalid/%s" % filename
+    lookup = (
+        "%s/fetch_build?product=splunk&plat_pkg=linux-amd64.tgz&deliver_as=url"
+        % _FETCHER_FAKE
+    )
+    empty = FakeHttp({lookup: {"status": 200, "body": artifact.encode()}})
+    with pytest.raises(SoftwareError) as caught:
+        download_software(software, product="splunk", architecture="amd64", http=empty)
+    message = str(caught.value)
+    assert _REGISTER_HINT in message
+    assert "refresh --yes" in message
+    assert empty.calls == []
+
+    (software / "splunk-software.yml").write_text(_CATALOG, encoding="utf-8")
+    payload = b"ga-from-cdn"
+    http = FakeHttp(
+        {
+            lookup: {"status": 200, "body": artifact.encode()},
+            ("GET", cdn): {"status": 200, "body": payload},
+            ("GET", artifact): {"status": 200, "body": b"must-not-get"},
+        }
+    )
+    data = download_software(
+        software, product="splunk", architecture="amd64", http=http
+    )
+    dest = software / filename
+    assert dest.is_file()
+    assert dest.read_bytes() == payload
+    assert data["items"][0]["filename"] == filename
+    encoded = json.dumps(data)
+    assert "artifact.example.invalid" not in encoded
+    assert _FETCHER_FAKE not in encoded
+    methods = [(call[0], call[1]) for call in http.calls]
+    assert ("GET", cdn) in methods
+    assert ("GET", artifact) not in methods
+    assert lookup not in [call[1] for call in http.calls]
+
+
 def _block_network(monkeypatch):
     def _boom(*_args, **_kwargs):
         raise AssertionError("fetcher gate must not open a network socket")

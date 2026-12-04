@@ -8,6 +8,7 @@ only (`validate`, `deploy --yes`, `run verification/...`, `destroy --yes`).
 
 - **Local** (`@pytest.mark.local`) — schema, CLI, unit, and Ansible-job tests (`spa run`, plus the JSONL callback fixture). No AWS.
 - **Live AWS** (`@pytest.mark.aws`) — one isolated `SPA_ENV_DIR` per topology. `SPA_HOME` is this checkout.
+- **Live software** (`@pytest.mark.software_live`) — controller downloads plus in-place reinstall on disposable labs. Sequential. Not PR CI.
 - **Incremental** — tests in `test_deployment.py` are sequential per topology; a failure skips later steps.
 - **Suites** — `tests/deployment/suites/*.yml` pick topologies and OS. Live tests do not glob `tests/configs/*.yml`.
 
@@ -223,6 +224,16 @@ App-scope scenarios live under `tests/configs/app_scope/<name>/`. Each has a dis
 - Contributor agents unsandbox `pytest` and `./tests/run_*.sh` (Shell `required_permissions: ["all"]` on the first attempt).
 
 Live AWS (`@pytest.mark.aws`) and live CCM are not in PR CI. The CLI suite includes mocked CCM.
+
+### Live software proving set (`software_live`)
+
+Optional, sequential, not PR CI, and not `run_deployment_*_tests.sh`. Do not use `-m aws` (that also switches on deployment-suite parametrization). Report `SPA_FETCHER_URL` as **set / not set**; never print the value.
+
+```bash
+SPA_SOFTWARE_LIVE=1 pytest -m software_live tests/test_software_live_download.py -n 1
+```
+
+Controller rows keep XDG isolation and download into a scratch `--software-dir` (never the operator Software tree). GA `latest` comes from `splunk-software.yml` ∪ disk (`spa software refresh --yes` writes the catalog); download GETs that exact public CDN object. Guest rows (`aws-test`, `ccm-test`, `vbox-test`) read the operator environment registry for `spa --env NAME` and must not write `~/.config/spa`. Skip guest rows when the env is missing from `spa environment list` or SSH is down (`ccm-test` also when `CCM_TOKEN` is unset). Skip fetcher rows when `SPA_FETCHER_URL` is not set. Optional extra rows (daily, UF reinstall, splunk.com on guests) run only with `SPA_SOFTWARE_LIVE_FULL=1`. Guest rows that would reinstall Enterprise use the smaller Universal Forwarder tarball instead (beta upload + strip-components extract in `/tmp` on aws-test; in-guest CDN GET on ccm-test). The vbox-test row is in-guest HEAD of download.splunk.com and the fetcher plus a dummy `spa hosts copy` (no full tarball reinstall). ENOSPC on `vbox-test` is a recorded skip. Labs are disposable; prefer in-place reinstall (`spa --env NAME deploy --yes`) over destroy.
 
 ### Run SPA CLI Release Tests
 

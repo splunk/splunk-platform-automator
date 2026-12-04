@@ -534,6 +534,10 @@ def pytest_configure(config):
     """Strip inherited path vars for local runs; always set worker-local ansible tmp."""
     from spa_testutil import INHERITED_PATH_VARS, selects_local_tests
 
+    config.addinivalue_line(
+        "markers",
+        "software_live: live spa software proving set (SPA_SOFTWARE_LIVE=1; not PR CI)",
+    )
     markexpr = (config.option.markexpr or "").strip()
     if markexpr and selects_local_tests(markexpr):
         for name in INHERITED_PATH_VARS:
@@ -551,8 +555,10 @@ def _isolated_user_spa_config(request, tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_live_cloud(request, monkeypatch):
-    """Only aws-marked (manual) tests may reach AWS or CCM and create hosts."""
+    """Only aws-marked or software_live tests may reach AWS, CCM, or the fetcher."""
     if request.node.get_closest_marker("aws"):
+        return
+    if request.node.get_closest_marker("software_live"):
         return
     from spa_testutil import LIVE_CLOUD_ENV_VARS, NO_LIVE_CLOUD_ENV
 
@@ -566,6 +572,8 @@ def _no_live_cloud(request, monkeypatch):
 def _default_spa_env_dir(request, tmp_path, monkeypatch):
     """Operator spa commands need an env dir; skip AWS workspaces and marked tests."""
     if request.node.get_closest_marker("aws"):
+        return
+    if request.node.get_closest_marker("software_live"):
         return
     import spa_testutil
 

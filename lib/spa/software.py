@@ -34,6 +34,7 @@ REGISTER_YES_HELP = (
     "for the software being downloaded" % TERMS_URL
 )
 REGISTER_HINT = "spa software register --version V --build B --yes"
+REFRESH_HINT = "spa software refresh --yes"
 DOWNLOAD_HINT = "spa software download --yes"
 CDN_PRODUCT_SEGMENT = {"splunk": "splunk", "splunkforwarder": "universalforwarder"}
 GA_TARBALL = re.compile(
@@ -91,6 +92,12 @@ def fetcher_url() -> Optional[str]:
 
 def fetcher_is_configured() -> bool:
     return bool(fetcher_url())
+
+
+def missing_identity_hint() -> str:
+    if fetcher_is_configured():
+        return "%s or %s" % (REGISTER_HINT, REFRESH_HINT)
+    return REGISTER_HINT
 
 
 def fetcher_live_schema(commands: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -595,7 +602,7 @@ def download_software(
         if identity is None:
             raise SoftwareError(
                 "No GA identity for %s version %s architecture %s. %s"
-                % (prod, wanted_version, arch, REGISTER_HINT)
+                % (prod, wanted_version, arch, missing_identity_hint())
             )
         filename = identity.get("filename") or package_filename(
             prod,
@@ -604,9 +611,10 @@ def download_software(
             identity.get("architecture") or arch,
             channel=ch,
         )
+        artifact = identity.get("artifact_url") or ""
         if ch in ("beta", "daily"):
             dest = root / PRERELEASE_DIRNAME / filename
-            url = identity.get("artifact_url") or ""
+            url = artifact
             if not url:
                 raise SoftwareError(FETCHER_UNREACHABLE)
         else:
@@ -1003,22 +1011,6 @@ def resolve(
     identity = resolve_ga(
         software_dir, product=product, version=wanted, architecture=arch
     )
-    if identity is None and use_fetcher and wanted == "latest":
-        fetched = fetch_build(product, channel="ga", architecture=arch, http=http)
-        return {
-            "version": fetched["version"],
-            "build": fetched["build"],
-            "product": product,
-            "architecture": arch,
-            "filename": package_filename(
-                product, fetched["version"], fetched["build"], arch, channel="ga"
-            ),
-            "url": ga_download_url(
-                product, fetched["version"], fetched["build"], arch
-            ),
-            "source": "fetcher",
-            "channel": "ga",
-        }
     if identity is None:
         return None
     identity = dict(identity)
@@ -1061,7 +1053,7 @@ def search_software(
         if identity is None:
             raise SoftwareError(
                 "No identity for %s version %s architecture %s. %s"
-                % (prod, version or "latest", arch, REGISTER_HINT)
+                % (prod, version or "latest", arch, missing_identity_hint())
             )
         row: Dict[str, str] = {
             "product": prod,
