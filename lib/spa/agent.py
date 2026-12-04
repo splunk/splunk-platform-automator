@@ -1212,14 +1212,24 @@ COMMAND_SCHEMA = {
         {
             "name": "software register",
             "summary": (
-                "Record a GA version and build from the official Splunk download page. "
-                "No login. In-window upserts the catalog; older GA pins splunk_version "
-                "and splunk_build. --version latest sets splunk_version to latest and "
-                "unsets splunk_build in one edit (config only). --channel sets "
-                "splunk_channel, including with --version latest. --yes confirms and accepts the "
+                "Record a linux tarball identity for install. ARCHIVE is a basename from "
+                "spa software search; spa infers version, build, channel, and architecture "
+                "and pins them in config (in-window GA also upserts the catalog). "
+                "Omit ARCHIVE for --version/--build. --version latest sets splunk_version "
+                "to latest and unsets splunk_build. --yes confirms and accepts the "
                 "Splunk General Terms."
             ),
             "requires_confirmation": True,
+            "positionals": [
+                {
+                    "name": "ARCHIVE",
+                    "required": False,
+                    "help": (
+                        "Linux tarball basename from spa software search; spa pins "
+                        "version, build, channel, and architecture for install"
+                    ),
+                },
+            ],
             "flags": [
                 {
                     "long": "--version",
@@ -1270,16 +1280,27 @@ COMMAND_SCHEMA = {
                     ),
                 },
             ],
-            "example": "spa --agent software register --version V --build B --yes",
+            "example": "spa --agent software register ARCHIVE --yes",
         },
         {
             "name": "software download",
             "summary": (
-                "Download a GA tarball from the public CDN into Software. "
-                "Resolves version and build from flags or catalog and disk. "
+                "Download a linux tarball into Software. ARCHIVE is a basename from "
+                "spa software search; spa uses public GA or daily without --channel. "
+                "Omit ARCHIVE to resolve --version/--build or catalog and disk. "
                 "--yes confirms and accepts the Splunk General Terms."
             ),
             "requires_confirmation": True,
+            "positionals": [
+                {
+                    "name": "ARCHIVE",
+                    "required": False,
+                    "help": (
+                        "Linux tarball basename from spa software search; spa picks "
+                        "public GA or daily"
+                    ),
+                },
+            ],
             "flags": [
                 {
                     "long": "--version",
@@ -1330,11 +1351,11 @@ COMMAND_SCHEMA = {
                     ),
                 },
             ],
-            "example": "spa --agent software download --yes",
+            "example": "spa --agent software download ARCHIVE --yes",
         },
         {
             "name": "software search",
-            "summary": "List public GA from splunk.com (version, build, CDN URL) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.",
+            "summary": "List public GA from splunk.com (filename, version, build) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.",
             "flags": [
                 {
                     "long": "--version",

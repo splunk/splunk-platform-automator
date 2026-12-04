@@ -634,6 +634,7 @@ HELP_CONTRACTS = [
         ["software", "register", "--help"],
         [
             "usage: spa software register",
+            "ARCHIVE",
             "--version",
             "--build",
             "--architecture",
@@ -648,6 +649,7 @@ HELP_CONTRACTS = [
         ["software", "download", "--help"],
         [
             "usage: spa software download",
+            "ARCHIVE",
             "--version",
             "--build",
             "--architecture",
@@ -1341,8 +1343,11 @@ def test_agent_schema_is_complete_and_documented():
     assert software_flags == {"--software-dir", "--architecture", "--product"}
     assert by_name["software register"]["requires_confirmation"] is True
     assert by_name["software register"]["example"] == (
-        "spa --agent software register --version V --build B --yes"
+        "spa --agent software register ARCHIVE --yes"
     )
+    register_pos = by_name["software register"].get("positionals") or []
+    assert register_pos[0]["name"] == "ARCHIVE"
+    assert register_pos[0]["required"] is False
     register_flags = {flag["long"] for flag in by_name["software register"].get("flags") or []}
     assert register_flags == {
         "--version",
@@ -1360,8 +1365,11 @@ def test_agent_schema_is_complete_and_documented():
     assert "confirm" in register_yes["help"].lower()
     assert by_name["software download"]["requires_confirmation"] is True
     assert by_name["software download"]["example"] == (
-        "spa --agent software download --yes"
+        "spa --agent software download ARCHIVE --yes"
     )
+    download_pos = by_name["software download"].get("positionals") or []
+    assert download_pos[0]["name"] == "ARCHIVE"
+    assert download_pos[0]["required"] is False
     download_flags = {flag["long"] for flag in by_name["software download"].get("flags") or []}
     assert download_flags == {
         "--version",

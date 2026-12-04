@@ -3087,18 +3087,28 @@ def _run(argv: Sequence[str]) -> int:
     p_software_register = _add_action(
         software_sub,
         "register",
-        help="Record a GA version and build from the official Splunk download page",
+        help="Record a linux tarball identity for install",
         description=(
-            "Record a GA version and build copied from the official Splunk download / wget page. "
-            "No login. In-window versions upsert the catalog; older GA pins splunk_version and "
-            "splunk_build in splunk_config.yml. --version latest sets splunk_version to latest "
-            "and unsets splunk_build in one edit (config only; does not write the catalog). --yes confirms "
+            "Record a linux tarball identity for install. ARCHIVE is a basename from "
+            "spa software search; spa infers version, build, channel, and architecture "
+            "and pins them in splunk_config.yml (in-window GA also upserts the catalog). "
+            "Omit ARCHIVE to pass --version and --build. --version latest sets "
+            "splunk_version to latest and unsets splunk_build. --yes confirms "
             "this mutation and accepts the Splunk General Terms "
             "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
             "for the software being downloaded."
         ),
     )
     _add_mode_flags(p_software_register)
+    p_software_register.add_argument(
+        "archive",
+        nargs="?",
+        metavar="ARCHIVE",
+        help=(
+            "Linux tarball basename from spa software search; spa pins version, "
+            "build, channel, and architecture for install"
+        ),
+    )
     p_software_register.add_argument(
         "--version",
         dest="software_version",
@@ -3133,16 +3143,25 @@ def _run(argv: Sequence[str]) -> int:
     p_software_download = _add_action(
         software_sub,
         "download",
-        help="Download a GA tarball from the public CDN into Software",
+        help="Download a linux tarball into Software",
         description=(
-            "Download a GA tarball from the public CDN into Software. "
-            "Resolves version and build from flags or from the catalog and disk. "
+            "Download a linux tarball into Software. ARCHIVE is a basename from "
+            "spa software search; spa uses public GA or daily without --channel. "
+            "Omit ARCHIVE to resolve --version/--build or the catalog and disk. "
             "No login. --yes confirms this mutation and accepts the "
             "Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
             "for the software being downloaded."
         ),
     )
     _add_mode_flags(p_software_download)
+    p_software_download.add_argument(
+        "archive",
+        nargs="?",
+        metavar="ARCHIVE",
+        help=(
+            "Linux tarball basename from spa software search; spa picks public GA or daily"
+        ),
+    )
     p_software_download.add_argument(
         "--version",
         dest="software_version",
@@ -3179,7 +3198,7 @@ def _run(argv: Sequence[str]) -> int:
         "search",
         help="List public GA from splunk.com without downloading",
         description=(
-            "List public GA from splunk.com (version, build, CDN URL). Default "
+            "List public GA from splunk.com (filename, version, build). Default "
             "--channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily "
             "it is the sustain/splunk-10.6 branch. On ga, --version latest compares "
             "catalog, remote, and disk. --downloaded lists controller tarballs with "
@@ -4544,6 +4563,24 @@ def _run(argv: Sequence[str]) -> int:
             return result.code
 
         if software_cmd == "download":
+            archive = getattr(args, "archive", None)
+            if archive:
+                identity_flags = any(
+                    (
+                        getattr(args, "software_version", None),
+                        getattr(args, "software_build", None),
+                        getattr(args, "product", None),
+                        getattr(args, "architecture", None),
+                        getattr(args, "software_channel", None),
+                        getattr(args, "software_source", None),
+                    )
+                )
+                if identity_flags:
+                    return _reject(software_mod.ARCHIVE_FLAG_CONFLICT, as_agent)
+                if not software_mod.parse_any_tarball(
+                    software_mod.archive_basename(archive)
+                ):
+                    return _reject(software_mod.ARCHIVE_OPERAND, as_agent)
             result = session.software_download(
                 version=getattr(args, "software_version", None),
                 build=getattr(args, "software_build", None),
@@ -4552,6 +4589,7 @@ def _run(argv: Sequence[str]) -> int:
                 product=getattr(args, "product", None),
                 channel=getattr(args, "software_channel", None),
                 source=getattr(args, "software_source", None),
+                archive=archive,
                 confirm=bool(getattr(args, "yes", False)),
                 agent=as_agent,
             )
@@ -4565,9 +4603,31 @@ def _run(argv: Sequence[str]) -> int:
             return result.code
 
         if software_cmd == "register":
+            archive = getattr(args, "archive", None)
             version = getattr(args, "software_version", None)
             build = getattr(args, "software_build", None)
             channel = getattr(args, "software_channel", None)
+            if archive:
+                identity_flags = any(
+                    (
+                        version,
+                        build,
+                        getattr(args, "product", None),
+                        getattr(args, "architecture", None),
+                        channel,
+                        getattr(args, "software_source", None),
+                    )
+                )
+                if identity_flags:
+                    return _reject(
+                        software_mod.archive_flag_conflict_error("register"), as_agent
+                    )
+                if not software_mod.parse_any_tarball(
+                    software_mod.archive_basename(archive)
+                ):
+                    return _reject(
+                        software_mod.archive_operand_error("register"), as_agent
+                    )
             is_latest = str(version or "").strip().lower() == "latest"
             if is_latest and build:
                 return _reject(
@@ -4576,13 +4636,14 @@ def _run(argv: Sequence[str]) -> int:
                     as_agent,
                 )
             if (
-                not is_latest
+                not archive
+                and not is_latest
                 and (not version or not build)
                 and (channel or "ga") == "ga"
             ):
                 return _reject(
-                    "spa software register needs --version and --build.\n"
-                    "Example: spa software register --version V --build B --yes",
+                    "spa software register needs ARCHIVE or --version and --build.\n"
+                    "Example: spa software register ARCHIVE --yes",
                     as_agent,
                 )
             result = session.software_register(
@@ -4593,6 +4654,7 @@ def _run(argv: Sequence[str]) -> int:
                 product=getattr(args, "product", None),
                 channel=channel,
                 source=getattr(args, "software_source", None),
+                archive=archive,
                 confirm=bool(getattr(args, "yes", False)),
                 agent=as_agent,
             )

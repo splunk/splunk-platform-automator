@@ -1392,7 +1392,7 @@ spa --agent software list
 
 ## `software register`
 
-Record a GA version and build from the official Splunk download page. No login. In-window upserts the catalog; older GA pins splunk_version and splunk_build. --version latest sets splunk_version to latest and unsets splunk_build in one edit (config only). --channel sets splunk_channel, including with --version latest. --yes confirms and accepts the Splunk General Terms.
+Record a linux tarball identity for install. ARCHIVE is a basename from spa software search; spa infers version, build, channel, and architecture and pins them in config (in-window GA also upserts the catalog). Omit ARCHIVE for --version/--build. --version latest sets splunk_version to latest and unsets splunk_build. --yes confirms and accepts the Splunk General Terms.
 
 Requires confirmation: yes (`--yes`).
 
@@ -1405,15 +1405,19 @@ Requires confirmation: yes (`--yes`).
 | `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
 | `-y`, `--yes` | Confirm this mutation and accept the Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) for the software being downloaded |
 
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ARCHIVE` | no | Linux tarball basename from spa software search; spa pins version, build, channel, and architecture for install |
+
 Example:
 
 ```bash
-spa --agent software register --version V --build B --yes
+spa --agent software register ARCHIVE --yes
 ```
 
 ## `software download`
 
-Download a GA tarball from the public CDN into Software. Resolves version and build from flags or catalog and disk. --yes confirms and accepts the Splunk General Terms.
+Download a linux tarball into Software. ARCHIVE is a basename from spa software search; spa uses public GA or daily without --channel. Omit ARCHIVE to resolve --version/--build or catalog and disk. --yes confirms and accepts the Splunk General Terms.
 
 Requires confirmation: yes (`--yes`).
 
@@ -1426,15 +1430,19 @@ Requires confirmation: yes (`--yes`).
 | `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
 | `-y`, `--yes` | Confirm this mutation and accept the Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) for the software being downloaded |
 
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ARCHIVE` | no | Linux tarball basename from spa software search; spa picks public GA or daily |
+
 Example:
 
 ```bash
-spa --agent software download --yes
+spa --agent software download ARCHIVE --yes
 ```
 
 ## `software search`
 
-List public GA from splunk.com (version, build, CDN URL) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.
+List public GA from splunk.com (filename, version, build) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.
 
 | Flag | Description |
 | --- | --- |

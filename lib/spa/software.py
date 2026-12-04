@@ -30,7 +30,8 @@ SCHEMA_VERSION = 1
 DOWNLOAD_BASE_URL = "https://download.splunk.com"
 PUBLIC_ENTERPRISE_URL = "https://www.splunk.com/en_us/download/splunk-enterprise.html"
 PUBLIC_PREVIOUS_URL = "https://www.splunk.com/en_us/download/previous-releases.html"
-HTTP_USER_AGENT = "spa"
+HTTP_USER_AGENT = "curl/8.11.1"
+SPLUNK_HTTP_HOSTS = frozenset({"www.splunk.com", "download.splunk.com"})
 HISTORY_UNAVAILABLE_NOTE = "historical listing is unavailable from splunk.com"
 UNREACHABLE_NOTE = "splunk.com was unreachable; listing catalog and disk"
 UNREACHABLE_EMPTY = (
@@ -59,6 +60,31 @@ FETCHER_URL_ENV = "SPA_FETCHER_URL"
 FETCHER_UNREACHABLE = (
     "fetcher at SPA_FETCHER_URL did not answer; pin --version and --build"
 )
+FETCHER_NO_BUILD = (
+    "fetcher at SPA_FETCHER_URL found no build for those parameters"
+)
+ARCHIVE_NOT_PUBLIC = (
+    "No public GA archive %s. Daily builds need SPA_FETCHER_URL"
+)
+def archive_operand_error(action: str) -> str:
+    return (
+        "spa software %s ARCHIVE needs a linux tarball basename from spa software search.\n"
+        "Example: spa software %s splunk-10.6.2.5-b07ce3b48d58-linux-amd64.tgz --yes"
+        % (action, action)
+    )
+
+
+def archive_flag_conflict_error(action: str) -> str:
+    return (
+        "spa software %s ARCHIVE does not take --version, --build, --product, "
+        "--architecture, --channel, or --source.\n"
+        "Example: spa software %s splunk-10.6.2.5-b07ce3b48d58-linux-amd64.tgz --yes"
+        % (action, action)
+    )
+
+
+ARCHIVE_OPERAND = archive_operand_error("download")
+ARCHIVE_FLAG_CONFLICT = archive_flag_conflict_error("download")
 CHANNELS = ("ga", "beta", "daily")
 SOURCES = ("fetcher", "splunk.com")
 FETCHER_ONLY_FLAGS = frozenset({"--channel", "--source"})
@@ -394,6 +420,13 @@ def version_major(version: str) -> Optional[int]:
     return None
 
 
+def archive_basename(value: str) -> str:
+    text = str(value or "").strip()
+    if "://" in text:
+        return Path(urlparse(text).path).name
+    return Path(text).name
+
+
 def parse_ga_tarball(name: str) -> Optional[Dict[str, str]]:
     match = GA_TARBALL.fullmatch(name)
     if not match:
@@ -432,10 +465,18 @@ def _decode_body(body: Any) -> str:
     return (body or b"").decode("utf-8", "replace")
 
 
+def _http_headers(url: str, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    headers = dict(extra or {})
+    host = (urlparse(url).hostname or "").lower()
+    if host in SPLUNK_HTTP_HOSTS:
+        headers.setdefault("User-Agent", HTTP_USER_AGENT)
+    return headers
+
+
 def get_html(url: str, http: Any = None) -> Optional[str]:
-    """GET html with the spa User-Agent. None on timeout, OSError, or non-200."""
+    """GET html with the curl User-Agent. None on timeout, OSError, or non-200."""
     client = http or _UrllibHttp()
-    headers = {"User-Agent": HTTP_USER_AGENT}
+    headers = _http_headers(url)
     current = url
     try:
         for _ in range(10):
@@ -525,8 +566,6 @@ def _ga_search_row(
         "channel": channel,
         "status": _tarball_status(software_dir, filename, channel),
     }
-    if channel == "ga":
-        row["url"] = ga_download_url(product, version, build, architecture)
     return row
 
 
@@ -727,13 +766,6 @@ def _downloaded_search_items(
             "channel": channel,
             "status": "present",
         }
-        if channel == "ga":
-            row["url"] = ga_download_url(
-                tarball["product"],
-                tarball["version"],
-                tarball["build"],
-                tarball.get("architecture") or architecture,
-            )
         items.append(row)
     return items
 
@@ -767,10 +799,6 @@ def _search_rows(
             }
             if software_dir is not None:
                 row["status"] = _tarball_status(software_dir, filename, channel)
-            if channel == "ga":
-                row["url"] = ga_download_url(
-                    prod, ident["version"], ident["build"], architecture
-                )
             items.append(row)
     return items
 
@@ -1112,7 +1140,8 @@ class _UrllibHttp:
         headers: Optional[Dict[str, str]] = None,
         dest: Optional[str] = None,
     ) -> HeadResult:
-        request = urllib.request.Request(url, method=method, headers=headers or {})
+        headers = _http_headers(url, headers)
+        request = urllib.request.Request(url, method=method, headers=headers)
         opener = urllib.request.build_opener(_NoRedirect)
         timeout = 30 if method == "HEAD" or dest is None else 3600
         try:
@@ -1154,8 +1183,9 @@ def head(url: str, http: Any = None) -> HeadResult:
     client = http or _UrllibHttp()
     current = url
     method = "HEAD"
-    headers: Optional[Dict[str, str]] = None
+    extra: Optional[Dict[str, str]] = None
     for _ in range(10):
+        headers = _http_headers(current, extra)
         try:
             result = client.request(method, current, headers)
         except OSError as exc:
@@ -1168,7 +1198,7 @@ def head(url: str, http: Any = None) -> HeadResult:
             continue
         if method == "HEAD" and result.status in (405, 501):
             method = "GET"
-            headers = {"Range": "bytes=0-0"}
+            extra = {"Range": "bytes=0-0"}
             continue
         return result
     raise SoftwareError("HEAD of %s exceeded redirect limit" % url)
@@ -1183,10 +1213,11 @@ def download(url: str, dest: Path, http: Any = None) -> None:
     current = url
     try:
         for _ in range(10):
+            headers = _http_headers(current)
             try:
-                result = client.request("GET", current, dest=str(tmp))
+                result = client.request("GET", current, headers, dest=str(tmp))
             except TypeError:
-                result = client.request("GET", current)
+                result = client.request("GET", current, headers)
             except OSError as exc:
                 raise SoftwareError("GET of %s failed: %s" % (current, exc)) from exc
             if result.status in (301, 302, 303, 307, 308):
@@ -1214,6 +1245,171 @@ def download(url: str, dest: Path, http: Any = None) -> None:
             tmp.unlink()
 
 
+def _catalog_has_identity(software_dir: Path, version: str, build: str) -> bool:
+    for row in read_catalog(software_dir).get("versions") or []:
+        if str(row.get("version") or "") == version and str(row.get("build") or "") == build:
+            return True
+    return False
+
+
+def resolve_archive_identity(
+    software_dir: Path,
+    archive: str,
+    http: Any = None,
+    *,
+    check_disk: bool = False,
+    action: str = "download",
+) -> Dict[str, str]:
+    """Parse ARCHIVE and decide ga, beta, or daily. Does not GET a tarball."""
+    name = archive_basename(archive)
+    parsed = parse_any_tarball(name)
+    if not parsed:
+        raise SoftwareError(archive_operand_error(action))
+    root = Path(software_dir)
+    if parsed["channel"] == "beta":
+        return parsed
+    if check_disk:
+        if (root / name).is_file():
+            parsed["channel"] = "ga"
+            parsed["source"] = "disk"
+            return parsed
+        if (root / PRERELEASE_DIRNAME / name).is_file():
+            parsed["channel"] = "daily"
+            parsed["source"] = "disk"
+            return parsed
+    if _catalog_has_identity(root, parsed["version"], parsed["build"]):
+        parsed["channel"] = "ga"
+        parsed["source"] = "catalog"
+        return parsed
+    if (
+        validate_ga_head(
+            parsed["product"],
+            parsed["version"],
+            parsed["build"],
+            parsed["architecture"],
+            http=http,
+        )
+        is None
+    ):
+        parsed["channel"] = "ga"
+        parsed["source"] = "remote"
+        return parsed
+    parsed["channel"] = "daily"
+    parsed["source"] = "fetcher"
+    return parsed
+
+
+def _download_item(
+    *,
+    product: str,
+    version: str,
+    build: str,
+    architecture: str,
+    filename: str,
+    dest: Path,
+    channel: str,
+) -> Dict[str, str]:
+    return {
+        "product": product,
+        "version": version,
+        "build": build,
+        "architecture": architecture,
+        "filename": filename,
+        "path": str(dest),
+        "channel": channel,
+    }
+
+
+def _download_archive(
+    software_dir: Path,
+    archive: str,
+    http: Any = None,
+) -> Dict[str, Any]:
+    """GET one linux tarball. Catalog or CDN HEAD is public GA; otherwise daily fetcher."""
+    parsed = resolve_archive_identity(software_dir, archive, http, action="download")
+    root = Path(software_dir)
+    name = parsed["filename"]
+    product = parsed["product"]
+    version = parsed["version"]
+    build = parsed["build"]
+    arch = parsed["architecture"]
+    channel = parsed["channel"]
+    if channel == "beta":
+        if not fetcher_is_configured():
+            raise SoftwareError(FETCHER_UNREACHABLE)
+        fetched = fetch_build(
+            product,
+            channel="beta",
+            architecture=arch,
+            version=version,
+            build=build,
+            http=http,
+        )
+        if fetched.get("filename") != name:
+            raise SoftwareError(FETCHER_NO_BUILD)
+        dest = root / PRERELEASE_DIRNAME / name
+        download(fetched["artifact_url"], dest, http=http)
+        return {
+            "software_dir": str(root),
+            "items": [
+                _download_item(
+                    product=product,
+                    version=version,
+                    build=build,
+                    architecture=arch,
+                    filename=name,
+                    dest=dest,
+                    channel="beta",
+                )
+            ],
+        }
+    if channel == "ga":
+        dest = root / name
+        download(ga_download_url(product, version, build, arch), dest, http=http)
+        return {
+            "software_dir": str(root),
+            "items": [
+                _download_item(
+                    product=product,
+                    version=version,
+                    build=build,
+                    architecture=arch,
+                    filename=name,
+                    dest=dest,
+                    channel="ga",
+                )
+            ],
+        }
+    if not fetcher_is_configured():
+        raise SoftwareError(ARCHIVE_NOT_PUBLIC % name)
+    fetched = fetch_build(
+        product,
+        channel="daily",
+        architecture=arch,
+        version=version,
+        build=build,
+        http=http,
+    )
+    if fetched.get("filename") != name:
+        raise SoftwareError(FETCHER_NO_BUILD)
+    dest = root / PRERELEASE_DIRNAME / name
+    download(fetched["artifact_url"], dest, http=http)
+    return {
+        "software_dir": str(root),
+        "items": [
+            _download_item(
+                product=product,
+                version=version,
+                build=build,
+                architecture=arch,
+                filename=name,
+                dest=dest,
+                channel="daily",
+            )
+        ],
+    }
+
+
 def download_software(
     software_dir: Path,
     *,
@@ -1223,9 +1419,12 @@ def download_software(
     product: Optional[str] = None,
     channel: Optional[str] = None,
     source: Optional[str] = None,
+    archive: Optional[str] = None,
     http: Any = None,
 ) -> Dict[str, Any]:
     """Resolve identity and GET each product tarball into Software (GA top level, non-GA prerelease/)."""
+    if archive:
+        return _download_archive(software_dir, archive, http=http)
     arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
     products: Sequence[str] = (product,) if product else PRODUCTS
     wanted_version = str(version or "latest").strip() or "latest"
@@ -1481,6 +1680,86 @@ def _register_latest(
     return data
 
 
+def _register_archive(
+    software_dir: Path,
+    archive: str,
+    *,
+    config_path: Optional[Path],
+    spa_home: Optional[Path],
+    http: Any = None,
+) -> Dict[str, Any]:
+    """Pin install identity from ARCHIVE. In-window GA also upserts the catalog."""
+    identity = resolve_archive_identity(
+        software_dir, archive, http, check_disk=True, action="register"
+    )
+    version = identity["version"]
+    build = identity["build"]
+    channel = identity["channel"]
+    arch = identity["architecture"]
+    catalog_written = False
+    if channel == "ga" and in_window(version, highest_version(software_dir)):
+        catalog = read_catalog(software_dir)
+        rows = list(catalog.get("versions") or [])
+        replaced = False
+        for row in rows:
+            if row["version"] == version:
+                row["build"] = build
+                replaced = True
+                break
+        if not replaced:
+            rows.append({"version": version, "build": build})
+        catalog["versions"] = rows
+        catalog["updated"] = datetime.now(timezone.utc).astimezone().isoformat(
+            timespec="seconds"
+        )
+        write_catalog(software_dir, catalog)
+        catalog_written = True
+    if config_path is None or not Path(config_path).is_file():
+        raise SoftwareError(
+            "ARCHIVE pin needs a splunk_config.yml environment. %s" % REGISTER_HINT
+        )
+    if spa_home is None:
+        raise SoftwareError("ARCHIVE pin needs SPA_HOME")
+    from spa.config_edit import ConfigEditError, config_merge
+
+    fragment = (
+        "splunk_defaults:\n"
+        "  splunk_version: %s\n"
+        "  splunk_build: %s\n"
+        "  splunk_architecture: %s\n"
+        "  splunk_channel: %s\n"
+        % (version, build, arch, channel)
+    )
+    try:
+        config_merge(
+            Path(config_path),
+            Path(spa_home),
+            "-",
+            stdin_text=fragment,
+            validate=True,
+        )
+    except ConfigEditError as exc:
+        raise SoftwareError(str(exc)) from exc
+    data: Dict[str, Any] = {
+        "destination": "catalog" if catalog_written else "config",
+        "version": version,
+        "build": build,
+        "architecture": arch,
+        "channel": channel,
+        "pinned": [
+            "splunk_defaults.splunk_version",
+            "splunk_defaults.splunk_build",
+            "splunk_defaults.splunk_architecture",
+            "splunk_defaults.splunk_channel",
+        ],
+    }
+    if catalog_written:
+        data["catalog"] = True
+        data["software_dir"] = str(software_dir)
+    _register_download_notes(data, Path(config_path))
+    return data
+
+
 def register_software(
     software_dir: Path,
     version: str = "",
@@ -1490,12 +1769,23 @@ def register_software(
     spa_home: Optional[Path] = None,
     channel: Optional[str] = None,
     source: Optional[str] = None,
+    archive: Optional[str] = None,
+    http: Any = None,
 ) -> Dict[str, Any]:
     """In-window GA → catalog upsert. Older GA → pin splunk_version+splunk_build.
 
     --version latest sets splunk_version and unsets splunk_build in one edit.
     --channel sets splunk_channel, including with --version latest.
+    ARCHIVE infers version, build, channel, and architecture and pins them for install.
     """
+    if archive:
+        return _register_archive(
+            software_dir,
+            archive,
+            config_path=config_path,
+            spa_home=spa_home,
+            http=http,
+        )
     if _is_latest_version(version):
         if str(build or "").strip():
             raise SoftwareError(
@@ -1607,6 +1897,20 @@ def format_software_register_text(data: Any) -> str:
         return str(data) + "\n"
     version = data.get("version")
     build = data.get("build")
+    if data.get("pinned") and data.get("catalog") and version and version != "latest":
+        return (
+            "Registered %s build %s in the software catalog and pinned "
+            "splunk_channel=%s splunk_version=%s splunk_build=%s "
+            "splunk_architecture=%s in splunk_config.yml.\n"
+            % (
+                version,
+                build,
+                data.get("channel"),
+                version,
+                build,
+                data.get("architecture"),
+            )
+        )
     if data.get("destination") == "config":
         if version == "latest":
             lines = ["Set splunk_version=latest in splunk_config.yml (unsets splunk_build)."]
@@ -1686,7 +1990,8 @@ def _fetch_build_query(
         branch = _daily_series_branch(wanted)
         if branch:
             params["branch"] = branch
-        elif wanted and wanted.lower() != "latest":
+        elif wanted and wanted.lower() != "latest" and not build:
+            # Exact daily pins with a sha 404 if version= is AND-ed; sha is enough.
             params["version"] = wanted
         if build:
             params["sha"] = build
@@ -1721,6 +2026,8 @@ def fetch_build(
         raise SoftwareError(FETCHER_UNREACHABLE) from exc
     status = int(getattr(result, "status", 0) or 0)
     if status not in (200, 206):
+        if status == 404:
+            raise SoftwareError(FETCHER_NO_BUILD)
         raise SoftwareError(FETCHER_UNREACHABLE)
     body = getattr(result, "body", b"") or b""
     if isinstance(body, str):
@@ -1995,13 +2302,14 @@ def format_software_search_text(data: Any) -> str:
         if not isinstance(row, dict):
             continue
         filename = row.get("filename") or ""
-        url = row.get("url") or ""
-        if url and str(url).startswith("http"):
-            lines.append("%s  %s  %s" % (filename, row.get("version"), url))
-        else:
-            lines.append(
-                "%s  %s  %s" % (filename, row.get("version"), row.get("source") or "")
-            )
+        parts = [filename, str(row.get("version") or "")]
+        source = str(row.get("source") or "")
+        if source:
+            parts.append(source)
+        status = str(row.get("status") or "")
+        if status:
+            parts.append(status)
+        lines.append("  ".join(part for part in parts if part))
     return ("\n".join(lines) + "\n") if lines else "No matching software.\n"
 
 

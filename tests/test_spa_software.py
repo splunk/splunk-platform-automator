@@ -357,6 +357,120 @@ def test_software_register_older_ga_pins_config(tmp_path):
     assert "splunk_build: abcdef012345" in config
 
 
+def test_software_register_archive_pins_install_identity(tmp_path, monkeypatch):
+    """ARCHIVE infers version, build, channel, and architecture so deploy can install it."""
+    import yaml
+
+    from spa.software import ga_download_url, register_software
+
+    dest, software, env = _software_env(tmp_path, _CATALOG)
+    data = register_software(
+        software,
+        archive=_GA_ENTERPRISE,
+        config_path=dest / "config" / "splunk_config.yml",
+        spa_home=PROJECT_ROOT,
+        http=FakeHttp({}),
+    )
+    assert data["version"] == "10.6.2.5"
+    assert data["build"] == "b07ce3b48d58"
+    assert data["channel"] == "ga"
+    assert data["architecture"] == "amd64"
+    catalog = (software / "splunk-software.yml").read_text(encoding="utf-8")
+    assert "10.6.2.5" in catalog
+    assert "b07ce3b48d58" in catalog
+    loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
+    defaults = loaded["splunk_defaults"]
+    assert defaults["splunk_version"] == "10.6.2.5"
+    assert defaults["splunk_build"] == "b07ce3b48d58"
+    assert defaults["splunk_architecture"] == "amd64"
+    assert defaults.get("splunk_channel", "ga") == "ga"
+
+    daily_name = "splunk-10.4.7-b44d456358bf-linux-amd64.tgz"
+    daily_cdn = ga_download_url("splunk", "10.4.7", "b44d456358bf", "amd64")
+    daily = register_software(
+        software,
+        archive=daily_name,
+        config_path=dest / "config" / "splunk_config.yml",
+        spa_home=PROJECT_ROOT,
+        http=FakeHttp({("HEAD", daily_cdn): {"status": 404, "body": b""}}),
+    )
+    assert daily["channel"] == "daily"
+    assert daily["version"] == "10.4.7"
+    loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
+    defaults = loaded["splunk_defaults"]
+    assert defaults["splunk_channel"] == "daily"
+    assert defaults["splunk_version"] == "10.4.7"
+    assert defaults["splunk_build"] == "b44d456358bf"
+    catalog = (software / "splunk-software.yml").read_text(encoding="utf-8")
+    assert "10.4.7" not in catalog
+
+    beta_name = "splunkbeta-10.10.0.0-3cb10ea87088-linux-arm64.tgz"
+    beta = register_software(
+        software,
+        archive=beta_name,
+        config_path=dest / "config" / "splunk_config.yml",
+        spa_home=PROJECT_ROOT,
+        http=FakeHttp({}),
+    )
+    assert beta["channel"] == "beta"
+    assert beta["architecture"] == "arm64"
+    loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
+    defaults = loaded["splunk_defaults"]
+    assert defaults["splunk_channel"] == "beta"
+    assert defaults["splunk_architecture"] == "arm64"
+    assert defaults["splunk_version"] == "10.10.0.0"
+
+    monkeypatch.setattr("spa.software._UrllibHttp", lambda: FakeHttp({}))
+    cli = run_spa_inprocess(
+        [
+            "--agent",
+            "software",
+            "register",
+            _GA_ENTERPRISE,
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert cli.returncode == 0, cli.stderr
+    body = json.loads(cli.stdout)
+    assert body["ok"] is True
+    assert body["data"]["version"] == "10.6.2.5"
+
+    rejected = run_spa(
+        [
+            "--agent",
+            "software",
+            "register",
+            "not-a-tarball.tgz",
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert rejected.returncode == 2, rejected.stdout
+    assert "ARCHIVE" in json.loads(rejected.stdout)["error"]
+
+    conflict = run_spa(
+        [
+            "--agent",
+            "software",
+            "register",
+            _GA_ENTERPRISE,
+            "--version",
+            "10.6.2.5",
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert conflict.returncode == 2, conflict.stdout
+    assert "--version" in json.loads(conflict.stdout)["error"]
+
+
 def test_software_register_latest_sets_version_and_unsets_build(tmp_path, monkeypatch):
     """register --version latest is a config mutation: set latest, unset build, leave catalog and channel."""
     import yaml
@@ -750,16 +864,22 @@ def test_head_follows_redirects_and_range_fallback():
 
 def test_download_writes_exact_basename(tmp_path):
     """GET writes the computed GA basename; no leftover temp name stays."""
-    from spa.software import download, ga_download_url, package_filename
+    from spa.software import HTTP_USER_AGENT, download, ga_download_url, package_filename
 
     filename = package_filename("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
     url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
     payload = b"exact-tarball-bytes"
     dest = tmp_path / filename
-    download(url, dest, http=FakeHttp({url: {"status": 200, "body": payload}}))
+    http = FakeHttp({url: {"status": 200, "body": payload}})
+    download(url, dest, http=http)
     assert dest.is_file()
     assert dest.name == filename
     assert dest.read_bytes() == payload
+    assert HTTP_USER_AGENT.startswith("curl/")
+    assert any(
+        (headers or {}).get("User-Agent") == HTTP_USER_AGENT
+        for _method, _url, headers, _dest in http.calls
+    )
     leftover = [
         path.name
         for path in tmp_path.iterdir()
@@ -1252,8 +1372,11 @@ def test_refresh_catalog_keeps_window_ga_and_drops_unreleased(tmp_path, monkeypa
     assert all("fetch_build" not in url for url in called)
     assert _FETCHER_FAKE not in "".join(called)
     assert not any(url.endswith(".tgz") for url in called)
+    from spa.software import HTTP_USER_AGENT
+
+    assert HTTP_USER_AGENT.startswith("curl/")
     assert any(
-        (headers or {}).get("User-Agent") == "spa"
+        (headers or {}).get("User-Agent") == HTTP_USER_AGENT
         for _method, _url, headers, _dest in http.calls
     )
 
@@ -1417,7 +1540,7 @@ def test_search_asks_fetcher_for_latest_ga_beta_and_daily(tmp_path, monkeypatch)
     ga = search_software(software, product="splunk", version="latest", http=http)
     assert ga["version"] == "10.6.2.5"
     assert ga["build"] == "b07ce3b48d58"
-    assert "download.splunk.com" in ga["url"]
+    assert "url" not in ga
     assert all("fetch_build" not in url for _method, url, *_rest in http.calls)
     beta = search_software(software, product="splunk", channel="beta", http=http)
     assert beta["filename"] == beta_name
@@ -1551,6 +1674,192 @@ def test_daily_search_maps_series_to_fetcher_branch(tmp_path, monkeypatch):
         assert "version" not in query
 
 
+def test_daily_download_pin_omits_version_on_fetcher_lookup(tmp_path, monkeypatch):
+    """Daily --version and --build send sha only; the fetcher 404s when version= is AND-ed."""
+    from spa.software import _fetch_build_query, download_software, package_filename
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    software = tmp_path / "Software"
+    software.mkdir()
+    filename = package_filename(
+        "splunk", "10.4.7", "b44d456358bf", "amd64", channel="daily"
+    )
+    artifact = "https://artifact.example.invalid/%s" % filename
+    lookup = "%s/fetch_build?%s" % (
+        _FETCHER_FAKE,
+        _fetch_build_query("splunk", "daily", "amd64", "10.4.7", "b44d456358bf"),
+    )
+    http = FakeHttp(
+        {
+            lookup: {"status": 200, "body": artifact.encode()},
+            ("GET", artifact): {"status": 200, "body": b"daily-pin"},
+        }
+    )
+    data = download_software(
+        software,
+        product="splunk",
+        architecture="amd64",
+        version="10.4.7",
+        build="b44d456358bf",
+        channel="daily",
+        http=http,
+    )
+    queries = _fetcher_queries(http)
+    assert len(queries) == 1
+    assert queries[0].get("sha") == ["b44d456358bf"]
+    assert queries[0].get("unreleased") == ["on"]
+    assert "version" not in queries[0]
+    dest = software / "prerelease" / filename
+    assert dest.is_file()
+    assert dest.read_bytes() == b"daily-pin"
+    assert data["items"][0]["filename"] == filename
+
+
+def test_download_archive_picks_ga_cdn_or_daily(tmp_path, monkeypatch):
+    """ARCHIVE: catalog or CDN HEAD → public GET; otherwise daily fetcher. No --channel."""
+    from spa.software import (
+        FETCHER_NO_BUILD,
+        SoftwareError,
+        _fetch_build_query,
+        download_software,
+        ga_download_url,
+        package_filename,
+    )
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(_CATALOG, encoding="utf-8")
+    cdn = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    catalog_http = FakeHttp({("GET", cdn): {"status": 200, "body": b"from-catalog"}})
+    catalog = download_software(software, archive=_GA_ENTERPRISE, http=catalog_http)
+    assert (software / _GA_ENTERPRISE).read_bytes() == b"from-catalog"
+    assert catalog["items"][0]["channel"] == "ga"
+    assert catalog["items"][0]["product"] == "splunk"
+    assert all("fetch_build" not in url for _method, url, *_rest in catalog_http.calls)
+    assert ("HEAD", cdn) not in [(call[0], call[1]) for call in catalog_http.calls]
+
+    daily_name = package_filename(
+        "splunk", "10.4.7", "b44d456358bf", "amd64", channel="daily"
+    )
+    daily_cdn = ga_download_url("splunk", "10.4.7", "b44d456358bf", "amd64")
+    artifact = "https://artifact.example.invalid/%s" % daily_name
+    lookup = "%s/fetch_build?%s" % (
+        _FETCHER_FAKE,
+        _fetch_build_query("splunk", "daily", "amd64", "10.4.7", "b44d456358bf"),
+    )
+    daily_http = FakeHttp(
+        {
+            ("HEAD", daily_cdn): {"status": 404, "body": b""},
+            lookup: {"status": 200, "body": artifact.encode()},
+            ("GET", artifact): {"status": 200, "body": b"from-daily"},
+        }
+    )
+    daily = download_software(software, archive=daily_name, http=daily_http)
+    dest = software / "prerelease" / daily_name
+    assert dest.is_file()
+    assert dest.read_bytes() == b"from-daily"
+    assert daily["items"][0]["channel"] == "daily"
+    queries = _fetcher_queries(daily_http)
+    assert queries[0].get("sha") == ["b44d456358bf"]
+    assert "version" not in queries[0]
+
+    beta_name = "splunkbeta-10.10.0.0-3cb10ea87088-linux-amd64.tgz"
+    beta_lookup = "%s/fetch_build?%s" % (
+        _FETCHER_FAKE,
+        _fetch_build_query("splunk", "beta", "amd64", "10.10.0.0", "3cb10ea87088"),
+    )
+    beta_artifact = "https://artifact.example.invalid/%s" % beta_name
+    beta_http = FakeHttp(
+        {
+            beta_lookup: {"status": 200, "body": beta_artifact.encode()},
+            ("GET", beta_artifact): {"status": 200, "body": b"from-beta"},
+        }
+    )
+    beta = download_software(software, archive=beta_name, http=beta_http)
+    assert (software / "prerelease" / beta_name).read_bytes() == b"from-beta"
+    assert beta["items"][0]["channel"] == "beta"
+    assert all(
+        "download.splunk.com" not in url for _method, url, *_rest in beta_http.calls
+    )
+
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+    missing = tmp_path / "bare"
+    missing.mkdir()
+    with pytest.raises(SoftwareError) as caught:
+        download_software(
+            missing,
+            archive=daily_name,
+            http=FakeHttp({("HEAD", daily_cdn): {"status": 404, "body": b""}}),
+        )
+    assert "SPA_FETCHER_URL" in str(caught.value)
+    assert FETCHER_NO_BUILD not in str(caught.value)
+
+
+def test_software_download_archive_command(tmp_path, monkeypatch):
+    """download ARCHIVE --yes uses the search basename; spa picks public GA."""
+    from spa.software import ga_download_url
+
+    _dest, software, env = _software_env(tmp_path, _CATALOG)
+    url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    monkeypatch.setattr(
+        "spa.software._UrllibHttp",
+        lambda: FakeHttp({("GET", url): {"status": 200, "body": b"cli-archive"}}),
+    )
+    result = run_spa_inprocess(
+        [
+            "--agent",
+            "software",
+            "download",
+            _GA_ENTERPRISE,
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    body = json.loads(result.stdout)
+    assert body["ok"] is True
+    assert body["data"]["items"][0]["filename"] == _GA_ENTERPRISE
+    assert (software / _GA_ENTERPRISE).read_bytes() == b"cli-archive"
+
+    rejected = run_spa(
+        [
+            "--agent",
+            "software",
+            "download",
+            "not-a-tarball.tgz",
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert rejected.returncode == 2, rejected.stdout
+    error = json.loads(rejected.stdout)
+    assert error["ok"] is False
+    assert "ARCHIVE" in error["error"]
+    assert "spa software search" in error["error"]
+
+    conflict = run_spa(
+        [
+            "--agent",
+            "software",
+            "download",
+            _GA_ENTERPRISE,
+            "--version",
+            "10.6.2.5",
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert conflict.returncode == 2, conflict.stdout
+    assert "--version" in json.loads(conflict.stdout)["error"]
+
+
 def test_public_download_fixtures_parse():
     """Captured splunk.com fixtures parse data-filename linux tgz rows."""
     from spa.software import parse_ga_download_html
@@ -1594,7 +1903,7 @@ def test_search_version_prefix_lists_public_ga(tmp_path, monkeypatch):
     assert "version" not in defaulted
     for row in defaulted["items"]:
         assert row["build"]
-        assert row["url"].startswith("https://download.splunk.com/")
+        assert "url" not in row
         assert row["source"] == "splunk.com"
         assert row["channel"] == "ga"
     catalog_before = list(software.iterdir())
@@ -1605,8 +1914,11 @@ def test_search_version_prefix_lists_public_ga(tmp_path, monkeypatch):
     assert _PUBLIC_ENTERPRISE in called
     assert _PUBLIC_PREVIOUS in called
     assert not any(url.endswith(".tgz") for url in called)
+    from spa.software import HTTP_USER_AGENT
+
+    assert HTTP_USER_AGENT.startswith("curl/")
     assert any(
-        (headers or {}).get("User-Agent") == "spa"
+        (headers or {}).get("User-Agent") == HTTP_USER_AGENT
         for _method, _url, headers, _dest in http.calls
     )
 
@@ -1824,7 +2136,7 @@ def test_search_remote_rows_include_on_disk_status(tmp_path):
 
 def test_search_version_latest_compares_catalog_remote_and_disk(tmp_path):
     """GA --version latest returns catalog, remote, and disk sources; omits empty ones."""
-    from spa.software import search_software
+    from spa.software import format_software_search_text, search_software
 
     catalog_build = "abcdef012345"
     disk_name = "splunk-10.6.1.1-cccccccc0001-linux-amd64.tgz"
@@ -1850,6 +2162,11 @@ def test_search_version_latest_compares_catalog_remote_and_disk(tmp_path):
     assert by_source["disk"]["version"] == "10.6.1.1"
     assert by_source["disk"]["filename"] == disk_name
     assert [row["source"] for row in data["items"]] == ["catalog", "remote", "disk"]
+    text = format_software_search_text(data)
+    assert "catalog" in text
+    assert "remote" in text
+    assert "disk" in text
+    assert "download.splunk.com" not in text
 
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -2062,8 +2379,8 @@ def test_auth_check_never_prints_the_value(monkeypatch):
     assert "fetcher.example.invalid" not in text
 
 
-def test_search_prints_cdn_for_ga_and_basename_for_nonga(tmp_path, monkeypatch):
-    """search prints the public CDN URL for GA and only the basename for fetcher non-GA."""
+def test_search_prints_filename_not_cdn(tmp_path, monkeypatch):
+    """search prints filename, version, and source; it does not print a CDN URL."""
     _dest, software, env = _software_env(tmp_path, _CATALOG)
     monkeypatch.setattr("spa.software._UrllibHttp", _public_http)
     ga = run_spa_inprocess(
@@ -2084,7 +2401,9 @@ def test_search_prints_cdn_for_ga_and_basename_for_nonga(tmp_path, monkeypatch):
     ga_body = json.loads(ga.stdout)
     assert ga_body["ok"] is True
     assert ga_body["data"]["filename"] == _GA_ENTERPRISE
-    assert "download.splunk.com" in ga_body["data"]["url"]
+    assert "url" not in ga_body["data"]
+    encoded = json.dumps(ga_body)
+    assert "download.splunk.com" not in encoded
     human = run_spa_inprocess(
         [
             "--no-agent",
@@ -2100,7 +2419,11 @@ def test_search_prints_cdn_for_ga_and_basename_for_nonga(tmp_path, monkeypatch):
         extra_env=env,
     )
     assert _GA_ENTERPRISE in human.stdout
-    assert "download.splunk.com" in human.stdout
+    assert "10.6.2.5" in human.stdout
+    assert "splunk.com" in human.stdout
+    assert "download.splunk.com" not in human.stdout
+    assert "http://" not in human.stdout.lower()
+    assert "https://" not in human.stdout.lower()
 
     monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
     env = dict(env)

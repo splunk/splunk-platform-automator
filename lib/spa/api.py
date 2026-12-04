@@ -415,6 +415,7 @@ class SpaSession(Protocol):
         product: Optional[str] = None,
         channel: Optional[str] = None,
         source: Optional[str] = None,
+        archive: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult: ...
@@ -428,6 +429,7 @@ class SpaSession(Protocol):
         product: Optional[str] = None,
         channel: Optional[str] = None,
         source: Optional[str] = None,
+        archive: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult: ...
@@ -2783,12 +2785,15 @@ class LocalSpaSession:
         product: Optional[str] = None,
         channel: Optional[str] = None,
         source: Optional[str] = None,
+        archive: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult:
         from spa import software as software_mod
 
         details = [software_mod.REGISTER_YES_HELP]
+        if archive:
+            details.insert(0, "archive: %s" % software_mod.archive_basename(archive))
         if version:
             details.insert(0, "version: %s" % version)
         if build:
@@ -2819,6 +2824,7 @@ class LocalSpaSession:
                 spa_home=Path(self.paths.spa_home),
                 channel=channel,
                 source=source,
+                archive=archive,
             )
         except software_mod.SoftwareError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
@@ -2836,6 +2842,7 @@ class LocalSpaSession:
         product: Optional[str] = None,
         channel: Optional[str] = None,
         source: Optional[str] = None,
+        archive: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult:
@@ -2864,6 +2871,7 @@ class LocalSpaSession:
                 product=product,
                 channel=channel,
                 source=source,
+                archive=archive,
             )
         except software_mod.SoftwareError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)

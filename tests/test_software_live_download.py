@@ -482,7 +482,7 @@ def test_03_controller_download_beta_amd64_enterprise(live_scratch):
 
 
 def test_04_controller_register_source_splunk_com_uf(live_scratch):
-    """--source splunk.com pins GA UF without login; search prints the public CDN URL."""
+    """--source splunk.com pins GA UF without login; search lists filename without a CDN URL."""
     _require_fetcher()
     software = live_scratch / "controller"
     software.mkdir(parents=True, exist_ok=True)
@@ -554,7 +554,8 @@ def test_04_controller_register_source_splunk_com_uf(live_scratch):
     match = _GA_NAME.match(filename)
     assert match is not None, filename
     assert match.group(1) == "splunkforwarder"
-    assert "download.splunk.com" in str(payload.get("url") or "")
+    assert "url" not in payload
+    assert "download.splunk.com" not in json.dumps(payload)
     assert _fetcher_host() not in json.dumps(payload)
 
 
