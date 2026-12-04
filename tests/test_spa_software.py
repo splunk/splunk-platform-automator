@@ -3086,7 +3086,12 @@ def test_run_upgrade_splunk_resolves_guest_urls_and_cleans_up(tmp_path, monkeypa
     captured = yaml.safe_load(capture.read_text(encoding="utf-8"))
     assert captured["spa_software_prerelease_urls"]["splunk"] == artifact
     assert not (paths.spa_env_dir / RUN_EXTRA_VARS_NAME).exists()
-    blob = json.dumps(result.data or {})
+    data = result.data or {}
+    blob = json.dumps(data)
+    log_path = data.get("log")
+    assert log_path, "envelope should carry the run log path"
+    assert Path(log_path).is_file(), "run log file must exist"
+    blob += Path(log_path).read_text(encoding="utf-8")
     assert artifact not in blob
     assert _FETCHER_FAKE not in blob
     assert "artifact.example.invalid" not in blob

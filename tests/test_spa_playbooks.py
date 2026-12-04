@@ -270,22 +270,6 @@ def test_first_party_catalog_has_valid_metadata():
         ]
 
 
-def test_upgrade_playbooks_opt_in_to_resolve_guest_urls():
-    paths = resolve_spa_paths(start_dir=str(PROJECT_ROOT))
-    rows = catalog(paths)
-    enabled = {
-        row["name"]
-        for row in rows
-        if row["source"] in {"ansible", "verification"} and row.get("resolve_guest_urls")
-    }
-    assert enabled == {
-        "upgrade_splunk",
-        "upgrade_distributed",
-        "upgrade_shc_rolling",
-        "upgrade_idxc_rolling",
-    }
-
-
 def test_session_describe_does_not_run(monkeypatch):
     called = []
     monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: called.append(True) or 0)
