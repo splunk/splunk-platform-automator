@@ -1392,7 +1392,7 @@ spa --agent software list
 
 ## `software register`
 
-Record a linux tarball identity for install. ARCHIVE is a basename from spa software search; spa infers version, build, channel, and architecture and pins them in config (in-window GA also upserts the catalog). Omit ARCHIVE for --version/--build. --version latest sets splunk_version to latest and unsets splunk_build. --yes confirms and accepts the Splunk General Terms.
+Record a linux tarball identity for install. ARCHIVE is a basename from spa software search; spa infers version, build, channel, and architecture. GA pins version and unsets splunk_build and splunk_channel (architecture and channel only when those flags are set; in-window GA also upserts the catalog). Omit ARCHIVE for --version/--build. --version latest sets splunk_version to latest and unsets splunk_build. --yes confirms and accepts the Splunk General Terms.
 
 Requires confirmation: yes (`--yes`).
 
@@ -1407,7 +1407,7 @@ Requires confirmation: yes (`--yes`).
 
 | Argument | Required | Description |
 | --- | --- | --- |
-| `ARCHIVE` | no | Linux tarball basename from spa software search; spa pins version, build, channel, and architecture for install |
+| `ARCHIVE` | no | Linux tarball basename from spa software search; GA pins version and unsets splunk_build and splunk_channel; beta/daily also pin build, architecture, and channel |
 
 Example:
 

@@ -2884,6 +2884,7 @@ class LocalSpaSession:
                 config_path=config_path if config_path and config_path.is_file() else None,
                 spa_home=Path(self.paths.spa_home),
                 channel=channel,
+                architecture=architecture,
                 source=source,
                 archive=archive,
             )

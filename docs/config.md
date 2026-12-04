@@ -391,7 +391,7 @@ splunk_defaults:
 
 `splunk_defaults.splunk_build`
 
-Pin a twelve-character build id with a dotted splunk_version when the version is older GA outside the catalog window. Omit the key for in-window GA so spa resolves the build from the catalog or a matching tarball on disk.
+Pin a twelve-character build id with a dotted splunk_version for beta or daily. Omit the key for GA so spa resolves the build from the catalog or a matching tarball on disk. spa software register of a GA version unsets this key.
 
 ```yaml
 splunk_defaults:

@@ -3090,8 +3090,10 @@ def _run(argv: Sequence[str]) -> int:
         help="Record a linux tarball identity for install",
         description=(
             "Record a linux tarball identity for install. ARCHIVE is a basename from "
-            "spa software search; spa infers version, build, channel, and architecture "
-            "and pins them in splunk_config.yml (in-window GA also upserts the catalog). "
+            "spa software search; spa infers version, build, channel, and architecture. "
+            "GA pins version and unsets splunk_build and splunk_channel "
+            "(architecture and channel only when those flags are set; "
+            "in-window GA also upserts the catalog). "
             "Omit ARCHIVE to pass --version and --build. --version latest sets "
             "splunk_version to latest and unsets splunk_build. --yes confirms "
             "this mutation and accepts the Splunk General Terms "
@@ -3105,8 +3107,9 @@ def _run(argv: Sequence[str]) -> int:
         nargs="?",
         metavar="ARCHIVE",
         help=(
-            "Linux tarball basename from spa software search; spa pins version, "
-            "build, channel, and architecture for install"
+            "Linux tarball basename from spa software search; GA pins version "
+            "and unsets splunk_build and splunk_channel; beta/daily also pin "
+            "build, architecture, and channel"
         ),
     )
     p_software_register.add_argument(

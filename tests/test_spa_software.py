@@ -209,6 +209,7 @@ def _register_config(
     channel="ga",
     host_download=False,
     host_version=None,
+    architecture="amd64",
 ):
     if provider == "aws":
         provider_yaml = "terraform:\n  aws:\n    region: eu-central-1\n"
@@ -223,6 +224,8 @@ def _register_config(
             % host_version
         )
     build_line = "  splunk_build: %s\n" % build if build else ""
+    arch_line = "  splunk_architecture: %s\n" % architecture if architecture else ""
+    channel_line = "  splunk_channel: %s\n" % channel if channel else ""
     return (
         "plugin: splunk-platform-automator\n"
         "schema_version: 1\n"
@@ -231,8 +234,8 @@ def _register_config(
         '  splunk_admin_password: "x"\n'
         "  splunk_version: %s\n"
         "%s"
-        "  splunk_architecture: amd64\n"
-        "  splunk_channel: %s\n"
+        "%s"
+        "%s"
         "  splunk_download:\n"
         "    splunk: %s\n"
         "    splunkforwarder: false\n"
@@ -242,7 +245,8 @@ def _register_config(
             provider_yaml,
             version,
             build_line,
-            channel,
+            arch_line,
+            channel_line,
             "true" if host_download else "false",
             host,
         )
@@ -250,8 +254,14 @@ def _register_config(
 
 
 def test_software_register_in_window_upserts_catalog(tmp_path):
-    """In-window GA (empty catalog counts as in-window) upserts version+build only."""
-    _dest, software, env = _software_env(tmp_path)
+    """In-window GA upserts catalog version+build and unsets existing splunk_build."""
+    import yaml
+
+    dest, software, env = _software_env(tmp_path)
+    (dest / "config" / "splunk_config.yml").write_text(
+        _register_config(version="9.4.0", build="aaaaaaaaaaaa"),
+        encoding="utf-8",
+    )
     missing = run_spa(
         [
             "--agent",
@@ -318,14 +328,31 @@ def test_software_register_in_window_upserts_catalog(tmp_path):
     assert "filename" not in catalog
     assert "http" not in catalog
     assert "url" not in catalog
-    config = (_dest / "config" / "splunk_config.yml").read_text(encoding="utf-8")
-    assert "splunk_build" not in config
+    loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
+    defaults = loaded["splunk_defaults"]
+    assert "splunk_build" not in defaults
+    assert "splunk_channel" not in defaults
+    assert defaults["splunk_version"] == "9.4.0"
+    assert "splunk_defaults.splunk_build" in (data.get("unset") or [])
+    assert "splunk_defaults.splunk_channel" in (data.get("unset") or [])
+    assert "splunk_defaults.splunk_build" not in (data.get("pinned") or [])
     assert _TERMS_URL not in result.stdout
 
 
-def test_software_register_older_ga_pins_config(tmp_path):
-    """Older than latest major-1 pins splunk_version+splunk_build and skips the catalog."""
+def test_software_register_older_ga_pins_config(tmp_path, monkeypatch):
+    """Older than latest major-1 pins splunk_version, unsets splunk_build, skips catalog."""
+    import yaml
+
     dest, software, env = _software_env(tmp_path, _CATALOG)
+    (dest / "config" / "splunk_config.yml").write_text(
+        _register_config(
+            version="10.6.2.5",
+            build="b07ce3b48d58",
+            architecture="",
+            channel="daily",
+        ),
+        encoding="utf-8",
+    )
     result = run_spa(
         [
             "--agent",
@@ -352,18 +379,65 @@ def test_software_register_older_ga_pins_config(tmp_path):
     assert "8.2.11" not in catalog
     assert "abcdef012345" not in catalog
     assert "10.6.2.5" in catalog
-    config = (dest / "config" / "splunk_config.yml").read_text(encoding="utf-8")
-    assert "splunk_version: 8.2.11" in config
-    assert "splunk_build: abcdef012345" in config
+    loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
+    defaults = loaded["splunk_defaults"]
+    assert defaults["splunk_version"] == "8.2.11"
+    assert "splunk_build" not in defaults
+    assert "splunk_architecture" not in defaults
+    assert "splunk_channel" not in defaults
+    assert data["pinned"] == ["splunk_defaults.splunk_version"]
+    assert "splunk_defaults.splunk_build" in (data.get("unset") or [])
+    assert "splunk_defaults.splunk_channel" in (data.get("unset") or [])
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    extra_env = dict(env)
+    extra_env["SPA_FETCHER_URL"] = _FETCHER_FAKE
+    extras = run_spa_inprocess(
+        [
+            "--agent",
+            "software",
+            "register",
+            "--version",
+            "8.2.11",
+            "--build",
+            "abcdef012345",
+            "--architecture",
+            "arm64",
+            "--channel",
+            "ga",
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=extra_env,
+    )
+    assert extras.returncode == 0, extras.stderr
+    extra_data = json.loads(extras.stdout)["data"]
+    loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
+    defaults = loaded["splunk_defaults"]
+    assert defaults["splunk_architecture"] == "arm64"
+    assert defaults["splunk_channel"] == "ga"
+    assert "splunk_defaults.splunk_architecture" in extra_data["pinned"]
+    assert "splunk_defaults.splunk_channel" in extra_data["pinned"]
+    assert _FETCHER_FAKE not in extras.stdout + extras.stderr
 
 
 def test_software_register_archive_pins_install_identity(tmp_path, monkeypatch):
-    """ARCHIVE infers version, build, channel, and architecture so deploy can install it."""
+    """ARCHIVE GA pins version only; beta/daily also pin channel, architecture, and build."""
     import yaml
 
     from spa.software import ga_download_url, register_software
 
     dest, software, env = _software_env(tmp_path, _CATALOG)
+    (dest / "config" / "splunk_config.yml").write_text(
+        _register_config(
+            version="9.4.0",
+            build="aaaaaaaaaaaa",
+            architecture="",
+            channel="",
+        ),
+        encoding="utf-8",
+    )
     data = register_software(
         software,
         archive=_GA_ENTERPRISE,
@@ -381,9 +455,12 @@ def test_software_register_archive_pins_install_identity(tmp_path, monkeypatch):
     loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
     defaults = loaded["splunk_defaults"]
     assert defaults["splunk_version"] == "10.6.2.5"
-    assert defaults["splunk_build"] == "b07ce3b48d58"
-    assert defaults["splunk_architecture"] == "amd64"
-    assert defaults.get("splunk_channel", "ga") == "ga"
+    assert "splunk_build" not in defaults
+    assert "splunk_architecture" not in defaults
+    assert "splunk_channel" not in defaults
+    assert data["pinned"] == ["splunk_defaults.splunk_version"]
+    assert "splunk_defaults.splunk_build" not in (data.get("pinned") or [])
+    assert "splunk_defaults.splunk_build" in (data.get("unset") or [])
 
     daily_name = "splunk-10.4.7-b44d456358bf-linux-amd64.tgz"
     daily_cdn = ga_download_url("splunk", "10.4.7", "b44d456358bf", "amd64")
@@ -403,6 +480,20 @@ def test_software_register_archive_pins_install_identity(tmp_path, monkeypatch):
     assert defaults["splunk_build"] == "b44d456358bf"
     catalog = (software / "splunk-software.yml").read_text(encoding="utf-8")
     assert "10.4.7" not in catalog
+
+    ga_after_daily = register_software(
+        software,
+        archive=_GA_ENTERPRISE,
+        config_path=dest / "config" / "splunk_config.yml",
+        spa_home=PROJECT_ROOT,
+        http=FakeHttp({}),
+    )
+    loaded = yaml.safe_load((dest / "config" / "splunk_config.yml").read_text(encoding="utf-8"))
+    defaults = loaded["splunk_defaults"]
+    assert defaults["splunk_version"] == "10.6.2.5"
+    assert "splunk_channel" not in defaults
+    assert "splunk_build" not in defaults
+    assert "splunk_defaults.splunk_channel" in (ga_after_daily.get("unset") or [])
 
     beta_name = "splunkbeta-10.10.0.0-3cb10ea87088-linux-arm64.tgz"
     beta = register_software(
@@ -635,17 +726,17 @@ def test_software_register_latest_rejects_build():
 
 
 @pytest.mark.parametrize(
-    "provider,version,build,expect_hint",
+    "provider,version,build,channel,expect_hint",
     [
-        ("aws", "latest", None, False),
-        ("ccm", "latest", None, False),
-        ("aws", "8.2.11", "abcdef012345", True),
+        ("aws", "latest", None, None, False),
+        ("ccm", "latest", None, None, False),
+        ("aws", "8.2.11", "abcdef012345", "beta", True),
     ],
 )
 def test_software_register_download_hint(
-    tmp_path, monkeypatch, provider, version, build, expect_hint
+    tmp_path, monkeypatch, provider, version, build, channel, expect_hint
 ):
-    """AWS beta pin + host download hints to disable download; latest without --channel resets to GA; CCM with fetcher does not hint."""
+    """AWS beta pin + host download hints to disable download; GA without --channel resets channel; CCM with fetcher does not hint."""
     from spa.software import disable_host_download_hint, install_unavailable
 
     _block_network(monkeypatch)
@@ -655,12 +746,14 @@ def test_software_register_download_hint(
         encoding="utf-8",
     )
     env = dict(env)
-    if provider == "ccm":
+    if provider == "ccm" or channel:
         monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
         env["SPA_FETCHER_URL"] = _FETCHER_FAKE
     argv = ["--agent", "software", "register", "--version", version]
     if build:
         argv.extend(["--build", build])
+    if channel:
+        argv.extend(["--channel", channel])
     argv.extend(["--software-dir", str(software), "--yes"])
     result = run_spa_inprocess(argv, extra_env=env)
     assert result.returncode == 0, result.stderr

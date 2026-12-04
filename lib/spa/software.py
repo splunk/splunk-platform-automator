@@ -1689,6 +1689,66 @@ def _register_latest(
     return data
 
 
+def _pin_ga_config(
+    config_path: Optional[Path],
+    spa_home: Optional[Path],
+    *,
+    version: Optional[str] = None,
+    architecture: Optional[str] = None,
+    channel: Optional[str] = None,
+    missing: str = "",
+) -> Dict[str, List[str]]:
+    """Pin GA identity in config. Unsets splunk_build and splunk_channel unless pinned."""
+    path = Path(config_path) if config_path is not None else None
+    if path is None or not path.is_file():
+        if missing:
+            raise SoftwareError(missing)
+        return {"pinned": [], "unset": []}
+    authored = _authored_defaults(path)
+    unset_build = "splunk_build" in authored
+    pin_channel = bool((channel or "").strip())
+    unset_channel = (not pin_channel) and "splunk_channel" in authored
+    pins: Dict[str, str] = {}
+    if version:
+        pins["splunk_version"] = version
+    if architecture:
+        pins["splunk_architecture"] = architecture
+    if pin_channel:
+        pins["splunk_channel"] = channel.strip()
+    if not pins and not unset_build and not unset_channel:
+        return {"pinned": [], "unset": []}
+    if spa_home is None:
+        raise SoftwareError("GA register needs SPA_HOME")
+    from spa.config_edit import ConfigEditError, config_mutate
+
+    def mutate(document: Dict[str, Any], warnings: List[str]) -> None:
+        defaults = document.get("splunk_defaults")
+        if not isinstance(defaults, dict):
+            raise ConfigEditError("splunk_defaults must be a mapping")
+        defaults.pop("splunk_build", None)
+        if not pin_channel:
+            defaults.pop("splunk_channel", None)
+        defaults.update(pins)
+
+    try:
+        edited = config_mutate(
+            path, Path(spa_home), mutate, validate=True, command="software register"
+        )
+    except ConfigEditError as exc:
+        raise SoftwareError(str(exc)) from exc
+    if not edited.get("ready", True):
+        raise SoftwareError("spa software register was not applied")
+    result: Dict[str, List[str]] = {
+        "pinned": ["splunk_defaults.%s" % key for key in pins],
+        "unset": [],
+    }
+    if unset_build:
+        result["unset"].append("splunk_defaults.splunk_build")
+    if unset_channel:
+        result["unset"].append("splunk_defaults.splunk_channel")
+    return result
+
+
 def _register_archive(
     software_dir: Path,
     archive: str,
@@ -1723,6 +1783,29 @@ def _register_archive(
         )
         write_catalog(software_dir, catalog)
         catalog_written = True
+    if channel == "ga":
+        edit = _pin_ga_config(
+            config_path,
+            spa_home,
+            version=version,
+            missing="ARCHIVE pin needs a splunk_config.yml environment. %s" % REGISTER_HINT,
+        )
+        data: Dict[str, Any] = {
+            "destination": "catalog" if catalog_written else "config",
+            "version": version,
+            "build": build,
+            "architecture": arch,
+            "channel": channel,
+            "pinned": edit["pinned"],
+        }
+        if edit["unset"]:
+            data["unset"] = edit["unset"]
+        if catalog_written:
+            data["catalog"] = True
+            data["software_dir"] = str(software_dir)
+        if config_path is not None:
+            _register_download_notes(data, Path(config_path))
+        return data
     if config_path is None or not Path(config_path).is_file():
         raise SoftwareError(
             "ARCHIVE pin needs a splunk_config.yml environment. %s" % REGISTER_HINT
@@ -1749,7 +1832,7 @@ def _register_archive(
         )
     except ConfigEditError as exc:
         raise SoftwareError(str(exc)) from exc
-    data: Dict[str, Any] = {
+    data = {
         "destination": "catalog" if catalog_written else "config",
         "version": version,
         "build": build,
@@ -1777,15 +1860,20 @@ def register_software(
     config_path: Optional[Path] = None,
     spa_home: Optional[Path] = None,
     channel: Optional[str] = None,
+    architecture: Optional[str] = None,
     source: Optional[str] = None,
     archive: Optional[str] = None,
     http: Any = None,
 ) -> Dict[str, Any]:
-    """In-window GA → catalog upsert. Older GA → pin splunk_version+splunk_build.
+    """In-window GA → catalog upsert. Older GA → pin splunk_version.
 
+    GA register never writes splunk_build and unsets it when present.
+    GA unsets splunk_channel unless --channel is set (effective channel is GA).
+    GA does not write default architecture or channel unless those flags are set.
     --version latest sets splunk_version and unsets splunk_build in one edit.
     --channel sets splunk_channel, including with --version latest.
-    ARCHIVE infers version, build, channel, and architecture and pins them for install.
+    ARCHIVE infers version, build, channel, and architecture. GA pins version;
+    beta/daily also pin build, architecture, and channel.
     """
     if archive:
         return _register_archive(
@@ -1862,40 +1950,45 @@ def register_software(
         catalog["versions"] = rows
         catalog["updated"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
         write_catalog(root, catalog)
-        return {
+        data = {
             "destination": "catalog",
             "version": version,
             "build": build,
             "software_dir": str(root),
         }
-    if config_path is None or not Path(config_path).is_file():
-        raise SoftwareError(
-            "Older GA pin needs a splunk_config.yml environment. %s" % REGISTER_HINT
+        edit = _pin_ga_config(
+            config_path,
+            spa_home,
+            architecture=(architecture or "").strip() or None,
+            channel=(channel or "").strip() or None,
         )
-    if spa_home is None:
-        raise SoftwareError("Older GA pin needs SPA_HOME")
-    from spa.config_edit import ConfigEditError, config_merge
-
-    fragment = "splunk_defaults:\n  splunk_version: %s\n  splunk_build: %s\n" % (
-        version,
-        build,
+        if edit["pinned"]:
+            data["pinned"] = edit["pinned"]
+        if edit["unset"]:
+            data["unset"] = edit["unset"]
+        return data
+    edit = _pin_ga_config(
+        config_path,
+        spa_home,
+        version=version,
+        architecture=(architecture or "").strip() or None,
+        channel=(channel or "").strip() or None,
+        missing="Older GA pin needs a splunk_config.yml environment. %s" % REGISTER_HINT,
     )
-    try:
-        config_merge(
-            Path(config_path),
-            Path(spa_home),
-            "-",
-            stdin_text=fragment,
-            validate=True,
-        )
-    except ConfigEditError as exc:
-        raise SoftwareError(str(exc)) from exc
     data = {
         "destination": "config",
         "version": version,
         "build": build,
-        "pinned": ["splunk_defaults.splunk_version", "splunk_defaults.splunk_build"],
+        "pinned": edit["pinned"],
     }
+    arch = (architecture or "").strip()
+    ch = (channel or "").strip()
+    if arch:
+        data["architecture"] = arch
+    if ch:
+        data["channel"] = ch
+    if edit["unset"]:
+        data["unset"] = edit["unset"]
     if config_path is not None:
         _register_download_notes(data, Path(config_path))
     return data
@@ -1906,23 +1999,34 @@ def format_software_register_text(data: Any) -> str:
         return str(data) + "\n"
     version = data.get("version")
     build = data.get("build")
-    if data.get("pinned") and data.get("catalog") and version and version != "latest":
+    pinned = [str(item) for item in (data.get("pinned") or [])]
+    unset = set(str(item) for item in (data.get("unset") or []))
+    unset_build = "splunk_defaults.splunk_build" in unset
+    pin_build = "splunk_defaults.splunk_build" in pinned
+    unset_names = []
+    if unset_build:
+        unset_names.append("splunk_build")
+    if "splunk_defaults.splunk_channel" in unset:
+        unset_names.append("splunk_channel")
+    extra = " (unsets %s)" % " and ".join(unset_names) if unset_names else ""
+    pin_parts = []
+    if "splunk_defaults.splunk_channel" in pinned:
+        pin_parts.append("splunk_channel=%s" % data.get("channel"))
+    if "splunk_defaults.splunk_version" in pinned:
+        pin_parts.append("splunk_version=%s" % version)
+    if pin_build:
+        pin_parts.append("splunk_build=%s" % build)
+    if "splunk_defaults.splunk_architecture" in pinned:
+        pin_parts.append("splunk_architecture=%s" % data.get("architecture"))
+    pins = " ".join(pin_parts)
+    if pinned and data.get("catalog") and version and version != "latest":
         return (
             "Registered %s build %s in the software catalog and pinned "
-            "splunk_channel=%s splunk_version=%s splunk_build=%s "
-            "splunk_architecture=%s in splunk_config.yml.\n"
-            % (
-                version,
-                build,
-                data.get("channel"),
-                version,
-                build,
-                data.get("architecture"),
-            )
+            "%s in splunk_config.yml%s.\n"
+            % (version, build, pins, extra)
         )
     if data.get("destination") == "config":
         if version == "latest":
-            unset = set(str(item) for item in (data.get("unset") or []))
             if "splunk_defaults.splunk_channel" in unset:
                 lines = [
                     "Set splunk_version=latest in splunk_config.yml (unsets splunk_build and resets splunk_channel to default GA)."
@@ -1939,17 +2043,14 @@ def format_software_register_text(data: Any) -> str:
                     % ", ".join(str(item) for item in overlays)
                 )
             return "\n".join(lines) + "\n"
-        channel = data.get("channel")
-        if channel and not version:
-            return "Pinned splunk_channel=%s in splunk_config.yml.\n" % channel
-        if channel:
-            return (
-                "Pinned splunk_channel=%s splunk_version=%s splunk_build=%s in splunk_config.yml.\n"
-                % (channel, version, build)
-            )
-        return "Pinned splunk_version=%s splunk_build=%s in splunk_config.yml.\n" % (
+        if pins:
+            return "Pinned %s in splunk_config.yml%s.\n" % (pins, extra)
+        return "Pinned splunk_version=%s in splunk_config.yml%s.\n" % (version, extra)
+    if extra:
+        return "Registered %s build %s in the software catalog%s.\n" % (
             version,
             build,
+            extra,
         )
     return "Registered %s build %s in the software catalog.\n" % (version, build)
 
