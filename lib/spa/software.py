@@ -1639,8 +1639,10 @@ def _register_latest(
 
     path = Path(config_path)
     home = Path(spa_home)
-    unset_build = "splunk_build" in _authored_defaults(path)
     ch = (channel or "").strip()
+    authored = _authored_defaults(path)
+    unset_build = "splunk_build" in authored
+    unset_channel = ch not in CHANNELS and "splunk_channel" in authored
 
     def mutate(document: Dict[str, Any], warnings: List[str]) -> None:
         defaults = document.get("splunk_defaults")
@@ -1650,6 +1652,8 @@ def _register_latest(
         defaults["splunk_version"] = "latest"
         if ch in CHANNELS:
             defaults["splunk_channel"] = ch
+        else:
+            defaults.pop("splunk_channel", None)
 
     try:
         edited = config_mutate(path, home, mutate, validate=True, command="software register")
@@ -1664,8 +1668,13 @@ def _register_latest(
     }
     if ch in CHANNELS:
         data["pinned"].append("splunk_defaults.splunk_channel")
+    unset = []
     if unset_build:
-        data["unset"] = ["splunk_defaults.splunk_build"]
+        unset.append("splunk_defaults.splunk_build")
+    if unset_channel:
+        unset.append("splunk_defaults.splunk_channel")
+    if unset:
+        data["unset"] = unset
     try:
         config = load_config_mapping(path)
     except Exception:
@@ -1913,7 +1922,13 @@ def format_software_register_text(data: Any) -> str:
         )
     if data.get("destination") == "config":
         if version == "latest":
-            lines = ["Set splunk_version=latest in splunk_config.yml (unsets splunk_build)."]
+            unset = set(str(item) for item in (data.get("unset") or []))
+            if "splunk_defaults.splunk_channel" in unset:
+                lines = [
+                    "Set splunk_version=latest in splunk_config.yml (unsets splunk_build and resets splunk_channel to default GA)."
+                ]
+            else:
+                lines = ["Set splunk_version=latest in splunk_config.yml (unsets splunk_build)."]
             channel = data.get("channel")
             if channel:
                 lines.append("Effective channel: %s." % channel)

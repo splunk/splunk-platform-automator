@@ -472,7 +472,7 @@ def test_software_register_archive_pins_install_identity(tmp_path, monkeypatch):
 
 
 def test_software_register_latest_sets_version_and_unsets_build(tmp_path, monkeypatch):
-    """register --version latest is a config mutation: set latest, unset build, leave catalog and channel."""
+    """register --version latest resets to GA default: set latest, unset build, and clear channel pin."""
     import yaml
 
     from spa.software import catalog_path
@@ -508,11 +508,14 @@ def test_software_register_latest_sets_version_and_unsets_build(tmp_path, monkey
     defaults = loaded["splunk_defaults"]
     assert defaults["splunk_version"] == "latest"
     assert "splunk_build" not in defaults
-    assert defaults["splunk_channel"] == "beta"
+    assert "splunk_channel" not in defaults
+    assert data["channel"] == "ga"
+    assert "splunk_defaults.splunk_channel" in (data.get("unset") or [])
     assert loaded["splunk_hosts"][0]["splunk_version"] == "9.4.0"
     assert catalog_path(software).read_bytes() == before_catalog
     blob = result.stdout + result.stderr
-    assert "beta" in blob
+    assert '"channel":"ga"' in blob
+    assert '"splunk_channel":"beta"' not in blob
     assert "9.4.0" in blob or "idx1" in blob
     assert _FETCHER_FAKE not in blob
     assert _TERMS_URL not in result.stdout
