@@ -2626,7 +2626,13 @@ def test_validate_latest_upload_note_names_disk_version(tmp_path):
     report = format_validate_text(
         CommandResult(ok=True, data={"config_file": "cfg", "steps": [], "notes": notes})
     )
-    assert _LATEST_UPLOAD_NOTE in report
+    assert "=== Validation complete ===" in report
+    assert _LATEST_UPLOAD_NOTE not in report
+    human = run_spa_inprocess(["--no-agent", "validate"], extra_env=paths.export_env())
+    assert human.returncode == 0, human.stderr
+    assert "=== Validation complete ===" in human.stdout
+    assert _LATEST_UPLOAD_NOTE not in human.stdout
+    assert "Note: %s" % _LATEST_UPLOAD_NOTE in human.stderr
 
 
 def test_deploy_confirm_details_include_install_plan(tmp_path, monkeypatch, capsys):

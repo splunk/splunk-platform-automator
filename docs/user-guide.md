@@ -51,7 +51,7 @@ spa init --example cm_2idxc_sh --provider aws my-lab
 cd ~/Splunk-Platform-Automator/Envs/my-lab
 ```
 
-`spa validate` and `spa deploy` fail if those directories are missing or incomplete. Both report the planned install identity for each required product (version, source, and upload vs host download). Existing hosts keep the installed version; new hosts get that identity. Interactive `spa deploy` shows those lines above `Proceed?`; `--yes` prints them as `Note:` on stderr before the playbook.
+`spa validate` and `spa deploy` fail if those directories are missing or incomplete. Both report the planned install identity for each required product (version, source, and upload vs host download). Existing hosts keep the installed version; new hosts get that identity. `spa validate` prints those lines as `Note:` after `=== Validation complete ===`. Interactive `spa deploy` shows those lines above `Proceed?`; `--yes` prints them as `Note:` on stderr before the playbook.
 
 1. `spa environment set --create-defaults --yes` creates `~/Splunk-Platform-Automator/Software` (not inside `SPA_HOME`). A custom installer directory is `spa environment set --software-dir DIR`.
 2. Download Linux **tgz** installers and put them in Software:
