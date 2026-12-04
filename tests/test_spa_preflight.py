@@ -320,7 +320,7 @@ def test_role_host_without_archive_fails_after_baseconfig(tmp_path):
     assert "latest" in state.reason
     assert "amd64" in state.reason
     assert str(software) in state.reason
-    assert "spa software register --version V --build B --yes" in state.reason
+    assert "spa software download --yes" in state.reason
 
 
 def _touch_archive(software, arch_type="splunk", version="9.3.2", architecture="amd64"):
@@ -333,7 +333,7 @@ def _touch_archive(software, arch_type="splunk", version="9.3.2", architecture="
     return path
 
 
-def test_splunk_download_true_without_identity_names_register(tmp_path):
+def test_splunk_download_true_without_identity_names_refresh(tmp_path):
     software = _baseconfig_software(
         tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")
     )
@@ -347,7 +347,7 @@ splunk_hosts:
 """
     state = check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software))
     assert state.ok is False
-    assert "spa software register --version V --build B --yes" in state.reason
+    assert "spa software refresh --yes" in state.reason
 
 
 def test_host_with_no_roles_does_not_require_an_archive(tmp_path):
@@ -462,7 +462,7 @@ def test_omitted_architecture_globs_amd64(tmp_path, provider_yaml):
     state = check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software))
     assert state.ok is False
     assert "amd64" in state.reason
-    assert "spa software register --version V --build B --yes" in state.reason
+    assert "spa software download --yes" in state.reason
 
 
 def test_config_arm64_globs_arm64(tmp_path):
@@ -480,7 +480,7 @@ splunk_hosts:
     assert state.ok is False
     assert "arm64" in state.reason
     assert "amd64" not in state.reason
-    assert "spa software register --version V --build B --yes" in state.reason
+    assert "spa software download --yes" in state.reason
 
 
 def test_pinned_version_globs_that_version_only(tmp_path):
@@ -670,7 +670,7 @@ def test_deploy_mismatch_appends_missing_guest_archive(tmp_path, monkeypatch):
     assert result.ok is False
     assert "idx1 architecture mismatch: config amd64, host aarch64" in result.error
     assert "arm64" in result.error
-    assert "spa software register --version V --build B --yes" in result.error
+    assert "spa software download --yes" in result.error
     assert not called
 
 
@@ -708,5 +708,5 @@ def test_deploy_match_missing_tarball_does_not_start_ansible(tmp_path, monkeypat
     monkeypatch.setattr("spa.api.apply_paths_env", lambda *a, **k: {})
     result = session.deploy(confirm=True)
     assert result.ok is False
-    assert "spa software register --version V --build B --yes" in result.error
+    assert "spa software download --yes" in result.error
     assert not called

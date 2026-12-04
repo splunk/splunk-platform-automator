@@ -224,6 +224,7 @@ SESSION_API_PARAMETERS = {
         "product",
         "channel",
         "source",
+        "downloaded",
     ),
     "software_refresh": ("software_dir", "confirm", "agent"),
     "software_auth_check": (),

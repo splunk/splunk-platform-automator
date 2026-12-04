@@ -488,9 +488,10 @@ features:
     title: Splunk version
     kind: setting
     when_to_use: >-
-      Which installer to install. latest is the highest version across catalog rows and
-      GA tarballs on disk, not a download from splunk.com. Pin a dotted version such as
-      10.1.0 when several versions are present. Can override per host or per splunk_environments entry.
+      Which installer to install. On upload, latest is the newest matching GA tarball on
+      disk (the catalog is not required). On host download, latest is the newest catalog
+      row. Pin a dotted version such as 10.1.0 when several versions are present. Can
+      override per host or per splunk_environments entry.
     keys: [splunk_defaults.splunk_version, "splunk_hosts[].splunk_version", "splunk_environments[].splunk_version"]
     related: ["setting.dirs", "setting.splunk_download", "setting.splunk_build", "setting.splunk_channel"]
     snippet: |
@@ -516,8 +517,9 @@ features:
     title: Splunk installer channel
     kind: setting
     when_to_use: >-
-      ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL and always
-      upload from Software/prerelease. Do not set splunk_download true for those channels.
+      ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL. CCM can
+      host-download those channels when splunk_download is true. AWS, VirtualBox, and
+      external must upload from Software/prerelease.
     keys: [splunk_defaults.splunk_channel, "splunk_hosts[].splunk_channel", "splunk_environments[].splunk_channel"]
     related: ["#65", "setting.splunk_version"]
     snippet: |

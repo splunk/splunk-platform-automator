@@ -1214,13 +1214,16 @@ COMMAND_SCHEMA = {
             "summary": (
                 "Record a GA version and build from the official Splunk download page. "
                 "No login. In-window upserts the catalog; older GA pins splunk_version "
-                "and splunk_build. --yes confirms and accepts the Splunk General Terms."
+                "and splunk_build. --version latest sets splunk_version to latest and "
+                "unsets splunk_build in one edit (config only). --channel sets "
+                "splunk_channel, including with --version latest. --yes confirms and accepts the "
+                "Splunk General Terms."
             ),
             "requires_confirmation": True,
             "flags": [
                 {
                     "long": "--version",
-                    "help": "Dotted GA version from the official Splunk download page",
+                    "help": "Dotted GA version from the official Splunk download page, or latest to pin splunk_version in config",
                     "takes_value": True,
                 },
                 {
@@ -1247,7 +1250,7 @@ COMMAND_SCHEMA = {
                 },
                 {
                     "long": "--channel",
-                    "help": "ga, beta, or daily (present when SPA_FETCHER_URL is set)",
+                    "help": "ga, beta, or daily. With --version latest, sets splunk_channel (present when SPA_FETCHER_URL is set)",
                     "takes_value": True,
                     "choices": ["ga", "beta", "daily"],
                 },
@@ -1331,11 +1334,11 @@ COMMAND_SCHEMA = {
         },
         {
             "name": "software search",
-            "summary": "Resolve version, build, filename, and source. Prints the public CDN URL for GA; basename only for beta/daily.",
+            "summary": "List public GA from splunk.com (version, build, CDN URL) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.",
             "flags": [
                 {
                     "long": "--version",
-                    "help": "Dotted version or latest (default: resolve from catalog, disk, or fetcher)",
+                    "help": "On ga: latest, a prefix (10.6 or 10.6.x), or an exact pin; omit to list the current and previous major. latest compares catalog, remote, and disk. On daily: latest is develop; 10.8 or 10.6.x is that series; 9.4.1 is an exact pin. Fetcher example: spa --agent software search --channel daily --version 10.8.",
                     "takes_value": True,
                 },
                 {
@@ -1362,7 +1365,7 @@ COMMAND_SCHEMA = {
                 },
                 {
                     "long": "--channel",
-                    "help": "ga, beta, or daily (present when SPA_FETCHER_URL is set)",
+                    "help": "ga (default), beta, or daily. On ga, --version 10.6 is a public 10.6.x prefix. On daily, it is the sustain/splunk-10.6 branch. beta/daily need SPA_FETCHER_URL unless --downloaded.",
                     "takes_value": True,
                     "choices": ["ga", "beta", "daily"],
                 },
@@ -1372,15 +1375,20 @@ COMMAND_SCHEMA = {
                     "takes_value": True,
                     "choices": ["fetcher", "splunk.com"],
                 },
+                {
+                    "long": "--downloaded",
+                    "help": "List installer tarballs already on the controller (GA under Software, beta/daily under prerelease/). No public GET.",
+                    "takes_value": False,
+                },
             ],
-            "example": "spa --agent software search",
+            "example": "spa --agent software search --version 10.6",
         },
         {
             "name": "software refresh",
             "summary": (
-                "Fetcher only. Upsert current GA latest and prune catalog rows older than "
-                "latest major minus one except versions still referenced. --yes confirms "
-                "and accepts the Splunk General Terms."
+                "Replace catalog GA rows for the current major and previous major from the "
+                "public splunk.com list (no fetcher) and prune older majors except versions "
+                "still referenced. --yes confirms and accepts the Splunk General Terms."
             ),
             "requires_confirmation": True,
             "flags": [

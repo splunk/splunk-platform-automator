@@ -714,19 +714,17 @@ CUP_NEEDS_ACTION = (
     "Connect: spa cup connect --yes"
 )
 def _software_needs_action() -> str:
-    from spa.software import fetcher_is_configured
-
-    lines = [
-        "spa software needs an action.",
-        "List:     spa software list",
-        "Search:   spa software search",
-        "Register: spa software register --version V --build B --yes",
-        "Download: spa software download --yes",
-        "Auth:     spa software auth check",
-    ]
-    if fetcher_is_configured():
-        lines.append("Refresh:  spa software refresh --yes")
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            "spa software needs an action.",
+            "List:     spa software list",
+            "Search:   spa software search",
+            "Register: spa software register --version V --build B --yes",
+            "Download: spa software download --yes",
+            "Refresh:  spa software refresh --yes",
+            "Auth:     spa software auth check",
+        ]
+    )
 
 
 SHELL_NEEDS_NAME = "spa shell needs NAME.\nExample: spa shell NAME"
@@ -3093,8 +3091,10 @@ def _run(argv: Sequence[str]) -> int:
         description=(
             "Record a GA version and build copied from the official Splunk download / wget page. "
             "No login. In-window versions upsert the catalog; older GA pins splunk_version and "
-            "splunk_build in splunk_config.yml. --yes confirms this mutation and accepts the "
-            "Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+            "splunk_build in splunk_config.yml. --version latest sets splunk_version to latest "
+            "and unsets splunk_build in one edit (config only; does not write the catalog). --yes confirms "
+            "this mutation and accepts the Splunk General Terms "
+            "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
             "for the software being downloaded."
         ),
     )
@@ -3102,7 +3102,7 @@ def _run(argv: Sequence[str]) -> int:
     p_software_register.add_argument(
         "--version",
         dest="software_version",
-        help="Dotted GA version from the official Splunk download page",
+        help="Dotted GA version from the official Splunk download page, or latest to pin splunk_version in config",
     )
     p_software_register.add_argument(
         "--build",
@@ -3177,17 +3177,28 @@ def _run(argv: Sequence[str]) -> int:
     p_software_search = _add_action(
         software_sub,
         "search",
-        help="Resolve version, build, filename, and source without downloading",
+        help="List public GA from splunk.com without downloading",
         description=(
-            "Resolve version, build, filename, and source. Prints the public CDN URL "
-            "for GA; basename only for beta/daily. No write and no tarball GET."
+            "List public GA from splunk.com (version, build, CDN URL). Default "
+            "--channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily "
+            "it is the sustain/splunk-10.6 branch. On ga, --version latest compares "
+            "catalog, remote, and disk. --downloaded lists controller tarballs with "
+            "no public GET. Fetcher daily: "
+            "spa software search --channel daily --version 10.8. "
+            "beta/daily need SPA_FETCHER_URL unless --downloaded. "
+            "No write and no tarball GET."
         ),
     )
     _add_mode_flags(p_software_search)
     p_software_search.add_argument(
         "--version",
         dest="software_version",
-        help="Dotted version or latest (default: resolve from catalog, disk, or fetcher)",
+        help=(
+            "On ga: latest, a prefix (10.6 or 10.6.x), or an exact pin; omit to list "
+            "the current and previous major. latest compares catalog, remote, "
+            "and disk. On daily: latest is develop; 10.8 or 10.6.x is that series; "
+            "9.4.1 is an exact pin"
+        ),
     )
     p_software_search.add_argument(
         "--build",
@@ -3207,6 +3218,25 @@ def _run(argv: Sequence[str]) -> int:
     p_software_search.add_argument(
         "--software-dir",
         help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+    )
+    p_software_search.add_argument(
+        "--channel",
+        dest="software_channel",
+        choices=("ga", "beta", "daily"),
+        default="ga",
+        help=(
+            "ga (default), beta, or daily. On ga, --version 10.6 is a public 10.6.x "
+            "prefix. On daily, it is the sustain/splunk-10.6 branch. beta/daily need "
+            "SPA_FETCHER_URL unless --downloaded"
+        ),
+    )
+    p_software_search.add_argument(
+        "--downloaded",
+        action="store_true",
+        help=(
+            "List installer tarballs already on the controller (GA under Software, "
+            "beta/daily under prerelease/). No public GET."
+        ),
     )
     SOFTWARE_AUTH_NEEDS_ACTION = (
         "spa software auth needs an action.\n"
@@ -3237,48 +3267,54 @@ def _run(argv: Sequence[str]) -> int:
     )
     _add_mode_flags(p_software_auth_check)
     if fetcher_is_configured():
+        p_software_register.add_argument(
+            "--channel",
+            dest="software_channel",
+            choices=("ga", "beta", "daily"),
+            help="ga, beta, or daily. With --version latest, sets splunk_channel",
+        )
+        p_software_download.add_argument(
+            "--channel",
+            dest="software_channel",
+            choices=("ga", "beta", "daily"),
+            help="ga, beta, or daily",
+        )
         for software_parser in (
             p_software_register,
             p_software_download,
             p_software_search,
         ):
             software_parser.add_argument(
-                "--channel",
-                dest="software_channel",
-                choices=("ga", "beta", "daily"),
-                help="ga, beta, or daily",
-            )
-            software_parser.add_argument(
                 "--source",
                 dest="software_source",
                 choices=("fetcher", "splunk.com"),
                 help="fetcher or splunk.com (omit uses fetcher)",
             )
-        p_software_refresh = _add_action(
-            software_sub,
-            "refresh",
-            help="Fetcher only. Upsert current GA latest and prune unused catalog rows",
-            description=(
-                "Fetcher only. Resolve current GA latest, upsert version and build, and "
-                "prune catalog rows older than latest major minus one except versions "
-                "still referenced by an environment. --yes confirms this mutation and "
-                "accepts the Splunk General Terms "
-                "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
-                "for the software being downloaded."
-            ),
-        )
-        _add_mode_flags(p_software_refresh)
-        p_software_refresh.add_argument(
-            "--software-dir",
-            help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
-        )
-        p_software_refresh.add_argument(
-            "-y",
-            "--yes",
-            action="store_true",
-            default=argparse.SUPPRESS,
-            help=REGISTER_YES_HELP,
-        )
+    p_software_refresh = _add_action(
+        software_sub,
+        "refresh",
+        help="Replace catalog GA rows for the current and previous major from splunk.com",
+        description=(
+            "Replace catalog GA rows for the current major and previous major from "
+            "the public splunk.com list (no fetcher) and prune older majors except "
+            "versions still referenced. --yes confirms this mutation and accepts the "
+            "Splunk General Terms "
+            "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+            "for the software being downloaded."
+        ),
+    )
+    _add_mode_flags(p_software_refresh)
+    p_software_refresh.add_argument(
+        "--software-dir",
+        help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+    )
+    p_software_refresh.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=REGISTER_YES_HELP,
+    )
     from spa.cup import cup_is_installed
 
     p_cup = _add_command(
@@ -4479,6 +4515,7 @@ def _run(argv: Sequence[str]) -> int:
                 product=getattr(args, "product", None),
                 channel=getattr(args, "software_channel", None),
                 source=getattr(args, "software_source", None),
+                downloaded=bool(getattr(args, "downloaded", False)),
             )
             if as_agent:
                 return _emit_result(result, True)
@@ -4531,7 +4568,18 @@ def _run(argv: Sequence[str]) -> int:
             version = getattr(args, "software_version", None)
             build = getattr(args, "software_build", None)
             channel = getattr(args, "software_channel", None)
-            if (not version or not build) and (channel or "ga") == "ga":
+            is_latest = str(version or "").strip().lower() == "latest"
+            if is_latest and build:
+                return _reject(
+                    "spa software register --version latest does not take --build.\n"
+                    "Example: spa software register --version latest --yes",
+                    as_agent,
+                )
+            if (
+                not is_latest
+                and (not version or not build)
+                and (channel or "ga") == "ga"
+            ):
                 return _reject(
                     "spa software register needs --version and --build.\n"
                     "Example: spa software register --version V --build B --yes",

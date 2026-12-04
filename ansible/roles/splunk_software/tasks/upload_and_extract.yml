@@ -1,4 +1,42 @@
 ---
+- name: Download the prerelease archive onto the guest
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.get_url:
+    url: "{{ (spa_software_prerelease_urls | default({}))[splunk_install_app] }}"
+    dest: "/tmp/splunk.tar.gz"
+    timeout: 3600
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    force: true
+  no_log: true
+  when: ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length > 0
+
+- name: Extract prerelease archive downloaded onto the guest
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.unarchive:
+    src: "/tmp/splunk.tar.gz"
+    dest: "{{ splunk_home }}/"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    remote_src: true
+    extra_opts:
+      - "--dereference"
+      - "--strip-components=1"
+  when: ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length > 0
+
+- name: Remove guest prerelease install archive
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.file:
+    path: "/tmp/splunk.tar.gz"
+    state: absent
+  when: ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length > 0
+
 - name: Upload and unarchive prerelease archive into splunk_home
   tags:
     - splunk
@@ -11,7 +49,8 @@
     extra_opts:
       - "--dereference"
       - "--strip-components=1"
-  when: splunk_prerelease_install | default(false)
+  when: splunk_prerelease_install | default(false) and
+    ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length == 0
 
 - name: Upload and unarchive splunk archive from ansible host
   tags:

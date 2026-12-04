@@ -616,6 +616,7 @@ HELP_CONTRACTS = [
             "search",
             "register",
             "download",
+            "refresh",
             "auth",
             "spa software needs an action",
         ],
@@ -666,6 +667,18 @@ HELP_CONTRACTS = [
             "--architecture",
             "--product",
             "--software-dir",
+            "--channel",
+            "--downloaded",
+        ],
+    ),
+    (
+        ["software", "refresh", "--help"],
+        [
+            "usage: spa software refresh",
+            "--software-dir",
+            "--yes",
+            "Splunk General Terms",
+            "https://www.splunk.com/en_us/legal/splunk-general-terms.html",
         ],
     ),
     (
@@ -1365,12 +1378,27 @@ def test_agent_schema_is_complete_and_documented():
     assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in download_yes["help"]
     assert "confirm" in download_yes["help"].lower()
     assert "software search" in by_name
-    assert by_name["software search"]["example"] == "spa --agent software search"
+    assert by_name["software search"]["example"] == (
+        "spa --agent software search --version 10.6"
+    )
     search_flags = {flag["long"] for flag in by_name["software search"].get("flags") or []}
     assert "--software-dir" in search_flags
-    assert "--channel" not in search_flags
+    assert "--channel" in search_flags
+    assert "--downloaded" in search_flags
     assert "--source" not in search_flags
-    assert "software refresh" not in by_name
+    assert "software refresh" in by_name
+    assert by_name["software refresh"]["requires_confirmation"] is True
+    assert by_name["software refresh"]["example"] == (
+        "spa --agent software refresh --yes"
+    )
+    refresh_flags = {flag["long"] for flag in by_name["software refresh"].get("flags") or []}
+    assert refresh_flags == {"--software-dir", "--yes"}
+    refresh_yes = next(
+        flag for flag in by_name["software refresh"]["flags"] if flag["long"] == "--yes"
+    )
+    assert "Splunk General Terms" in refresh_yes["help"]
+    assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in refresh_yes["help"]
+    assert "confirm" in refresh_yes["help"].lower()
     assert "software auth check" in by_name
     assert by_name["software auth check"]["example"] == (
         "spa --agent software auth check"
@@ -1438,6 +1466,7 @@ def test_agent_schema_is_complete_and_documented():
             "spa software search",
             "spa software register --version V --build B --yes",
             "spa software download --yes",
+            "spa software refresh --yes",
             "spa software auth check",
         ),
         "cup": ("spa cup list", "spa cup connect --yes"),

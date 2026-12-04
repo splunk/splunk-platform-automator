@@ -1392,13 +1392,13 @@ spa --agent software list
 
 ## `software register`
 
-Record a GA version and build from the official Splunk download page. No login. In-window upserts the catalog; older GA pins splunk_version and splunk_build. --yes confirms and accepts the Splunk General Terms.
+Record a GA version and build from the official Splunk download page. No login. In-window upserts the catalog; older GA pins splunk_version and splunk_build. --version latest sets splunk_version to latest and unsets splunk_build in one edit (config only). --channel sets splunk_channel, including with --version latest. --yes confirms and accepts the Splunk General Terms.
 
 Requires confirmation: yes (`--yes`).
 
 | Flag | Description |
 | --- | --- |
-| `--version` | Dotted GA version from the official Splunk download page |
+| `--version` | Dotted GA version from the official Splunk download page, or latest to pin splunk_version in config |
 | `--build` | Twelve-character build id from the official Splunk download page |
 | `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
 | `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder) |
@@ -1434,20 +1434,39 @@ spa --agent software download --yes
 
 ## `software search`
 
-Resolve version, build, filename, and source. Prints the public CDN URL for GA; basename only for beta/daily.
+List public GA from splunk.com (version, build, CDN URL) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.
 
 | Flag | Description |
 | --- | --- |
-| `--version` | Dotted version or latest (default: resolve from catalog, disk, or fetcher) |
+| `--version` | On ga: latest, a prefix (10.6 or 10.6.x), or an exact pin; omit to list the current and previous major. latest compares catalog, remote, and disk. On daily: latest is develop; 10.8 or 10.6.x is that series; 9.4.1 is an exact pin. Fetcher example: spa --agent software search --channel daily --version 10.8. |
 | `--build` | Twelve-character build id; omit to resolve |
 | `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
 | `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to search both. |
 | `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `--channel` | ga (default), beta, or daily. On ga, --version 10.6 is a public 10.6.x prefix. On daily, it is the sustain/splunk-10.6 branch. beta/daily need SPA_FETCHER_URL unless --downloaded. |
+| `--downloaded` | List installer tarballs already on the controller (GA under Software, beta/daily under prerelease/). No public GET. |
 
 Example:
 
 ```bash
-spa --agent software search
+spa --agent software search --version 10.6
+```
+
+## `software refresh`
+
+Replace catalog GA rows for the current major and previous major from the public splunk.com list (no fetcher) and prune older majors except versions still referenced. --yes confirms and accepts the Splunk General Terms.
+
+Requires confirmation: yes (`--yes`).
+
+| Flag | Description |
+| --- | --- |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `-y`, `--yes` | Confirm this mutation and accept the Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) for the software being downloaded |
+
+Example:
+
+```bash
+spa --agent software refresh --yes
 ```
 
 ## `software auth`

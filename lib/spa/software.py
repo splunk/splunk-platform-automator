@@ -28,6 +28,14 @@ PRODUCTS = ("splunk", "splunkforwarder")
 DEFAULT_ARCHITECTURE = "amd64"
 SCHEMA_VERSION = 1
 DOWNLOAD_BASE_URL = "https://download.splunk.com"
+PUBLIC_ENTERPRISE_URL = "https://www.splunk.com/en_us/download/splunk-enterprise.html"
+PUBLIC_PREVIOUS_URL = "https://www.splunk.com/en_us/download/previous-releases.html"
+HTTP_USER_AGENT = "spa"
+HISTORY_UNAVAILABLE_NOTE = "historical listing is unavailable from splunk.com"
+UNREACHABLE_NOTE = "splunk.com was unreachable; listing catalog and disk"
+UNREACHABLE_EMPTY = (
+    "splunk.com unreachable and no catalog; spa software refresh --yes when online"
+)
 TERMS_URL = "https://www.splunk.com/en_us/legal/splunk-general-terms.html"
 REGISTER_YES_HELP = (
     "Confirm this mutation and accept the Splunk General Terms (%s) "
@@ -53,10 +61,16 @@ FETCHER_UNREACHABLE = (
 )
 CHANNELS = ("ga", "beta", "daily")
 SOURCES = ("fetcher", "splunk.com")
-FETCHER_ONLY_COMMANDS = frozenset({"software refresh"})
 FETCHER_ONLY_FLAGS = frozenset({"--channel", "--source"})
-NONGA_UPLOAD_WARNING = "beta/daily always upload"
+HISTORY_MERGE_NOTE = "history unavailable; merged current latest only"
 RUN_EXTRA_VARS_NAME = ".spa-software-extra.yml"
+INSTALL_CAUSE_LATEST_UPLOAD_MISSING = "latest-upload-missing"
+INSTALL_CAUSE_LATEST_NO_CATALOG = "latest-no-catalog"
+INSTALL_CAUSE_PIN_UPLOAD_MISSING = "pin-upload-missing"
+INSTALL_CAUSE_PIN_CDN_UNAVAILABLE = "pin-cdn-unavailable"
+INSTALL_CAUSE_NONGA_NOT_CCM = "nonga-host-download-not-ccm"
+INSTALL_CAUSE_NONGA_UPLOAD_MISSING = "nonga-upload-missing"
+INSTALL_CAUSE_NONGA_FETCHER = "nonga-ccm-fetcher"
 
 
 class SoftwareError(Exception):
@@ -95,9 +109,79 @@ def fetcher_is_configured() -> bool:
 
 
 def missing_identity_hint() -> str:
-    if fetcher_is_configured():
-        return "%s or %s" % (REGISTER_HINT, REFRESH_HINT)
-    return REGISTER_HINT
+    return "%s or %s" % (REGISTER_HINT, REFRESH_HINT)
+
+
+def disable_host_download_hint(product: str) -> str:
+    return "spa config set splunk_defaults.splunk_download.%s false" % product
+
+
+def install_unavailable(
+    product: str,
+    version: str,
+    architecture: str,
+    *,
+    cause: str,
+    channel: str = "ga",
+    provider: Optional[str] = None,
+    software_dir: Any = None,
+    filename: Optional[str] = None,
+) -> str:
+    """Operator-facing sentence when the configured version cannot be installed.
+
+    Slice 8 reuses these sentences for register notes. Never tells a CCM operator
+    to disable host download for beta/daily.
+    """
+    directory = str(software_dir) if software_dir else "Software"
+    if cause == INSTALL_CAUSE_LATEST_UPLOAD_MISSING:
+        return (
+            "No archive for %s version %s architecture %s in %s. %s"
+            % (product, version, architecture, directory, DOWNLOAD_HINT)
+        )
+    if cause == INSTALL_CAUSE_LATEST_NO_CATALOG:
+        return (
+            "No catalog for %s version %s architecture %s. %s"
+            % (product, version, architecture, REFRESH_HINT)
+        )
+    if cause == INSTALL_CAUSE_PIN_UPLOAD_MISSING:
+        name = filename or package_filename(product, version, "unknown", architecture)
+        return (
+            "No archive %s for %s version %s architecture %s in %s. %s"
+            % (name, product, version, architecture, directory, DOWNLOAD_HINT)
+        )
+    if cause == INSTALL_CAUSE_PIN_CDN_UNAVAILABLE:
+        if architecture == "arm64":
+            return (
+                "%s %s architecture arm64 is not available to download from the public CDN. %s"
+                % (product, version, disable_host_download_hint(product))
+            )
+        return (
+            "%s %s architecture %s is not available to download. %s"
+            % (product, version, architecture, disable_host_download_hint(product))
+        )
+    if cause == INSTALL_CAUSE_NONGA_NOT_CCM:
+        where = provider or "this provider"
+        return (
+            "%s channel %s host download is not supported on %s. %s"
+            % (product, channel, where, disable_host_download_hint(product))
+        )
+    if cause == INSTALL_CAUSE_NONGA_UPLOAD_MISSING:
+        folder = str(Path(directory) / PRERELEASE_DIRNAME)
+        return (
+            "No prerelease archive for %s channel %s in %s. spa software download --channel %s --yes"
+            % (product, channel, folder, channel)
+        )
+    if cause == INSTALL_CAUSE_NONGA_FETCHER:
+        if not fetcher_is_configured():
+            return (
+                "SPA_FETCHER_URL is not set. Beta/daily host download on CCM needs SPA_FETCHER_URL."
+            )
+        return FETCHER_UNREACHABLE
+    return "Cannot install %s version %s architecture %s." % (
+        product,
+        version,
+        architecture,
+    )
 
 
 def fetcher_live_schema(commands: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -108,14 +192,13 @@ def fetcher_live_schema(commands: Sequence[Dict[str, Any]]) -> List[Dict[str, An
     out: List[Dict[str, Any]] = []
     for row in rows:
         name = str(row.get("name") or "")
-        if name in FETCHER_ONLY_COMMANDS:
-            continue
         entry = dict(row)
         if name.startswith("software ") and "flags" in row:
             flags = [
                 dict(flag)
                 for flag in (row.get("flags") or [])
                 if flag.get("long") not in FETCHER_ONLY_FLAGS
+                or (name == "software search" and flag.get("long") == "--channel")
             ]
             if flags:
                 entry["flags"] = flags
@@ -324,6 +407,374 @@ def parse_ga_tarball(name: str) -> Optional[Dict[str, str]]:
     }
 
 
+DATA_FILENAME = re.compile(r'data-filename="([^"]+)"')
+
+
+def parse_ga_download_html(html: str) -> List[Dict[str, str]]:
+    """Parse data-filename linux tgz rows from a splunk.com download page."""
+    found: List[Dict[str, str]] = []
+    seen = set()
+    for name in DATA_FILENAME.findall(html or ""):
+        parsed = parse_ga_tarball(name)
+        if not parsed:
+            continue
+        key = (parsed["product"], parsed["version"], parsed["build"], parsed["architecture"])
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(parsed)
+    return found
+
+
+def _decode_body(body: Any) -> str:
+    if isinstance(body, str):
+        return body
+    return (body or b"").decode("utf-8", "replace")
+
+
+def get_html(url: str, http: Any = None) -> Optional[str]:
+    """GET html with the spa User-Agent. None on timeout, OSError, or non-200."""
+    client = http or _UrllibHttp()
+    headers = {"User-Agent": HTTP_USER_AGENT}
+    current = url
+    try:
+        for _ in range(10):
+            try:
+                result = client.request("GET", current, headers)
+            except OSError:
+                return None
+            status = int(getattr(result, "status", 0) or 0)
+            if status in (301, 302, 303, 307, 308):
+                location = _header(result.headers, "Location")
+                if not location:
+                    return None
+                current = urljoin(current, location)
+                continue
+            if status not in (200, 206):
+                return None
+            return _decode_body(getattr(result, "body", b"") or b"")
+    except OSError:
+        return None
+    return None
+
+
+def version_matches(wanted: Optional[str], version: str, latest: Optional[str]) -> bool:
+    """Match latest, a prefix (10.6 / 10.6.x), an exact pin, or the refresh window when omitted."""
+    text = (wanted or "").strip()
+    if not text:
+        return in_window(version, latest)
+    if text.lower() == "latest":
+        return bool(latest) and version == latest
+    if text.lower().endswith(".x"):
+        text = text[:-2]
+    wanted_parts = _version_sort_key(text)
+    version_parts = _version_sort_key(version)
+    if not wanted_parts:
+        return False
+    return version_parts[: len(wanted_parts)] == wanted_parts
+
+
+def _ga_identities(rows: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
+    by_version: Dict[str, Dict[str, str]] = {}
+    for row in rows:
+        version = str(row.get("version") or "").strip()
+        build = str(row.get("build") or "").strip()
+        if not version or not build:
+            continue
+        existing = by_version.get(version)
+        if existing is None or (
+            row.get("product") == "splunk" and existing.get("product") != "splunk"
+        ):
+            by_version[version] = {
+                "version": version,
+                "build": build,
+                "product": str(row.get("product") or "splunk"),
+            }
+    return list(by_version.values())
+
+
+def _highest_identity(rows: Sequence[Dict[str, str]]) -> Optional[str]:
+    highest = _highest_row(rows)
+    return None if highest is None else highest["version"]
+
+
+def _highest_row(rows: Sequence[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    if not rows:
+        return None
+    return max(rows, key=lambda row: _version_sort_key(row["version"]))
+
+
+def _ga_search_row(
+    software_dir: Path,
+    *,
+    product: str,
+    version: str,
+    build: str,
+    architecture: str,
+    source: str,
+    channel: str = "ga",
+) -> Dict[str, str]:
+    filename = package_filename(product, version, build, architecture, channel=channel)
+    row: Dict[str, str] = {
+        "product": product,
+        "version": version,
+        "build": build,
+        "architecture": architecture,
+        "filename": filename,
+        "source": source,
+        "channel": channel,
+        "status": _tarball_status(software_dir, filename, channel),
+    }
+    if channel == "ga":
+        row["url"] = ga_download_url(product, version, build, architecture)
+    return row
+
+
+def _latest_ga_search_items(
+    software_dir: Path,
+    *,
+    products: Sequence[str],
+    architecture: str,
+    public: Dict[str, Any],
+) -> List[Dict[str, str]]:
+    catalog_latest = _highest_row(list(read_catalog(software_dir).get("versions") or []))
+    remote_latest = None
+    if public.get("ok"):
+        current = _ga_identities(list(public.get("current") or []))
+        remote_latest = _highest_row(current)
+    items: List[Dict[str, str]] = []
+    for prod in products:
+        if catalog_latest is not None:
+            items.append(
+                _ga_search_row(
+                    software_dir,
+                    product=prod,
+                    version=catalog_latest["version"],
+                    build=catalog_latest["build"],
+                    architecture=architecture,
+                    source="catalog",
+                )
+            )
+        if remote_latest is not None:
+            items.append(
+                _ga_search_row(
+                    software_dir,
+                    product=prod,
+                    version=remote_latest["version"],
+                    build=remote_latest["build"],
+                    architecture=architecture,
+                    source="remote",
+                )
+            )
+        disk_latest = _highest_row(
+            list_ga_tarballs(
+                software_dir, product=prod, architecture=architecture
+            )
+        )
+        if disk_latest is not None:
+            items.append(
+                _ga_search_row(
+                    software_dir,
+                    product=prod,
+                    version=disk_latest["version"],
+                    build=disk_latest["build"],
+                    architecture=architecture,
+                    source="disk",
+                )
+            )
+    return items
+
+
+def fetch_public_ga(http: Any = None) -> Dict[str, Any]:
+    """Live splunk.com current page plus previous-releases. Never GETs a tarball."""
+    current_html = get_html(PUBLIC_ENTERPRISE_URL, http)
+    if current_html is None:
+        return {
+            "ok": False,
+            "current": [],
+            "history": [],
+            "notes": [UNREACHABLE_NOTE],
+        }
+    current = parse_ga_download_html(current_html)
+    # A 200 page with no linux tgz rows is the same failure as an unreachable page.
+    if not current:
+        return {
+            "ok": False,
+            "current": [],
+            "history": [],
+            "notes": [UNREACHABLE_NOTE],
+        }
+    notes: List[str] = []
+    history_html = get_html(PUBLIC_PREVIOUS_URL, http)
+    if history_html is None:
+        notes.append(HISTORY_UNAVAILABLE_NOTE)
+        history: List[Dict[str, str]] = []
+    else:
+        history = parse_ga_download_html(history_html)
+        # Zero linux tgz rows is not a complete history (challenge page or markup change).
+        if not history:
+            notes.append(HISTORY_UNAVAILABLE_NOTE)
+    return {"ok": True, "current": current, "history": history, "notes": notes}
+
+
+def _local_ga_identities(
+    software_dir: Path,
+    product: Optional[str],
+    architecture: str,
+) -> List[Dict[str, str]]:
+    by_version: Dict[str, Dict[str, str]] = {}
+    for row in read_catalog(software_dir).get("versions") or []:
+        by_version[str(row["version"])] = {
+            "version": str(row["version"]),
+            "build": str(row["build"]),
+            "source": "catalog",
+        }
+    for tarball in list_ga_tarballs(
+        software_dir, product=product, architecture=architecture
+    ):
+        version = tarball["version"]
+        if version not in by_version:
+            by_version[version] = {
+                "version": version,
+                "build": tarball["build"],
+                "source": "disk",
+            }
+    return list(by_version.values())
+
+
+def _tarball_present(software_dir: Path, filename: str, channel: str) -> bool:
+    root = Path(software_dir)
+    if channel in ("beta", "daily"):
+        return (root / PRERELEASE_DIRNAME / filename).is_file()
+    return (root / filename).is_file()
+
+
+def _tarball_status(software_dir: Path, filename: str, channel: str) -> str:
+    return "present" if _tarball_present(software_dir, filename, channel) else "missing"
+
+
+def _prerelease_tarballs(
+    software_dir: Path,
+    *,
+    product: Optional[str],
+    architecture: str,
+    channel: str,
+) -> List[Dict[str, str]]:
+    folder = Path(software_dir) / PRERELEASE_DIRNAME
+    if not folder.is_dir():
+        return []
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return []
+    found: List[Dict[str, str]] = []
+    for entry in entries:
+        if not entry.is_file():
+            continue
+        parsed = parse_any_tarball(entry.name)
+        if not parsed:
+            continue
+        if product and parsed["product"] != product:
+            continue
+        if architecture and parsed["architecture"] != architecture:
+            continue
+        if channel == "beta" and parsed["channel"] != "beta":
+            continue
+        if channel == "daily" and parsed["channel"] == "beta":
+            continue
+        row = dict(parsed)
+        row["channel"] = channel
+        found.append(row)
+    return found
+
+
+def _downloaded_search_items(
+    software_dir: Path,
+    *,
+    version: Optional[str],
+    architecture: str,
+    product: Optional[str],
+    channel: str,
+) -> List[Dict[str, str]]:
+    wanted = None if version is None else str(version).strip()
+    if channel == "ga":
+        tarballs = list_ga_tarballs(
+            software_dir, product=product, architecture=architecture
+        )
+    else:
+        tarballs = _prerelease_tarballs(
+            software_dir,
+            product=product,
+            architecture=architecture,
+            channel=channel,
+        )
+    latest = _highest_identity(tarballs)
+    matching = [
+        row for row in tarballs if version_matches(wanted, row["version"], latest)
+    ]
+    items: List[Dict[str, str]] = []
+    ordered = sorted(
+        matching, key=lambda row: _version_sort_key(row["version"]), reverse=True
+    )
+    for tarball in ordered:
+        row: Dict[str, str] = {
+            "product": tarball["product"],
+            "version": tarball["version"],
+            "build": tarball["build"],
+            "architecture": tarball.get("architecture") or architecture,
+            "filename": tarball["filename"],
+            "source": "disk",
+            "channel": channel,
+            "status": "present",
+        }
+        if channel == "ga":
+            row["url"] = ga_download_url(
+                tarball["product"],
+                tarball["version"],
+                tarball["build"],
+                tarball.get("architecture") or architecture,
+            )
+        items.append(row)
+    return items
+
+
+def _search_rows(
+    idents: Sequence[Dict[str, str]],
+    products: Sequence[str],
+    architecture: str,
+    *,
+    channel: str,
+    default_source: str,
+    software_dir: Optional[Path] = None,
+) -> List[Dict[str, str]]:
+    items: List[Dict[str, str]] = []
+    ordered = sorted(
+        idents, key=lambda row: _version_sort_key(row["version"]), reverse=True
+    )
+    for ident in ordered:
+        for prod in products:
+            filename = package_filename(
+                prod, ident["version"], ident["build"], architecture, channel=channel
+            )
+            row: Dict[str, str] = {
+                "product": prod,
+                "version": ident["version"],
+                "build": ident["build"],
+                "architecture": architecture,
+                "filename": filename,
+                "source": ident.get("source") or default_source,
+                "channel": channel,
+            }
+            if software_dir is not None:
+                row["status"] = _tarball_status(software_dir, filename, channel)
+            if channel == "ga":
+                row["url"] = ga_download_url(
+                    prod, ident["version"], ident["build"], architecture
+                )
+            items.append(row)
+    return items
+
+
 def list_ga_tarballs(
     software_dir: Path,
     product: Optional[str] = None,
@@ -435,6 +886,200 @@ def resolve_ga(
     return None
 
 
+def newest_prerelease_filename(
+    folder: Path,
+    product: str,
+    channel: str,
+    architecture: str,
+    version: str = "latest",
+) -> Optional[str]:
+    """Newest matching prerelease tarball by version sort, not alphabetical filename order."""
+    root = Path(folder)
+    if not root.is_dir():
+        return None
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return None
+    matches: List[Dict[str, str]] = []
+    for entry in entries:
+        if not entry.is_file():
+            continue
+        parsed = parse_any_tarball(entry.name)
+        if not parsed or parsed["product"] != product:
+            continue
+        if channel == "beta" and parsed["channel"] != "beta":
+            continue
+        if channel == "daily" and parsed["channel"] == "beta":
+            continue
+        if version != "latest" and parsed["version"] != version:
+            continue
+        if architecture and parsed["architecture"] != architecture:
+            continue
+        matches.append(parsed)
+    if not matches:
+        return None
+    return max(matches, key=lambda row: _version_sort_key(row["version"]))["filename"]
+
+
+def install_identities(
+    software_dir: Path,
+    config: Dict[str, Any],
+    provider: Optional[str] = None,
+    architecture_override: Optional[str] = None,
+) -> List[Dict[str, str]]:
+    """Resolve the installer identity each required product will install.
+
+    Upload + latest is the newest matching tarball on disk. Host download + latest
+    is the newest catalog row. Dotted pins are pin, then catalog, then disk.
+    ``provider`` is passed in; this function does not detect it.
+    """
+    from spa.preflight import product_host_download, required_installer_specs
+
+    directory = Path(software_dir)
+    found: List[Dict[str, str]] = []
+    for spec in required_installer_specs(config):
+        product = spec["arch_type"]
+        if product == "windowsforwarder":
+            continue
+        version = spec["version"]
+        arch = architecture_override or spec["architecture"]
+        channel = spec.get("channel") or "ga"
+        host_download = product_host_download(config, product)
+        mode = "host-download" if host_download else "upload"
+        if channel in ("beta", "daily"):
+            if host_download and provider == "ccm":
+                found.append(
+                    {
+                        "product": product,
+                        "version": version,
+                        "build": spec.get("build") or "",
+                        "architecture": arch,
+                        "channel": channel,
+                        "source": "fetcher",
+                        "mode": "host-download",
+                        "requested_version": version,
+                        "requested_build": spec.get("build") or "",
+                    }
+                )
+                continue
+            filename = newest_prerelease_filename(
+                directory / PRERELEASE_DIRNAME,
+                product,
+                channel,
+                arch,
+                version=version,
+            )
+            if not filename:
+                continue
+            parsed = parse_any_tarball(filename)
+            if not parsed:
+                continue
+            found.append(
+                {
+                    "product": product,
+                    "version": parsed["version"],
+                    "build": parsed["build"],
+                    "architecture": parsed["architecture"],
+                    "channel": channel,
+                    "source": "prerelease",
+                    "mode": "upload",
+                    "requested_version": version,
+                    "requested_build": spec.get("build") or "",
+                }
+            )
+            continue
+        if version == "latest":
+            if host_download:
+                highest = _highest_row(list(read_catalog(directory).get("versions") or []))
+                if highest is None:
+                    continue
+                found.append(
+                    {
+                        "product": product,
+                        "version": highest["version"],
+                        "build": highest["build"],
+                        "architecture": arch,
+                        "channel": "ga",
+                        "source": "catalog",
+                        "mode": mode,
+                        "requested_version": version,
+                        "requested_build": spec.get("build") or "",
+                    }
+                )
+                continue
+            tarballs = list_ga_tarballs(
+                directory, product=product, architecture=arch
+            )
+            if not tarballs:
+                continue
+            best = max(tarballs, key=lambda row: _version_sort_key(row["version"]))
+            found.append(
+                {
+                    "product": product,
+                    "version": best["version"],
+                    "build": best["build"],
+                    "architecture": arch,
+                    "channel": "ga",
+                    "source": "disk",
+                    "mode": mode,
+                    "requested_version": version,
+                    "requested_build": spec.get("build") or "",
+                }
+            )
+            continue
+        identity = resolve_ga(
+            directory,
+            product=product,
+            version=version,
+            architecture=arch,
+            splunk_build=spec.get("build"),
+        )
+        if identity is None:
+            continue
+        found.append(
+            {
+                "product": product,
+                "version": identity["version"],
+                "build": identity["build"],
+                "architecture": identity["architecture"],
+                "channel": "ga",
+                "source": identity.get("source") or "catalog",
+                "mode": mode,
+                "requested_version": version,
+                "requested_build": spec.get("build") or "",
+            }
+        )
+    return found
+
+
+def install_plan_notes(rows: Sequence[Dict[str, str]]) -> List[str]:
+    """Human lines for the identity deploy will install on new hosts."""
+    notes: List[str] = []
+    for row in rows:
+        notes.append(
+            "Will install %s %s (%s, %s). Existing hosts keep the installed version."
+            % (row["product"], row["version"], row["source"], row["mode"])
+        )
+    return notes
+
+
+def software_plan(rows: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Agent envelope: product, version, build, source, and upload vs host download."""
+    plan: List[Dict[str, str]] = []
+    for row in rows:
+        plan.append(
+            {
+                "product": row["product"],
+                "version": row["version"],
+                "build": row.get("build") or "",
+                "source": row["source"],
+                "mode": row["mode"],
+            }
+        )
+    return plan
+
+
 def ga_download_url(product: str, version: str, build: str, architecture: str) -> str:
     filename = package_filename(product, version, build, architecture)
     segment = CDN_PRODUCT_SEGMENT.get(product) or "splunk"
@@ -469,7 +1114,7 @@ class _UrllibHttp:
     ) -> HeadResult:
         request = urllib.request.Request(url, method=method, headers=headers or {})
         opener = urllib.request.build_opener(_NoRedirect)
-        timeout = 30 if method == "HEAD" else 3600
+        timeout = 30 if method == "HEAD" or dest is None else 3600
         try:
             with opener.open(request, timeout=timeout) as response:
                 body = b""
@@ -659,11 +1304,8 @@ def validate_ga_head(
     """None when the CDN object is available. Error text otherwise. Never writes a file."""
     arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
     if arch == "arm64":
-        return (
-            "%s %s architecture arm64 is not available to download from the public CDN. "
-            "Use upload with a controller-downloaded arm64 tarball "
-            "(set splunk_download.%s false)."
-            % (product, version, product)
+        return install_unavailable(
+            product, version, arch, cause=INSTALL_CAUSE_PIN_CDN_UNAVAILABLE
         )
     url = ga_download_url(product, version, build, arch)
     try:
@@ -673,9 +1315,8 @@ def validate_ga_head(
     if result.status in (200, 206):
         return None
     if result.status in (403, 404) or result.status >= 400:
-        return (
-            "%s %s architecture %s is not available to download"
-            % (product, version, arch)
+        return install_unavailable(
+            product, version, arch, cause=INSTALL_CAUSE_PIN_CDN_UNAVAILABLE
         )
     return None
 
@@ -685,6 +1326,159 @@ def _require_version_build(version: str, build: str) -> None:
         raise SoftwareError("spa software register needs a dotted --version (not latest)")
     if not BUILD_PATTERN.fullmatch(str(build or "").strip()):
         raise SoftwareError("spa software register --build must be twelve lowercase hex characters")
+
+
+def _is_latest_version(version: str) -> bool:
+    return str(version or "").strip().lower() == "latest"
+
+
+def _authored_defaults(config_path: Path) -> Dict[str, Any]:
+    if yaml is None:
+        return {}
+    loaded = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+    defaults = loaded.get("splunk_defaults") if isinstance(loaded, dict) else None
+    return defaults if isinstance(defaults, dict) else {}
+
+
+def _version_overlays(config: Dict[str, Any]) -> List[str]:
+    found: List[str] = []
+    for env in config.get("splunk_environments") or []:
+        if not isinstance(env, dict):
+            continue
+        version = str(env.get("splunk_version") or "").strip()
+        if not version:
+            continue
+        name = str(env.get("splunk_env_name") or "environment")
+        found.append("%s=%s" % (name, version))
+    for host in config.get("splunk_hosts") or []:
+        if not isinstance(host, dict):
+            continue
+        version = str(host.get("splunk_version") or "").strip()
+        if not version:
+            continue
+        name = str(host.get("name") or "host")
+        found.append("%s=%s" % (name, version))
+    return found
+
+
+def _register_download_notes(data: Dict[str, Any], config_path: Path) -> None:
+    """notes/next only when host-download + channel cannot deploy. Never calls the network."""
+    from spa.next_steps import item
+    from spa.preflight import load_config_mapping, product_host_download, required_installer_specs
+    from spa.providers import provider_from_config
+
+    try:
+        config = load_config_mapping(config_path)
+    except Exception:
+        return
+    if not isinstance(config, dict):
+        return
+    provider = provider_from_config(config)
+    notes: List[str] = []
+    nxt: List[Dict[str, Any]] = []
+    seen = set()
+    for spec in required_installer_specs(config):
+        product = spec.get("arch_type") or ""
+        if product in seen or product == "windowsforwarder":
+            continue
+        channel = spec.get("channel") or "ga"
+        if channel not in ("beta", "daily"):
+            continue
+        if not product_host_download(config, product):
+            continue
+        seen.add(product)
+        version = spec.get("version") or "latest"
+        arch = spec.get("architecture") or DEFAULT_ARCHITECTURE
+        if provider != "ccm":
+            sentence = install_unavailable(
+                product,
+                version,
+                arch,
+                cause=INSTALL_CAUSE_NONGA_NOT_CCM,
+                channel=channel,
+                provider=provider or "this provider",
+            )
+            notes.append(sentence)
+            nxt.append(
+                item(
+                    "splunk_defaults.splunk_download.%s" % product,
+                    sentence,
+                    disable_host_download_hint(product),
+                )
+            )
+            continue
+        if fetcher_is_configured():
+            continue
+        sentence = install_unavailable(
+            product,
+            version,
+            arch,
+            cause=INSTALL_CAUSE_NONGA_FETCHER,
+            channel=channel,
+        )
+        notes.append(sentence)
+        nxt.append(item("spa.fetcher.url", sentence))
+    if notes:
+        data["notes"] = notes
+    if nxt:
+        data["next"] = nxt
+
+
+def _register_latest(
+    config_path: Optional[Path],
+    spa_home: Optional[Path],
+    channel: Optional[str] = None,
+) -> Dict[str, Any]:
+    if config_path is None or not Path(config_path).is_file():
+        raise SoftwareError(
+            "spa software register --version latest needs a splunk_config.yml environment."
+        )
+    if spa_home is None:
+        raise SoftwareError("spa software register --version latest needs SPA_HOME")
+    from spa.config_edit import ConfigEditError, config_mutate
+    from spa.preflight import load_config_mapping
+
+    path = Path(config_path)
+    home = Path(spa_home)
+    unset_build = "splunk_build" in _authored_defaults(path)
+    ch = (channel or "").strip()
+
+    def mutate(document: Dict[str, Any], warnings: List[str]) -> None:
+        defaults = document.get("splunk_defaults")
+        if not isinstance(defaults, dict):
+            raise ConfigEditError("splunk_defaults must be a mapping")
+        defaults.pop("splunk_build", None)
+        defaults["splunk_version"] = "latest"
+        if ch in CHANNELS:
+            defaults["splunk_channel"] = ch
+
+    try:
+        edited = config_mutate(path, home, mutate, validate=True, command="software register")
+    except ConfigEditError as exc:
+        raise SoftwareError(str(exc)) from exc
+    if not edited.get("ready", True):
+        raise SoftwareError("spa software register --version latest was not applied")
+    data: Dict[str, Any] = {
+        "destination": "config",
+        "version": "latest",
+        "pinned": ["splunk_defaults.splunk_version"],
+    }
+    if ch in CHANNELS:
+        data["pinned"].append("splunk_defaults.splunk_channel")
+    if unset_build:
+        data["unset"] = ["splunk_defaults.splunk_build"]
+    try:
+        config = load_config_mapping(path)
+    except Exception:
+        config = {}
+    if isinstance(config, dict):
+        defaults = config.get("splunk_defaults") if isinstance(config.get("splunk_defaults"), dict) else {}
+        data["channel"] = str(defaults.get("splunk_channel") or "ga")
+        overlays = _version_overlays(config)
+        if overlays:
+            data["overlays"] = overlays
+    _register_download_notes(data, path)
+    return data
 
 
 def register_software(
@@ -699,8 +1493,15 @@ def register_software(
 ) -> Dict[str, Any]:
     """In-window GA → catalog upsert. Older GA → pin splunk_version+splunk_build.
 
-    --channel beta|daily sets splunk_channel; with --version/--build it also pins.
+    --version latest sets splunk_version and unsets splunk_build in one edit.
+    --channel sets splunk_channel, including with --version latest.
     """
+    if _is_latest_version(version):
+        if str(build or "").strip():
+            raise SoftwareError(
+                "spa software register --version latest does not take --build"
+            )
+        return _register_latest(config_path, spa_home, channel=channel)
     ch = (channel or "").strip()
     if ch in ("beta", "daily"):
         if config_path is None or not Path(config_path).is_file():
@@ -741,6 +1542,7 @@ def register_software(
                 "splunk_defaults.splunk_version",
                 "splunk_defaults.splunk_build",
             ]
+        _register_download_notes(data, Path(config_path))
         return data
     _require_version_build(version, build)
     version = version.strip()
@@ -789,12 +1591,15 @@ def register_software(
         )
     except ConfigEditError as exc:
         raise SoftwareError(str(exc)) from exc
-    return {
+    data = {
         "destination": "config",
         "version": version,
         "build": build,
         "pinned": ["splunk_defaults.splunk_version", "splunk_defaults.splunk_build"],
     }
+    if config_path is not None:
+        _register_download_notes(data, Path(config_path))
+    return data
 
 
 def format_software_register_text(data: Any) -> str:
@@ -803,6 +1608,18 @@ def format_software_register_text(data: Any) -> str:
     version = data.get("version")
     build = data.get("build")
     if data.get("destination") == "config":
+        if version == "latest":
+            lines = ["Set splunk_version=latest in splunk_config.yml (unsets splunk_build)."]
+            channel = data.get("channel")
+            if channel:
+                lines.append("Effective channel: %s." % channel)
+            overlays = data.get("overlays") or []
+            if overlays:
+                lines.append(
+                    "Host or env splunk_version overlays still win: %s."
+                    % ", ".join(str(item) for item in overlays)
+                )
+            return "\n".join(lines) + "\n"
         channel = data.get("channel")
         if channel and not version:
             return "Pinned splunk_channel=%s in splunk_config.yml.\n" % channel
@@ -839,6 +1656,19 @@ def parse_any_tarball(name: str) -> Optional[Dict[str, str]]:
     }
 
 
+def _daily_series_branch(version: Optional[str]) -> Optional[str]:
+    """latest → develop; 10.6 / 10.6.x → sustain/splunk-M.N; exact pins → no branch."""
+    text = (version or "").strip()
+    if not text or text.lower() == "latest":
+        return "develop"
+    if text.lower().endswith(".x"):
+        text = text[:-2]
+    pieces = [part for part in text.split(".") if part]
+    if len(pieces) == 2 and all(part.isdigit() for part in pieces):
+        return "sustain/splunk-%s.%s" % (pieces[0], pieces[1])
+    return None
+
+
 def _fetch_build_query(
     product: str,
     channel: str,
@@ -846,17 +1676,26 @@ def _fetch_build_query(
     version: Optional[str] = None,
     build: Optional[str] = None,
 ) -> str:
+    ch = (channel or "ga").strip() or "ga"
     params: Dict[str, str] = {
-        "product": fetcher_product(product, channel),
+        "product": product if ch == "daily" else fetcher_product(product, ch),
         "plat_pkg": plat_pkg(architecture),
     }
-    if version and version != "latest":
-        params["version"] = version
-    if build:
-        params["sha"] = build
-    if channel == "daily":
-        params["branch"] = "develop"
+    wanted = (version or "").strip()
+    if ch == "daily":
+        branch = _daily_series_branch(wanted)
+        if branch:
+            params["branch"] = branch
+        elif wanted and wanted.lower() != "latest":
+            params["version"] = wanted
+        if build:
+            params["sha"] = build
         params["unreleased"] = "on"
+    else:
+        if wanted and wanted.lower() != "latest":
+            params["version"] = wanted
+        if build:
+            params["sha"] = build
     params["deliver_as"] = "url"
     return urlencode(params)
 
@@ -955,7 +1794,11 @@ def resolve(
     source: Optional[str] = None,
     http: Any = None,
 ) -> Optional[Dict[str, str]]:
-    """Resolve identity. Channel beta/daily never reads the catalog."""
+    """Resolve identity. Channel beta/daily never reads the catalog.
+
+    Beta/daily ask the fetcher when SPA_FETCHER_URL is set. GA uses catalog ∪ disk.
+    GA search lists splunk.com and does not call resolve.
+    """
     arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
     ch = (channel or "ga").strip() or "ga"
     src = (source or "").strip()
@@ -1033,46 +1876,112 @@ def search_software(
     product: Optional[str] = None,
     channel: Optional[str] = None,
     source: Optional[str] = None,
+    downloaded: bool = False,
     http: Any = None,
 ) -> Dict[str, Any]:
     arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
     products: Sequence[str] = (product,) if product else PRODUCTS
     ch = (channel or "ga").strip() or "ga"
     items: List[Dict[str, str]] = []
-    for prod in products:
-        identity = resolve(
+    notes: List[str] = []
+    if downloaded:
+        items = _downloaded_search_items(
             software_dir,
-            product=prod,
-            version=str(version or "latest").strip() or "latest",
+            version=version,
             architecture=arch,
-            splunk_build=build,
+            product=product,
             channel=ch,
-            source=source,
-            http=http,
         )
-        if identity is None:
-            raise SoftwareError(
-                "No identity for %s version %s architecture %s. %s"
-                % (prod, version or "latest", arch, missing_identity_hint())
+        payload: Dict[str, Any] = {"software_dir": str(software_dir), "items": items}
+        if len(items) == 1:
+            payload.update(items[0])
+        return payload
+    if ch == "ga":
+        public = fetch_public_ga(http)
+        notes.extend(str(note) for note in (public.get("notes") or []) if note)
+        wanted = None if version is None else str(version).strip()
+        if wanted and wanted.lower() == "latest":
+            items = _latest_ga_search_items(
+                software_dir,
+                products=products,
+                architecture=arch,
+                public=public,
             )
-        row: Dict[str, str] = {
-            "product": prod,
-            "version": identity["version"],
-            "build": identity["build"],
-            "architecture": identity.get("architecture") or arch,
-            "filename": identity.get("filename")
-            or package_filename(
+            if not items and not public.get("ok"):
+                raise SoftwareError(UNREACHABLE_EMPTY)
+        elif public.get("ok"):
+            current = _ga_identities(list(public.get("current") or []))
+            history = _ga_identities(list(public.get("history") or []))
+            by_version = {row["version"]: row for row in history}
+            by_version.update({row["version"]: row for row in current})
+            latest = _highest_identity(current)
+            matching = [
+                ident
+                for ident in by_version.values()
+                if version_matches(wanted, ident["version"], latest)
+            ]
+            items = _search_rows(
+                matching,
+                products,
+                arch,
+                channel="ga",
+                default_source="splunk.com",
+                software_dir=software_dir,
+            )
+        else:
+            local = _local_ga_identities(
+                software_dir, product=product, architecture=arch
+            )
+            latest = _highest_identity(local)
+            matching = [
+                ident
+                for ident in local
+                if version_matches(wanted, ident["version"], latest)
+            ]
+            items = _search_rows(
+                matching,
+                products,
+                arch,
+                channel="ga",
+                default_source="catalog",
+                software_dir=software_dir,
+            )
+            if not items:
+                raise SoftwareError(UNREACHABLE_EMPTY)
+    else:
+        for prod in products:
+            identity = resolve(
+                software_dir,
+                product=prod,
+                version=str(version or "latest").strip() or "latest",
+                architecture=arch,
+                splunk_build=build,
+                channel=ch,
+                source=source,
+                http=http,
+            )
+            if identity is None:
+                raise SoftwareError(
+                    "No identity for %s version %s architecture %s. %s"
+                    % (prod, version or "latest", arch, missing_identity_hint())
+                )
+            filename = identity.get("filename") or package_filename(
                 prod, identity["version"], identity["build"], arch, channel=ch
-            ),
-            "source": identity.get("source") or "catalog",
-            "channel": ch,
-        }
-        if ch == "ga":
-            row["url"] = identity.get("url") or ga_download_url(
-                prod, identity["version"], identity["build"], arch
             )
-        items.append(row)
+            row: Dict[str, str] = {
+                "product": prod,
+                "version": identity["version"],
+                "build": identity["build"],
+                "architecture": identity.get("architecture") or arch,
+                "filename": filename,
+                "source": identity.get("source") or "catalog",
+                "channel": ch,
+                "status": _tarball_status(software_dir, filename, ch),
+            }
+            items.append(row)
     payload: Dict[str, Any] = {"software_dir": str(software_dir), "items": items}
+    if notes:
+        payload["notes"] = notes
     if len(items) == 1:
         payload.update(items[0])
     return payload
@@ -1190,40 +2099,69 @@ def prune_catalog(
 
 
 def refresh_catalog(software_dir: Path, http: Any = None) -> Dict[str, Any]:
-    if not fetcher_is_configured():
-        raise SoftwareError(FETCHER_UNREACHABLE)
-    fetched = fetch_build("splunk", channel="ga", http=http)
+    fetched = fetch_public_ga(http)
+    current = _ga_identities(fetched.get("current") or [])
+    if not fetched.get("ok") or not current:
+        raise SoftwareError(UNREACHABLE_EMPTY)
+    latest = max(current, key=lambda row: _version_sort_key(row["version"]))
     catalog = read_catalog(software_dir)
-    rows = list(catalog.get("versions") or [])
-    replaced = False
-    for row in rows:
-        if row["version"] == fetched["version"]:
-            row["build"] = fetched["build"]
-            replaced = True
-            break
-    if not replaced:
-        rows.append({"version": fetched["version"], "build": fetched["build"]})
-    catalog["versions"] = rows
+    existing = [
+        {"version": str(row["version"]), "build": str(row.get("build") or "")}
+        for row in (catalog.get("versions") or [])
+        if isinstance(row, dict) and row.get("version")
+    ]
+    notes: List[str] = []
+    if HISTORY_UNAVAILABLE_NOTE in (fetched.get("notes") or []):
+        by_version = {row["version"]: dict(row) for row in existing}
+        by_version[latest["version"]] = {
+            "version": latest["version"],
+            "build": latest["build"],
+        }
+        catalog["versions"] = list(by_version.values())
+        notes.append(HISTORY_MERGE_NOTE)
+    else:
+        public = _ga_identities(
+            list(fetched.get("current") or []) + list(fetched.get("history") or [])
+        )
+        window = [
+            {"version": ident["version"], "build": ident["build"]}
+            for ident in public
+            if in_window(ident["version"], latest["version"])
+        ]
+        window_versions = {row["version"] for row in window}
+        kept_outside = [
+            row
+            for row in existing
+            if row["version"] not in window_versions
+            and not in_window(row["version"], latest["version"])
+        ]
+        catalog["versions"] = window + kept_outside
     write_catalog(software_dir, catalog)
     pruned = prune_catalog(software_dir, catalog)
     catalog["versions"] = pruned["versions"]
     write_catalog(software_dir, catalog)
-    return {
-        "version": fetched["version"],
-        "build": fetched["build"],
+    payload: Dict[str, Any] = {
+        "version": latest["version"],
+        "build": latest["build"],
+        "count": len(pruned.get("versions") or []),
         "kept_referenced": pruned.get("kept_referenced") or [],
         "pruned": pruned.get("pruned") or [],
         "warnings": pruned.get("warnings") or [],
         "software_dir": str(software_dir),
     }
+    if notes:
+        payload["notes"] = notes
+    return payload
 
 
 def format_software_refresh_text(data: Any) -> str:
     if not isinstance(data, dict):
         return str(data) + "\n"
-    lines = [
-        "Refreshed catalog to %s build %s." % (data.get("version"), data.get("build"))
-    ]
+    count = data.get("count")
+    latest = "Refreshed catalog to %s build %s" % (data.get("version"), data.get("build"))
+    if count:
+        latest += " (%s GA versions)" % count
+    lines = [latest + "."]
     for version in data.get("kept_referenced") or []:
         lines.append("Kept %s because an environment still references it." % version)
     for warning in data.get("warnings") or []:
@@ -1231,7 +2169,12 @@ def format_software_refresh_text(data: Any) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_run_extra_vars(env_dir: Path, basenames: Dict[str, Optional[str]]) -> Dict[str, str]:
+def write_run_extra_vars(
+    env_dir: Path,
+    basenames: Dict[str, Optional[str]],
+    ga_identities: Optional[Dict[str, Dict[str, str]]] = None,
+    prerelease_urls: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
     if yaml is None:
         raise SoftwareError("PyYAML is required to write run extra-vars")
     root = Path(env_dir)
@@ -1242,7 +2185,27 @@ def write_run_extra_vars(env_dir: Path, basenames: Dict[str, Optional[str]]) -> 
         for key, value in basenames.items()
         if value
     }
-    payload = {"spa_software_prerelease_basenames": mapping}
+    payload: Dict[str, Any] = {"spa_software_prerelease_basenames": mapping}
+    if ga_identities is not None:
+        cleaned: Dict[str, Dict[str, Dict[str, str]]] = {}
+        for product, by_arch in ga_identities.items():
+            if not isinstance(by_arch, dict):
+                continue
+            arch_map: Dict[str, Dict[str, str]] = {}
+            for architecture, ident in by_arch.items():
+                if not isinstance(ident, dict):
+                    continue
+                version = str(ident.get("version") or "").strip()
+                build = str(ident.get("build") or "").strip()
+                if version and build:
+                    arch_map[str(architecture)] = {"version": version, "build": build}
+            if arch_map:
+                cleaned[str(product)] = arch_map
+        payload["spa_software_ga_identities"] = cleaned
+    if prerelease_urls:
+        payload["spa_software_prerelease_urls"] = {
+            key: value for key, value in prerelease_urls.items() if value
+        }
     path.write_text(
         yaml.safe_dump(payload, sort_keys=False, default_flow_style=False),
         encoding="utf-8",
@@ -1259,6 +2222,44 @@ def cleanup_run_extra_vars(path: Any) -> None:
             target.unlink()
     except OSError:
         return
+
+
+def prerelease_guest_urls_for_config(
+    software_dir: Path,
+    config: Dict[str, Any],
+    provider: Optional[str] = None,
+    http: Any = None,
+) -> Dict[str, Dict[str, str]]:
+    """One fetch_build per product at deploy time for CCM host-download beta/daily.
+
+    Never called at validate. Never persists the URL outside the run extra-vars file.
+    """
+    from spa.preflight import product_host_download, required_installer_specs
+
+    if provider != "ccm":
+        return {}
+    found: Dict[str, Dict[str, str]] = {}
+    for spec in required_installer_specs(config):
+        product = spec["arch_type"]
+        channel = spec.get("channel") or "ga"
+        if product == "windowsforwarder" or channel not in ("beta", "daily"):
+            continue
+        if not product_host_download(config, product):
+            continue
+        version = spec["version"]
+        fetched = fetch_build(
+            product,
+            channel=channel,
+            architecture=spec["architecture"],
+            version=None if version == "latest" else version,
+            build=spec.get("build") or None,
+            http=http,
+        )
+        found[product] = {
+            "url": fetched["artifact_url"],
+            "filename": fetched["filename"],
+        }
+    return found
 
 
 def prerelease_basenames_for_config(
@@ -1279,20 +2280,9 @@ def prerelease_basenames_for_config(
         if build and version != "latest":
             name = package_filename(product, version, build, arch, channel=channel)
         else:
-            name = ""
-            if folder.is_dir():
-                for entry in sorted(folder.iterdir()):
-                    if not entry.is_file():
-                        continue
-                    parsed = parse_any_tarball(entry.name)
-                    if not parsed or parsed["product"] != product:
-                        continue
-                    if channel == "beta" and parsed["channel"] != "beta":
-                        continue
-                    if channel == "daily" and parsed["channel"] == "beta":
-                        continue
-                    name = entry.name
-                    break
+            name = newest_prerelease_filename(
+                folder, product, channel, arch, version=version
+            ) or ""
             if not name:
                 continue
         if (folder / name).is_file():

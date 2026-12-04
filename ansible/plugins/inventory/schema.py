@@ -506,7 +506,7 @@ class SplunkDefaultsConfig(BaseModel):
     )
     splunk_channel: Optional[Literal["ga", "beta", "daily"]] = Field(
         None,
-        description="Installer channel: ga, beta, or daily. Default ga. Omit the key to keep that.",
+        description="Installer channel: ga, beta, or daily. Default ga. Omit the key to keep that. beta/daily host download is valid on CCM when SPA_FETCHER_URL is set; AWS, VirtualBox, and external upload from prerelease/.",
     )
     splunk_user: Optional[str] = Field(
         None,

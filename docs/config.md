@@ -293,7 +293,7 @@ cup:
 | `splunk_defaults.splunk_admin_password` | string | required | Password for the Splunk admin user. Required. A literal password or an env lookup. |
 | `splunk_defaults.splunk_architecture` | string | optional; default='amd64'; pattern=^(amd64\|x86_64\|arm64)$ | CPU suffix of the Splunk tarball: amd64, x86_64, or arm64. This is not the machine running spa. |
 | `splunk_defaults.splunk_build` | string | optional; pattern=^[0-9a-f]{12}$ | Twelve-character Splunk build id used with a dotted splunk_version. No default. Omit the key to resolve the build from the catalog or a matching tarball on disk. |
-| `splunk_defaults.splunk_channel` | enum | optional; default='ga'; allowed=ga\|beta\|daily | Installer channel: ga, beta, or daily. |
+| `splunk_defaults.splunk_channel` | enum | optional; default='ga'; allowed=ga\|beta\|daily | Installer channel: ga, beta, or daily. beta/daily host download is valid on CCM when SPA_FETCHER_URL is set; AWS, VirtualBox, and external upload from prerelease/. |
 | `splunk_defaults.splunk_conf` | map[string, map[string, any]] | optional | Extra Splunk conf stanzas: file name, then stanza, then key. No default. Omit the key to add none. |
 | `splunk_defaults.splunk_download` | object | optional | Whether the host downloads installers or the controller uploads them from Software. Holds no value itself. |
 | `splunk_defaults.splunk_download.splunk` | boolean | optional; default=False | When true, the host downloads the Splunk Enterprise tarball from the public CDN. A matching file on the controller is not required. When false, the controller uploads the archive from Software. |
@@ -402,7 +402,7 @@ splunk_defaults:
 
 `splunk_defaults.splunk_channel`
 
-ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL and always upload from Software/prerelease. Do not set splunk_download true for those channels.
+ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL. CCM can host-download those channels when splunk_download is true. AWS, VirtualBox, and external must upload from Software/prerelease.
 
 ```yaml
 splunk_defaults:
@@ -614,7 +614,7 @@ splunk_defaults:
 
 `splunk_defaults.splunk_version`
 
-Which installer to install. latest is the highest version across catalog rows and GA tarballs on disk, not a download from splunk.com. Pin a dotted version such as 10.1.0 when several versions are present. Can override per host or per splunk_environments entry.
+Which installer to install. On upload, latest is the newest matching GA tarball on disk (the catalog is not required). On host download, latest is the newest catalog row. Pin a dotted version such as 10.1.0 when several versions are present. Can override per host or per splunk_environments entry.
 
 ```yaml
 splunk_defaults:

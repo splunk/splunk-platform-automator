@@ -453,10 +453,23 @@ def _resolve_path(name: str, paths: SpaPaths, extra_dir: Optional[str] = None) -
     raise PlaybookError("Unknown playbook: %s" % name)
 
 
-def _software_extra_vars_path(paths: SpaPaths) -> Optional[str]:
-    """Write run-scoped non-GA basenames under SPA_ENV_DIR. Never includes a URL."""
+def _software_extra_vars_path(
+    paths: SpaPaths, *, resolve_guest_urls: bool = False
+) -> Optional[str]:
+    """Write run-scoped identities and non-GA basenames under SPA_ENV_DIR.
+
+    CCM guest URLs are resolved only when resolve_guest_urls is true (deploy_site).
+    GA identities are only for requested version latest, keyed by architecture.
+    """
     from spa.preflight import load_config_mapping
-    from spa.software import prerelease_basenames_for_config, write_run_extra_vars
+    from spa.providers import provider_from_config
+    from spa.software import (
+        SoftwareError,
+        install_identities,
+        prerelease_basenames_for_config,
+        prerelease_guest_urls_for_config,
+        write_run_extra_vars,
+    )
 
     config_file = Path(paths.config_file)
     if not config_file.is_file():
@@ -465,10 +478,45 @@ def _software_extra_vars_path(paths: SpaPaths) -> Optional[str]:
         cfg = load_config_mapping(config_file)
     except Exception:
         return None
+    provider = provider_from_config(cfg)
     names = prerelease_basenames_for_config(Path(paths.software_dir), cfg)
-    if not names:
+    ga: Dict[str, Dict[str, Dict[str, str]]] = {}
+    try:
+        for row in install_identities(Path(paths.software_dir), cfg, provider=provider):
+            if (row.get("channel") or "ga") != "ga":
+                continue
+            if (row.get("requested_version") or "") != "latest":
+                continue
+            product = str(row.get("product") or "")
+            architecture = str(row.get("architecture") or "amd64")
+            version = str(row.get("version") or "")
+            build = str(row.get("build") or "")
+            if not product or not version or not build:
+                continue
+            ga.setdefault(product, {})[architecture] = {
+                "version": version,
+                "build": build,
+            }
+    except SoftwareError:
+        ga = {}
+    urls: Dict[str, Dict[str, str]] = {}
+    if resolve_guest_urls:
+        urls = prerelease_guest_urls_for_config(
+            Path(paths.software_dir), cfg, provider=provider
+        )
+    url_map = {product: row["url"] for product, row in urls.items() if row.get("url")}
+    for product, row in urls.items():
+        filename = row.get("filename")
+        if filename and product not in names:
+            names[product] = filename
+    if not names and not ga and not url_map:
         return None
-    return write_run_extra_vars(Path(paths.spa_env_dir), names)["path"]
+    return write_run_extra_vars(
+        Path(paths.spa_env_dir),
+        names,
+        ga_identities=ga,
+        prerelease_urls=url_map or None,
+    )["path"]
 
 
 def run_playbook(
@@ -484,6 +532,8 @@ def run_playbook(
     timestamps: bool = False,
     color: bool = False,
     run_log: Optional[Any] = None,
+    *,
+    resolve_guest_urls: bool = False,
 ) -> int:
     apply_paths_env(paths)
     from spa.runlog import CALLBACK_EVENT_PREFIX, RunLog, redact
@@ -491,7 +541,9 @@ def run_playbook(
 
     extra_vars_path = None
     try:
-        extra_vars_path = _software_extra_vars_path(paths)
+        extra_vars_path = _software_extra_vars_path(
+            paths, resolve_guest_urls=resolve_guest_urls
+        )
         extra_args = list(extra or [])
         if extra_vars_path:
             extra_args.extend(["-e", "@%s" % extra_vars_path])

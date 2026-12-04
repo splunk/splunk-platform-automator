@@ -1944,6 +1944,7 @@ def _assert_usage_rejection(argv, message):
         (["software"], "spa software search"),
         (["software"], "spa software register --version V --build B --yes"),
         (["software"], "spa software download --yes"),
+        (["software"], "spa software refresh --yes"),
         (["software"], "spa software auth check"),
         (["config", "templates"], "spa config templates needs an action."),
         (["config", "tpl"], "spa config templates needs an action."),

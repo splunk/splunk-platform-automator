@@ -387,6 +387,8 @@ except ConfigValidationError as e:
             "message": controller_data_message(controller, playbook_dirs),
         }
     )
+    if controller.notes:
+        data["notes"] = list(controller.notes)
 
     _note(
         on_progress,
@@ -548,6 +550,10 @@ def format_validate_text(result: CommandResult) -> str:
             lines.append("Warning: %s" % (warning.get("message") or warning.get("id")))
         else:
             lines.append("Warning: %s" % warning)
+    for note in data.get("notes") or []:
+        text = str(note).strip()
+        if text:
+            lines.append(text)
     if result.ok:
         lines.append("=== Validation complete ===")
     return "\n".join(lines) + "\n"

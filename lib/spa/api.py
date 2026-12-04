@@ -441,6 +441,7 @@ class SpaSession(Protocol):
         product: Optional[str] = None,
         channel: Optional[str] = None,
         source: Optional[str] = None,
+        downloaded: bool = False,
     ) -> CommandResult: ...
 
     def software_refresh(
@@ -2183,11 +2184,13 @@ class LocalSpaSession:
             )
 
         from spa.cup import require_cup_binary
+        from spa.providers import provider_from_config
 
         try:
             config = load_config_mapping(Path(self.paths.config_file))
         except Exception:
             config = {}
+        provider = provider_from_config(config)
         cup_error = require_cup_binary(config)
         if cup_error:
             return CommandResult(ok=False, error=cup_error, code=1)
@@ -2200,7 +2203,29 @@ class LocalSpaSession:
             resolved = self._resolve_hosts(hosts)
         except HostLookupError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
+        from spa.software import SoftwareError, install_identities, install_plan_notes, software_plan
+
+        plan_notes = list(controller.notes)
+        plan: List[Dict[str, str]] = []
+        try:
+            identities = install_identities(
+                Path(controller.software_dir or self.paths.software_dir),
+                config,
+                provider=provider,
+            )
+            plan = software_plan(identities)
+            if not plan_notes:
+                plan_notes = install_plan_notes(identities)
+        except SoftwareError:
+            pass
         details = list(self._confirm_details(resolved) or [])
+        if not confirm:
+            details.extend(plan_notes)
+        elif not agent:
+            import sys
+
+            for line in plan_notes:
+                print("Note: %s" % line, file=sys.stderr)
         blocked = self._confirm_gate(
             "deploy",
             confirm=confirm,
@@ -2210,6 +2235,23 @@ class LocalSpaSession:
         )
         if blocked:
             return blocked
+
+        def _with_plan(result: CommandResult) -> CommandResult:
+            data = dict(result.data or {})
+            if plan_notes or data.get("notes"):
+                merged: List[str] = []
+                for note in list(data.get("notes") or []) + list(plan_notes):
+                    text = str(note)
+                    if text not in merged:
+                        merged.append(text)
+                if merged:
+                    data["notes"] = merged
+            if plan:
+                data["software_plan"] = plan
+            return CommandResult(
+                ok=result.ok, error=result.error, data=data, code=result.code
+            )
+
         if will_create:
             created = self._run_lifecycle_playbook(
                 "provision",
@@ -2224,7 +2266,7 @@ class LocalSpaSession:
                 skip_confirm=True,
             )
             if not created.ok:
-                return created
+                return _with_plan(created)
         from spa.hosts import HostsError, ping_hosts
 
         log = self._run_log(
@@ -2263,43 +2305,59 @@ class LocalSpaSession:
             ):
                 guest_note = guest_mismatch_archive_reason(
                     Path(controller.software_dir or self.paths.software_dir),
-                    load_config_mapping(Path(self.paths.config_file)),
+                    config,
                     exc.rows,
+                    provider=provider,
                 )
                 if guest_note:
                     error = "%s\n%s" % (error, guest_note)
-            return CommandResult(ok=False, error=error, code=1, data=data)
+            return _with_plan(CommandResult(ok=False, error=error, code=1, data=data))
         log.emit_host_check(checked.get("hosts") or [])
         confirmed = software_archive_error(
             Path(controller.software_dir or self.paths.software_dir),
-            load_config_mapping(Path(self.paths.config_file)),
+            config,
+            provider=provider,
         )
         if confirmed:
             log.finish(1)
             data = log.envelope_fields()
-            return CommandResult(ok=False, error=confirmed, code=1, data=data)
+            return _with_plan(CommandResult(ok=False, error=confirmed, code=1, data=data))
         args = with_ansible_limit(extra, resolved)
         try:
             playbook = resolve("deploy_site", self.paths)
         except PlaybookError as exc:
             log.finish(1)
-            return CommandResult(
-                ok=False, error=str(exc), code=1, data=log.envelope_fields()
+            return _with_plan(
+                CommandResult(
+                    ok=False, error=str(exc), code=1, data=log.envelope_fields()
+                )
             )
-        rc = run_playbook(
-            playbook,
-            self.paths,
-            args,
-            on_progress=self.on_progress,
-            command="deploy",
-            agent=agent,
-            ansible_output=ansible_output or verbose,
-            native_output=native_output,
-            verbosity=verbosity,
-            timestamps=timestamps,
-            color=color,
-            run_log=log,
-        )
+        try:
+            rc = run_playbook(
+                playbook,
+                self.paths,
+                args,
+                on_progress=self.on_progress,
+                command="deploy",
+                agent=agent,
+                ansible_output=ansible_output or verbose,
+                native_output=native_output,
+                verbosity=verbosity,
+                timestamps=timestamps,
+                color=color,
+                run_log=log,
+                resolve_guest_urls=True,
+            )
+        except SoftwareError as exc:
+            log.finish(1)
+            return _with_plan(
+                CommandResult(
+                    ok=False,
+                    error=str(exc),
+                    code=1,
+                    data=log.envelope_fields(),
+                )
+            )
         log.finish(rc)
         data: Dict[str, Any] = {"playbook": "deploy_site"}
         data.update(log.envelope_fields())
@@ -2310,18 +2368,22 @@ class LocalSpaSession:
             if cup_result is not None:
                 data["cup"] = cup_result.data or {}
                 if not cup_result.ok:
-                    return CommandResult(
-                        ok=False,
-                        error=cup_result.error or "cup connect failed",
-                        code=cup_result.code or 1,
-                        data=data,
+                    return _with_plan(
+                        CommandResult(
+                            ok=False,
+                            error=cup_result.error or "cup connect failed",
+                            code=cup_result.code or 1,
+                            data=data,
+                        )
                     )
             data = self._lifecycle_next("deploy", data)
-        return CommandResult(
-            ok=rc == 0,
-            code=rc,
-            data=data,
-            error=None if rc in (0, 130) else "playbook failed",
+        return _with_plan(
+            CommandResult(
+                ok=rc == 0,
+                code=rc,
+                data=data,
+                error=None if rc in (0, 130) else "playbook failed",
+            )
         )
 
     def suspend(
@@ -2822,10 +2884,22 @@ class LocalSpaSession:
         product: Optional[str] = None,
         channel: Optional[str] = None,
         source: Optional[str] = None,
+        downloaded: bool = False,
     ) -> CommandResult:
         from spa import software as software_mod
 
         software = self._software_dir(software_dir)
+        ch = (channel or "ga").strip() or "ga"
+        if (
+            ch in ("beta", "daily")
+            and not downloaded
+            and not software_mod.fetcher_is_configured()
+        ):
+            return CommandResult(
+                ok=False,
+                error="spa software search --channel %s needs SPA_FETCHER_URL" % ch,
+                code=2,
+            )
         try:
             data = software_mod.search_software(
                 software,
@@ -2835,6 +2909,7 @@ class LocalSpaSession:
                 product=product,
                 channel=channel,
                 source=source,
+                downloaded=downloaded,
             )
         except software_mod.SoftwareError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
