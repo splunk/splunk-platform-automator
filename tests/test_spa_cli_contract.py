@@ -613,8 +613,10 @@ HELP_CONTRACTS = [
             "usage: spa software",
             "ACTION",
             "list",
+            "search",
             "register",
             "download",
+            "auth",
             "spa software needs an action",
         ],
     ),
@@ -653,6 +655,32 @@ HELP_CONTRACTS = [
             "--yes",
             "Splunk General Terms",
             "https://www.splunk.com/en_us/legal/splunk-general-terms.html",
+        ],
+    ),
+    (
+        ["software", "search", "--help"],
+        [
+            "usage: spa software search",
+            "--version",
+            "--build",
+            "--architecture",
+            "--product",
+            "--software-dir",
+        ],
+    ),
+    (
+        ["software", "auth", "--help"],
+        [
+            "usage: spa software auth",
+            "check",
+            "spa software auth needs an action",
+        ],
+    ),
+    (
+        ["software", "auth", "check", "--help"],
+        [
+            "usage: spa software auth check",
+            "SPA_FETCHER_URL",
         ],
     ),
     (
@@ -1195,6 +1223,15 @@ def _help_action_names():
                 continue
             if parent == "provider" and name == "ccm":
                 continue
+            if parent == "software" and name == "auth":
+                names.add("software auth")
+                nested = run_spa_inprocess(
+                    ["--no-agent", "software", "auth", "--help"]
+                )
+                assert nested.returncode == 0, nested.stderr
+                for nested_name, _nested_alias in _command_rows(nested.stdout):
+                    names.add("software auth %s" % nested_name)
+                continue
             names.add("%s %s" % (parent, name))
     catalogs = (
         (["run", "--help"], "spa run list", "run list"),
@@ -1327,6 +1364,17 @@ def test_agent_schema_is_complete_and_documented():
     assert "Splunk General Terms" in download_yes["help"]
     assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in download_yes["help"]
     assert "confirm" in download_yes["help"].lower()
+    assert "software search" in by_name
+    assert by_name["software search"]["example"] == "spa --agent software search"
+    search_flags = {flag["long"] for flag in by_name["software search"].get("flags") or []}
+    assert "--software-dir" in search_flags
+    assert "--channel" not in search_flags
+    assert "--source" not in search_flags
+    assert "software refresh" not in by_name
+    assert "software auth check" in by_name
+    assert by_name["software auth check"]["example"] == (
+        "spa --agent software auth check"
+    )
     assert "--markdown" in {flag["long"] for flag in by_name["agent schema"]["flags"]}
     assert "features" not in by_name
     assert "--markdown" in {flag["long"] for flag in by_name["config schema"]["flags"]}
@@ -1387,8 +1435,10 @@ def test_agent_schema_is_complete_and_documented():
         "licenses": ("spa licenses list", "spa licenses add FILE --yes"),
         "software": (
             "spa software list",
+            "spa software search",
             "spa software register --version V --build B --yes",
             "spa software download --yes",
+            "spa software auth check",
         ),
         "cup": ("spa cup list", "spa cup connect --yes"),
         "provider aws": (

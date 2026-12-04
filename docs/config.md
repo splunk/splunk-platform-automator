@@ -293,6 +293,7 @@ cup:
 | `splunk_defaults.splunk_admin_password` | string | required | Password for the Splunk admin user. Required. A literal password or an env lookup. |
 | `splunk_defaults.splunk_architecture` | string | optional; default='amd64'; pattern=^(amd64\|x86_64\|arm64)$ | CPU suffix of the Splunk tarball: amd64, x86_64, or arm64. This is not the machine running spa. |
 | `splunk_defaults.splunk_build` | string | optional; pattern=^[0-9a-f]{12}$ | Twelve-character Splunk build id used with a dotted splunk_version. No default. Omit the key to resolve the build from the catalog or a matching tarball on disk. |
+| `splunk_defaults.splunk_channel` | enum | optional; default='ga'; allowed=ga\|beta\|daily | Installer channel: ga, beta, or daily. |
 | `splunk_defaults.splunk_conf` | map[string, map[string, any]] | optional | Extra Splunk conf stanzas: file name, then stanza, then key. No default. Omit the key to add none. |
 | `splunk_defaults.splunk_download` | object | optional | Whether the host downloads installers or the controller uploads them from Software. Holds no value itself. |
 | `splunk_defaults.splunk_download.splunk` | boolean | optional; default=False | When true, the host downloads the Splunk Enterprise tarball from the public CDN. A matching file on the controller is not required. When false, the controller uploads the archive from Software. |
@@ -346,6 +347,7 @@ cup:
 | `splunk_environments` | list[object] | optional | Named Splunk environments inside one config. Holds no value itself. |
 | `splunk_environments[].splunk_admin_password` | string | optional | Admin password for hosts in this environment. Overrides the global password. No default. Omit the key to inherit it. Use an env lookup when you set it. |
 | `splunk_environments[].splunk_build` | string | optional; pattern=^[0-9a-f]{12}$ | Build id for hosts in this environment. Overrides the global build. No default. Omit the key to inherit it. |
+| `splunk_environments[].splunk_channel` | enum | optional; allowed=ga\|beta\|daily | Installer channel for hosts in this environment. Overrides the global channel. No default. Omit the key to inherit it. |
 | `splunk_environments[].splunk_env_name` | string | required | Name of this environment inside the config. Required. |
 | `splunk_environments[].splunk_indexes` | map[string, any] | optional | Index map for this environment. Overrides the global indexes. No default. Omit the key to inherit them. |
 | `splunk_environments[].splunk_license_file` | string | optional | License file for this environment. Overrides the global license file. No default. Omit the key to inherit it. |
@@ -394,6 +396,17 @@ Pin a twelve-character build id with a dotted splunk_version when the version is
 ```yaml
 splunk_defaults:
   splunk_build: abcdef012345
+```
+
+#### Splunk installer channel
+
+`splunk_defaults.splunk_channel`
+
+ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL and always upload from Software/prerelease. Do not set splunk_download true for those channels.
+
+```yaml
+splunk_defaults:
+  splunk_channel: ga
 ```
 
 #### Extra Splunk .conf stanzas
@@ -672,6 +685,7 @@ splunk_systemd: {}
 | `splunk_hosts[].splunk_admin_password` | string | optional | Per-host override of splunk_defaults.splunk_admin_password. No default. Omit the key to inherit the global password. Use an env lookup when you set it. |
 | `splunk_hosts[].splunk_architecture` | string | optional; pattern=^(amd64\|x86_64\|arm64)$ | Per-host override of splunk_defaults.splunk_architecture. Tarball CPU suffix for this host only. No default. Omit the key to inherit the global architecture. |
 | `splunk_hosts[].splunk_build` | string | optional; pattern=^[0-9a-f]{12}$ | Per-host override of splunk_defaults.splunk_build. Installer build for this host only. No default. Omit the key to inherit the global build. |
+| `splunk_hosts[].splunk_channel` | enum | optional; allowed=ga\|beta\|daily | Per-host override of splunk_defaults.splunk_channel. Installer channel for this host only. No default. Omit the key to inherit the global channel. |
 | `splunk_hosts[].splunk_conf` | map[string, map[string, any]] | optional | Per-host override of splunk_defaults.splunk_conf. Extra conf stanzas for this host only. No default. Omit the key to inherit the global stanzas. |
 | `splunk_hosts[].splunk_env` | string | optional | Environment name from splunk_environments. No default. Omit the key when the config has one environment. |
 | `splunk_hosts[].splunk_fips` | boolean | optional | Per-host override of splunk_defaults.splunk_fips. When true, install this host in FIPS mode. No default. Omit the key to inherit the global FIPS setting. |

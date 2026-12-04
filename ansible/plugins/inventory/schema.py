@@ -504,6 +504,10 @@ class SplunkDefaultsConfig(BaseModel):
         pattern=SPLUNK_BUILD_PATTERN,
         description="Twelve-character Splunk build id used with a dotted splunk_version. No default. Omit the key to resolve the build from the catalog or a matching tarball on disk.",
     )
+    splunk_channel: Optional[Literal["ga", "beta", "daily"]] = Field(
+        None,
+        description="Installer channel: ga, beta, or daily. Default ga. Omit the key to keep that.",
+    )
     splunk_user: Optional[str] = Field(
         None,
         description="OS account that runs Splunk. Default splunk. Omit the key to keep that.",
@@ -1382,6 +1386,10 @@ class SplunkEnvironment(BaseModel):
         pattern=SPLUNK_BUILD_PATTERN,
         description="Build id for hosts in this environment. Overrides the global build. No default. Omit the key to inherit it.",
     )
+    splunk_channel: Optional[Literal["ga", "beta", "daily"]] = Field(
+        None,
+        description="Installer channel for hosts in this environment. Overrides the global channel. No default. Omit the key to inherit it.",
+    )
     splunk_admin_password: Optional[str] = Field(
         None,
         description="Admin password for hosts in this environment. Overrides the global password. No default. Omit the key to inherit it. Use an env lookup when you set it.",
@@ -1672,6 +1680,10 @@ class SplunkHost(BaseModel):
         None,
         pattern=SPLUNK_BUILD_PATTERN,
         description="Per-host override of splunk_defaults.splunk_build. Installer build for this host only. No default. Omit the key to inherit the global build.",
+    )
+    splunk_channel: Optional[Literal["ga", "beta", "daily"]] = Field(
+        None,
+        description="Per-host override of splunk_defaults.splunk_channel. Installer channel for this host only. No default. Omit the key to inherit the global channel.",
     )
     splunk_architecture: Optional[str] = Field(
         None,

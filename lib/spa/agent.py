@@ -1182,7 +1182,7 @@ COMMAND_SCHEMA = {
         },
         {
             "name": "software",
-            "summary": "List, register, or download Splunk installer catalog and on-disk status. Bare spa software exits 2.",
+            "summary": "List, search, register, download, or check Splunk installer catalog. Bare spa software exits 2.",
             "example": "spa --agent software list",
         },
         {
@@ -1246,6 +1246,18 @@ COMMAND_SCHEMA = {
                     "takes_value": True,
                 },
                 {
+                    "long": "--channel",
+                    "help": "ga, beta, or daily (present when SPA_FETCHER_URL is set)",
+                    "takes_value": True,
+                    "choices": ["ga", "beta", "daily"],
+                },
+                {
+                    "long": "--source",
+                    "help": "fetcher or splunk.com (present when SPA_FETCHER_URL is set; omit uses fetcher)",
+                    "takes_value": True,
+                    "choices": ["fetcher", "splunk.com"],
+                },
+                {
                     "long": "--yes",
                     "short": "-y",
                     "help": (
@@ -1294,6 +1306,18 @@ COMMAND_SCHEMA = {
                     "takes_value": True,
                 },
                 {
+                    "long": "--channel",
+                    "help": "ga, beta, or daily (present when SPA_FETCHER_URL is set)",
+                    "takes_value": True,
+                    "choices": ["ga", "beta", "daily"],
+                },
+                {
+                    "long": "--source",
+                    "help": "fetcher or splunk.com (present when SPA_FETCHER_URL is set; omit uses fetcher)",
+                    "takes_value": True,
+                    "choices": ["fetcher", "splunk.com"],
+                },
+                {
                     "long": "--yes",
                     "short": "-y",
                     "help": (
@@ -1304,6 +1328,88 @@ COMMAND_SCHEMA = {
                 },
             ],
             "example": "spa --agent software download --yes",
+        },
+        {
+            "name": "software search",
+            "summary": "Resolve version, build, filename, and source. Prints the public CDN URL for GA; basename only for beta/daily.",
+            "flags": [
+                {
+                    "long": "--version",
+                    "help": "Dotted version or latest (default: resolve from catalog, disk, or fetcher)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--build",
+                    "help": "Twelve-character build id; omit to resolve",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--architecture",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "takes_value": True,
+                    "choices": ["amd64", "x86_64", "arm64"],
+                },
+                {
+                    "long": "--product",
+                    "help": "Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to search both.",
+                    "takes_value": True,
+                    "choices": ["splunk", "splunkforwarder"],
+                },
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--channel",
+                    "help": "ga, beta, or daily (present when SPA_FETCHER_URL is set)",
+                    "takes_value": True,
+                    "choices": ["ga", "beta", "daily"],
+                },
+                {
+                    "long": "--source",
+                    "help": "fetcher or splunk.com (present when SPA_FETCHER_URL is set; omit uses fetcher)",
+                    "takes_value": True,
+                    "choices": ["fetcher", "splunk.com"],
+                },
+            ],
+            "example": "spa --agent software search",
+        },
+        {
+            "name": "software refresh",
+            "summary": (
+                "Fetcher only. Upsert current GA latest and prune catalog rows older than "
+                "latest major minus one except versions still referenced. --yes confirms "
+                "and accepts the Splunk General Terms."
+            ),
+            "requires_confirmation": True,
+            "flags": [
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--yes",
+                    "short": "-y",
+                    "help": (
+                        "Confirm this mutation and accept the Splunk General Terms "
+                        "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+                        "for the software being downloaded"
+                    ),
+                },
+            ],
+            "example": "spa --agent software refresh --yes",
+        },
+        {
+            "name": "software auth",
+            "summary": "Fetcher auth. Bare spa software auth exits 2.",
+            "example": "spa --agent software auth check",
+        },
+        {
+            "name": "software auth check",
+            "summary": "Report SPA_FETCHER_URL as set / not set and whether fetcher is reachable. Never prints the value.",
+            "example": "spa --agent software auth check",
         },
         {
             "name": "cup",
@@ -1612,7 +1718,16 @@ def _markdown_cell(text: str) -> str:
 
 def format_schema_markdown(schema: Optional[Dict[str, Any]] = None) -> str:
     """Render COMMAND_SCHEMA as the checked-in docs/commands.md catalog."""
-    src = schema if schema is not None else COMMAND_SCHEMA
+    if schema is None:
+        from spa.software import fetcher_live_schema
+
+        src = {
+            "name": COMMAND_SCHEMA.get("name"),
+            "schema_version": COMMAND_SCHEMA.get("schema_version"),
+            "commands": fetcher_live_schema(COMMAND_SCHEMA["commands"]),
+        }
+    else:
+        src = schema
     lines = [
         "<!-- Generated by spa agent schema --markdown. Do not edit by hand. -->",
         "",

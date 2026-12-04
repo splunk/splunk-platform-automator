@@ -325,7 +325,10 @@ def _schema_help(head: Sequence[str]) -> Optional[int]:
             as_agent=True,
         )
         return 0
-    by_name = {row["name"]: row for row in COMMAND_SCHEMA["commands"]}
+    by_name = {
+        row["name"]: row
+        for row in live_command_schema(COMMAND_SCHEMA["commands"])
+    }
     for length in range(len(tokens), 0, -1):
         entry = by_name.get(" ".join(tokens[:length]))
         if entry is None:
@@ -710,12 +713,20 @@ CUP_NEEDS_ACTION = (
     "List:    spa cup list\n"
     "Connect: spa cup connect --yes"
 )
-SOFTWARE_NEEDS_ACTION = (
-    "spa software needs an action.\n"
-    "List:     spa software list\n"
-    "Register: spa software register --version V --build B --yes\n"
-    "Download: spa software download --yes"
-)
+def _software_needs_action() -> str:
+    from spa.software import fetcher_is_configured
+
+    lines = [
+        "spa software needs an action.",
+        "List:     spa software list",
+        "Search:   spa software search",
+        "Register: spa software register --version V --build B --yes",
+        "Download: spa software download --yes",
+        "Auth:     spa software auth check",
+    ]
+    if fetcher_is_configured():
+        lines.append("Refresh:  spa software refresh --yes")
+    return "\n".join(lines)
 
 
 SHELL_NEEDS_NAME = "spa shell needs NAME.\nExample: spa shell NAME"
@@ -3043,14 +3054,14 @@ def _run(argv: Sequence[str]) -> int:
         default=argparse.SUPPRESS,
         help="Confirm without prompting",
     )
-    from spa.software import REGISTER_YES_HELP
+    from spa.software import REGISTER_YES_HELP, fetcher_is_configured
 
     p_software = _add_command(
         sub,
         "software",
-        help="List, register, or download Splunk installer catalog and on-disk status",
-        description="List, register, or download Splunk installer catalog and on-disk status",
-        epilog=SOFTWARE_NEEDS_ACTION,
+        help="List, search, register, or download Splunk installer catalog and on-disk status",
+        description="List, search, register, or download Splunk installer catalog and on-disk status",
+        epilog=_software_needs_action(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_env_selector(p_software)
@@ -3163,6 +3174,111 @@ def _run(argv: Sequence[str]) -> int:
         default=argparse.SUPPRESS,
         help=REGISTER_YES_HELP,
     )
+    p_software_search = _add_action(
+        software_sub,
+        "search",
+        help="Resolve version, build, filename, and source without downloading",
+        description=(
+            "Resolve version, build, filename, and source. Prints the public CDN URL "
+            "for GA; basename only for beta/daily. No write and no tarball GET."
+        ),
+    )
+    _add_mode_flags(p_software_search)
+    p_software_search.add_argument(
+        "--version",
+        dest="software_version",
+        help="Dotted version or latest (default: resolve from catalog, disk, or fetcher)",
+    )
+    p_software_search.add_argument(
+        "--build",
+        dest="software_build",
+        help="Twelve-character build id; omit to resolve",
+    )
+    p_software_search.add_argument(
+        "--architecture",
+        choices=("amd64", "x86_64", "arm64"),
+        help="Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+    )
+    p_software_search.add_argument(
+        "--product",
+        choices=("splunk", "splunkforwarder"),
+        help="Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to search both.",
+    )
+    p_software_search.add_argument(
+        "--software-dir",
+        help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+    )
+    SOFTWARE_AUTH_NEEDS_ACTION = (
+        "spa software auth needs an action.\n"
+        "Check: spa software auth check"
+    )
+    p_software_auth = _add_action(
+        software_sub,
+        "auth",
+        help="Report SPA_FETCHER_URL set / not set and fetcher reachability",
+        description="Report SPA_FETCHER_URL as set / not set and whether fetcher is reachable.",
+        epilog=SOFTWARE_AUTH_NEEDS_ACTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _add_mode_flags(p_software_auth)
+    software_auth_sub = p_software_auth.add_subparsers(
+        dest="software_auth_cmd", metavar="ACTION"
+    )
+    p_software_auth_check = software_auth_sub.add_parser(
+        "check",
+        help="Report SPA_FETCHER_URL set / not set and whether fetcher is reachable",
+        description=(
+            "Report SPA_FETCHER_URL as set / not set. If set, report whether fetcher "
+            "is reachable. Never prints the value."
+        ),
+    )
+    p_software_auth_check.set_defaults(
+        software_cmd="auth", software_auth_cmd="check", canonical_action="auth"
+    )
+    _add_mode_flags(p_software_auth_check)
+    if fetcher_is_configured():
+        for software_parser in (
+            p_software_register,
+            p_software_download,
+            p_software_search,
+        ):
+            software_parser.add_argument(
+                "--channel",
+                dest="software_channel",
+                choices=("ga", "beta", "daily"),
+                help="ga, beta, or daily",
+            )
+            software_parser.add_argument(
+                "--source",
+                dest="software_source",
+                choices=("fetcher", "splunk.com"),
+                help="fetcher or splunk.com (omit uses fetcher)",
+            )
+        p_software_refresh = _add_action(
+            software_sub,
+            "refresh",
+            help="Fetcher only. Upsert current GA latest and prune unused catalog rows",
+            description=(
+                "Fetcher only. Resolve current GA latest, upsert version and build, and "
+                "prune catalog rows older than latest major minus one except versions "
+                "still referenced by an environment. --yes confirms this mutation and "
+                "accepts the Splunk General Terms "
+                "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+                "for the software being downloaded."
+            ),
+        )
+        _add_mode_flags(p_software_refresh)
+        p_software_refresh.add_argument(
+            "--software-dir",
+            help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+        )
+        p_software_refresh.add_argument(
+            "-y",
+            "--yes",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help=REGISTER_YES_HELP,
+        )
     from spa.cup import cup_is_installed
 
     p_cup = _add_command(
@@ -4330,9 +4446,65 @@ def _run(argv: Sequence[str]) -> int:
 
     if args.command == "software":
         software_cmd = _action(args, "software_cmd")
-        if software_cmd not in {"list", "register", "download"}:
-            return _reject(SOFTWARE_NEEDS_ACTION, as_agent)
+        auth_cmd = getattr(args, "software_auth_cmd", None)
+        allowed = {"list", "search", "register", "download", "auth", "refresh"}
+        if software_cmd not in allowed:
+            return _reject(_software_needs_action(), as_agent)
         from spa import software as software_mod
+
+        if software_cmd == "auth":
+            if auth_cmd != "check":
+                return _reject(
+                    "spa software auth needs an action.\n"
+                    "Check: spa software auth check",
+                    as_agent,
+                )
+            result = session.software_auth_check()
+            if as_agent:
+                return _emit_result(result, True)
+            if result.error:
+                print(result.error, file=sys.stderr)
+                return result.code
+            sys.stdout.write(
+                software_mod.format_software_auth_check_text(result.data or {})
+            )
+            return result.code
+
+        if software_cmd == "search":
+            result = session.software_search(
+                version=getattr(args, "software_version", None),
+                build=getattr(args, "software_build", None),
+                software_dir=getattr(args, "software_dir", None),
+                architecture=getattr(args, "architecture", None),
+                product=getattr(args, "product", None),
+                channel=getattr(args, "software_channel", None),
+                source=getattr(args, "software_source", None),
+            )
+            if as_agent:
+                return _emit_result(result, True)
+            if result.error:
+                print(result.error, file=sys.stderr)
+                return result.code
+            sys.stdout.write(software_mod.format_software_search_text(result.data or {}))
+            _print_next(result.data if isinstance(result.data, dict) else {})
+            return result.code
+
+        if software_cmd == "refresh":
+            result = session.software_refresh(
+                software_dir=getattr(args, "software_dir", None),
+                confirm=bool(getattr(args, "yes", False)),
+                agent=as_agent,
+            )
+            if as_agent:
+                return _emit_result(result, True)
+            if result.error:
+                print(result.error, file=sys.stderr)
+                return result.code
+            sys.stdout.write(
+                software_mod.format_software_refresh_text(result.data or {})
+            )
+            _print_next(result.data if isinstance(result.data, dict) else {})
+            return result.code
 
         if software_cmd == "download":
             result = session.software_download(
@@ -4341,6 +4513,8 @@ def _run(argv: Sequence[str]) -> int:
                 software_dir=getattr(args, "software_dir", None),
                 architecture=getattr(args, "architecture", None),
                 product=getattr(args, "product", None),
+                channel=getattr(args, "software_channel", None),
+                source=getattr(args, "software_source", None),
                 confirm=bool(getattr(args, "yes", False)),
                 agent=as_agent,
             )
@@ -4356,7 +4530,8 @@ def _run(argv: Sequence[str]) -> int:
         if software_cmd == "register":
             version = getattr(args, "software_version", None)
             build = getattr(args, "software_build", None)
-            if not version or not build:
+            channel = getattr(args, "software_channel", None)
+            if (not version or not build) and (channel or "ga") == "ga":
                 return _reject(
                     "spa software register needs --version and --build.\n"
                     "Example: spa software register --version V --build B --yes",
@@ -4368,6 +4543,8 @@ def _run(argv: Sequence[str]) -> int:
                 software_dir=getattr(args, "software_dir", None),
                 architecture=getattr(args, "architecture", None),
                 product=getattr(args, "product", None),
+                channel=channel,
+                source=getattr(args, "software_source", None),
                 confirm=bool(getattr(args, "yes", False)),
                 agent=as_agent,
             )

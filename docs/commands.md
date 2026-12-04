@@ -1366,7 +1366,7 @@ spa --agent licenses add FILE --yes
 
 ## `software`
 
-List, register, or download Splunk installer catalog and on-disk status. Bare spa software exits 2.
+List, search, register, download, or check Splunk installer catalog. Bare spa software exits 2.
 
 Example:
 
@@ -1430,6 +1430,44 @@ Example:
 
 ```bash
 spa --agent software download --yes
+```
+
+## `software search`
+
+Resolve version, build, filename, and source. Prints the public CDN URL for GA; basename only for beta/daily.
+
+| Flag | Description |
+| --- | --- |
+| `--version` | Dotted version or latest (default: resolve from catalog, disk, or fetcher) |
+| `--build` | Twelve-character build id; omit to resolve |
+| `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
+| `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to search both. |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+
+Example:
+
+```bash
+spa --agent software search
+```
+
+## `software auth`
+
+Fetcher auth. Bare spa software auth exits 2.
+
+Example:
+
+```bash
+spa --agent software auth check
+```
+
+## `software auth check`
+
+Report SPA_FETCHER_URL as set / not set and whether fetcher is reachable. Never prints the value.
+
+Example:
+
+```bash
+spa --agent software auth check
 ```
 
 ## `cup`

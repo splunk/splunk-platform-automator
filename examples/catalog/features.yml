@@ -492,7 +492,7 @@ features:
       GA tarballs on disk, not a download from splunk.com. Pin a dotted version such as
       10.1.0 when several versions are present. Can override per host or per splunk_environments entry.
     keys: [splunk_defaults.splunk_version, "splunk_hosts[].splunk_version", "splunk_environments[].splunk_version"]
-    related: ["setting.dirs", "setting.splunk_download", "setting.splunk_build"]
+    related: ["setting.dirs", "setting.splunk_download", "setting.splunk_build", "setting.splunk_channel"]
     snippet: |
       splunk_defaults:
         splunk_version: latest
@@ -510,6 +510,19 @@ features:
     snippet: |
       splunk_defaults:
         splunk_build: abcdef012345
+
+  - id: setting.splunk_channel
+    selector: splunk_defaults.splunk_channel
+    title: Splunk installer channel
+    kind: setting
+    when_to_use: >-
+      ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL and always
+      upload from Software/prerelease. Do not set splunk_download true for those channels.
+    keys: [splunk_defaults.splunk_channel, "splunk_hosts[].splunk_channel", "splunk_environments[].splunk_channel"]
+    related: ["#65", "setting.splunk_version"]
+    snippet: |
+      splunk_defaults:
+        splunk_channel: ga
 
   - id: setting.splunk_architecture
     selector: splunk_defaults.splunk_architecture

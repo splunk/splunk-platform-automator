@@ -408,11 +408,13 @@ class SpaSession(Protocol):
 
     def software_register(
         self,
-        version: str,
-        build: str,
+        version: str = "",
+        build: str = "",
         software_dir: Optional[str] = None,
         architecture: Optional[str] = None,
         product: Optional[str] = None,
+        channel: Optional[str] = None,
+        source: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult: ...
@@ -424,9 +426,31 @@ class SpaSession(Protocol):
         software_dir: Optional[str] = None,
         architecture: Optional[str] = None,
         product: Optional[str] = None,
+        channel: Optional[str] = None,
+        source: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult: ...
+
+    def software_search(
+        self,
+        version: Optional[str] = None,
+        build: Optional[str] = None,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+        channel: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> CommandResult: ...
+
+    def software_refresh(
+        self,
+        software_dir: Optional[str] = None,
+        confirm: bool = False,
+        agent: bool = False,
+    ) -> CommandResult: ...
+
+    def software_auth_check(self) -> CommandResult: ...
 
     def cup_list(self) -> CommandResult: ...
 
@@ -657,7 +681,10 @@ class LocalSpaSession:
         )
 
     def schema(self) -> CommandResult:
+        from spa.software import fetcher_live_schema
+
         data = dict(COMMAND_SCHEMA)
+        data["commands"] = fetcher_live_schema(COMMAND_SCHEMA["commands"])
         data["schema_version"] = SCHEMA_VERSION
         return CommandResult(ok=True, data=data)
 
@@ -2687,25 +2714,30 @@ class LocalSpaSession:
 
     def software_register(
         self,
-        version: str,
-        build: str,
+        version: str = "",
+        build: str = "",
         software_dir: Optional[str] = None,
         architecture: Optional[str] = None,
         product: Optional[str] = None,
+        channel: Optional[str] = None,
+        source: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult:
         from spa import software as software_mod
 
+        details = [software_mod.REGISTER_YES_HELP]
+        if version:
+            details.insert(0, "version: %s" % version)
+        if build:
+            details.insert(1 if version else 0, "build: %s" % build)
+        if channel:
+            details.insert(0, "channel: %s" % channel)
         blocked = self._confirm_gate(
             "spa software register",
             confirm=confirm,
             agent=agent,
-            details=[
-                "version: %s" % version,
-                "build: %s" % build,
-                software_mod.REGISTER_YES_HELP,
-            ],
+            details=details,
             risk="software_register",
         )
         if blocked:
@@ -2719,10 +2751,12 @@ class LocalSpaSession:
         try:
             data = software_mod.register_software(
                 software,
-                version,
-                build,
+                version or "",
+                build or "",
                 config_path=config_path if config_path and config_path.is_file() else None,
                 spa_home=Path(self.paths.spa_home),
+                channel=channel,
+                source=source,
             )
         except software_mod.SoftwareError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
@@ -2738,6 +2772,8 @@ class LocalSpaSession:
         software_dir: Optional[str] = None,
         architecture: Optional[str] = None,
         product: Optional[str] = None,
+        channel: Optional[str] = None,
+        source: Optional[str] = None,
         confirm: bool = False,
         agent: bool = False,
     ) -> CommandResult:
@@ -2764,10 +2800,74 @@ class LocalSpaSession:
                 build=build,
                 architecture=architecture,
                 product=product,
+                channel=channel,
+                source=source,
             )
         except software_mod.SoftwareError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
         return CommandResult(ok=True, data=data)
+
+    def _software_dir(self, software_dir: Optional[str] = None) -> Path:
+        software = Path(software_dir).expanduser() if software_dir else Path(self.paths.software_dir)
+        if not software.is_absolute():
+            return (Path.cwd() / software).resolve()
+        return software.resolve()
+
+    def software_search(
+        self,
+        version: Optional[str] = None,
+        build: Optional[str] = None,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+        channel: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> CommandResult:
+        from spa import software as software_mod
+
+        software = self._software_dir(software_dir)
+        try:
+            data = software_mod.search_software(
+                software,
+                version=version,
+                build=build,
+                architecture=architecture,
+                product=product,
+                channel=channel,
+                source=source,
+            )
+        except software_mod.SoftwareError as exc:
+            return CommandResult(ok=False, error=str(exc), code=1)
+        return CommandResult(ok=True, data=data)
+
+    def software_refresh(
+        self,
+        software_dir: Optional[str] = None,
+        confirm: bool = False,
+        agent: bool = False,
+    ) -> CommandResult:
+        from spa import software as software_mod
+
+        blocked = self._confirm_gate(
+            "spa software refresh",
+            confirm=confirm,
+            agent=agent,
+            details=[software_mod.REGISTER_YES_HELP],
+            risk="software_refresh",
+        )
+        if blocked:
+            return blocked
+        software = self._software_dir(software_dir)
+        try:
+            data = software_mod.refresh_catalog(software)
+        except software_mod.SoftwareError as exc:
+            return CommandResult(ok=False, error=str(exc), code=1)
+        return _mutation_result("software refresh", data)
+
+    def software_auth_check(self) -> CommandResult:
+        from spa import software as software_mod
+
+        return CommandResult(ok=True, data=software_mod.auth_check())
 
     def _connect_cup_after_deploy(
         self, config: Any, agent: bool, hosts: Optional[Sequence[str]] = None

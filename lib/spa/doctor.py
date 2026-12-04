@@ -727,6 +727,13 @@ def collect_checks(
         except Exception:
             config_mapping = None
     _record_software_inventory(rec, software, baseconfig, config=config_mapping)
+    from spa.software import FETCHER_URL_ENV, fetcher_is_configured
+
+    rec(
+        "ok",
+        "spa_fetcher_url",
+        "%s: %s" % (FETCHER_URL_ENV, "set" if fetcher_is_configured() else "not set"),
+    )
 
     if require_vbox:
         has_vagrant = bool(shutil.which("vagrant"))

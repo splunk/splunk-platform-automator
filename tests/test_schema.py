@@ -4215,6 +4215,42 @@ class TestSchemaOwnedTypes:
         host_result = validate_config(self._host(splunk_build="aaaaaaaaaaaa"))
         assert host_result.splunk_hosts[0].splunk_build == "aaaaaaaaaaaa"
 
+    def test_splunk_channel_omit_safe_ga_beta_daily(self):
+        """splunk_channel is ga|beta|daily, omit-safe, default ga."""
+        from spa.catalog import schema_key_details
+
+        schema = schema_key_details()
+        for path in (
+            "splunk_defaults.splunk_channel",
+            "splunk_environments[].splunk_channel",
+            "splunk_hosts[].splunk_channel",
+        ):
+            assert schema[path].get("required") is False
+            allowed = schema[path].get("allowed") or []
+            assert set(allowed) == {"ga", "beta", "daily"}
+
+        config = self._host()
+        result = validate_config(config)
+        assert getattr(result.splunk_defaults, "splunk_channel", None) in (None, "ga")
+
+        config["splunk_defaults"] = {"splunk_channel": "beta"}
+        beta = validate_config(config)
+        assert beta.splunk_defaults.splunk_channel == "beta"
+
+        config["splunk_defaults"]["splunk_channel"] = "nightly"
+        with pytest.raises(ConfigValidationError):
+            validate_config(config)
+
+        env_config = self._host()
+        env_config["splunk_environments"] = [
+            {"splunk_env_name": "lab", "splunk_channel": "daily"}
+        ]
+        env_result = validate_config(env_config)
+        assert env_result.splunk_environments[0].splunk_channel == "daily"
+
+        host_result = validate_config(self._host(splunk_channel="ga"))
+        assert host_result.splunk_hosts[0].splunk_channel == "ga"
+
     def test_universal_forwarder_windows_still_validates_splunk_download(self):
         """Windows UF still reads splunk_download; that key path remains valid."""
         config = {

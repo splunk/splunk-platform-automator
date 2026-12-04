@@ -51,6 +51,7 @@ class ControllerDataState:
     apps_dir: str = ""
     # apps_dir is only inspected when the config has source: local apps.
     apps_checked: bool = False
+    notes: Tuple[str, ...] = ()
 
 
 def _defaultish(configured: Any, env_var: str) -> bool:
@@ -264,6 +265,18 @@ def _host_build(
     return None
 
 
+def _host_channel(
+    host: Dict[str, Any], environment: Dict[str, Any], defaults: Dict[str, Any]
+) -> str:
+    if host.get("splunk_channel"):
+        return str(host["splunk_channel"])
+    if environment.get("splunk_channel"):
+        return str(environment["splunk_channel"])
+    if defaults.get("splunk_channel"):
+        return str(defaults["splunk_channel"])
+    return "ga"
+
+
 def product_host_download(config: Dict[str, Any], product: str) -> bool:
     defaults = config.get("splunk_defaults") if isinstance(config.get("splunk_defaults"), dict) else {}
     download = defaults.get("splunk_download") if isinstance(defaults.get("splunk_download"), dict) else {}
@@ -282,11 +295,12 @@ def required_installer_specs(config: Dict[str, Any]) -> Tuple[Dict[str, str], ..
         version = _host_version(host, environment, defaults)
         architecture = _host_architecture(host, environment, defaults)
         build = _host_build(host, environment, defaults) or ""
+        channel = _host_channel(host, environment, defaults)
         for role in host.get("roles") or []:
             arch_type = _role_arch_type(str(role))
             if not arch_type:
                 continue
-            key = (arch_type, version, architecture, build)
+            key = (arch_type, version, architecture, build, channel)
             if key in found:
                 continue
             found.add(key)
@@ -294,6 +308,7 @@ def required_installer_specs(config: Dict[str, Any]) -> Tuple[Dict[str, str], ..
                 "arch_type": arch_type,
                 "version": version,
                 "architecture": architecture,
+                "channel": channel,
             }
             if build:
                 spec["build"] = build
@@ -330,6 +345,75 @@ def newest_archive_version(paths: Iterable[str]) -> Optional[str]:
     return max(versions, key=_version_sort_key)
 
 
+def _nonga_archive_error(
+    software_dir: Path,
+    spec: Dict[str, str],
+    architecture: str,
+) -> Optional[str]:
+    """Require SPA_FETCHER_URL and a prerelease tarball. Never refreshes the catalog."""
+    from spa import software as software_mod
+
+    channel = spec.get("channel") or "ga"
+    product = spec["arch_type"]
+    if not software_mod.fetcher_is_configured():
+        return "SPA_FETCHER_URL is not set. Beta/daily need SPA_FETCHER_URL."
+    if not software_mod.fetcher_reachable():
+        return software_mod.FETCHER_UNREACHABLE
+    folder = Path(software_dir) / software_mod.PRERELEASE_DIRNAME
+    filename = _prerelease_filename(folder, spec, architecture)
+    if filename and (folder / filename).is_file():
+        return None
+    return (
+        "No prerelease archive for %s channel %s in %s. spa software download --channel %s --yes"
+        % (product, channel, folder, channel)
+    )
+
+
+def _prerelease_filename(
+    folder: Path, spec: Dict[str, str], architecture: str
+) -> Optional[str]:
+    from spa import software as software_mod
+
+    product = spec["arch_type"]
+    channel = spec.get("channel") or "ga"
+    version = spec.get("version") or "latest"
+    build = spec.get("build") or ""
+    if build and version != "latest":
+        return software_mod.package_filename(
+            product, version, build, architecture, channel=channel
+        )
+    if not folder.is_dir():
+        return None
+    for entry in sorted(folder.iterdir()):
+        if not entry.is_file():
+            continue
+        parsed = software_mod.parse_any_tarball(entry.name)
+        if not parsed or parsed["product"] != product:
+            continue
+        if channel == "beta" and parsed["channel"] != "beta":
+            continue
+        if channel == "daily" and parsed["channel"] == "beta":
+            continue
+        if version != "latest" and parsed["version"] != version:
+            continue
+        if architecture and parsed["architecture"] != architecture:
+            continue
+        return entry.name
+    return None
+
+
+def nonga_upload_notes(config: Dict[str, Any]) -> Tuple[str, ...]:
+    from spa import software as software_mod
+
+    for spec in required_installer_specs(config):
+        channel = spec.get("channel") or "ga"
+        if channel in ("beta", "daily") and product_host_download(
+            config, spec["arch_type"]
+        ):
+            return (software_mod.NONGA_UPLOAD_WARNING,)
+    return ()
+
+
 def software_archive_error(
     software_dir: Path,
     config: Dict[str, Any],
@@ -345,11 +429,17 @@ def software_archive_error(
         arch_type = spec["arch_type"]
         version = spec["version"]
         suffix = architecture_override or spec["architecture"]
+        channel = spec.get("channel") or "ga"
         if arch_type == "windowsforwarder":
             pattern = splunk_archive_glob(arch_type, version, suffix)
             matches = glob.glob(os.path.join(str(directory), pattern))
             if not matches:
                 return missing_archive_reason(arch_type, version, suffix, str(directory))
+            continue
+        if channel in ("beta", "daily"):
+            nonga = _nonga_archive_error(directory, spec, suffix)
+            if nonga:
+                return nonga
             continue
         try:
             identity = software_mod.resolve_ga(
@@ -502,6 +592,7 @@ def check_controller_data(
             baseconfig_dir=str(baseconfig_dir),
             apps_dir=str(apps_dir),
         )
+    notes = nonga_upload_notes(cfg)
 
     local_apps = _local_apps(cfg)
     if not local_apps:
@@ -510,6 +601,7 @@ def check_controller_data(
             software_dir=str(software_dir),
             baseconfig_dir=str(baseconfig_dir),
             apps_dir=str(apps_dir),
+            notes=notes,
         )
 
     if not apps_dir.is_dir():
@@ -553,6 +645,7 @@ def check_controller_data(
         baseconfig_dir=str(baseconfig_dir),
         apps_dir=str(apps_dir),
         apps_checked=True,
+        notes=notes,
     )
 
 

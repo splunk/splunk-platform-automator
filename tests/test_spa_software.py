@@ -617,3 +617,453 @@ def test_doctor_upload_missing_tarball_names_download(tmp_path, monkeypatch):
     assert binaries["level"] == "warn"
     assert _DOWNLOAD_HINT in binaries["fix"]
     assert _REGISTER_HINT not in binaries["fix"]
+
+
+_FETCHER_FAKE = "https://fetcher.example.invalid"
+_FETCHER_SURFACE = ("refresh", "--channel", "--source")
+
+
+def _block_network(monkeypatch):
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("fetcher gate must not open a network socket")
+
+    monkeypatch.setattr("urllib.request.urlopen", _boom)
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", _boom)
+
+
+def test_fetcher_gate_schema_help_completion_diff(monkeypatch):
+    """SPA_FETCHER_URL unset omits refresh/--channel/--source; set shows them. No network."""
+    from spa.completion import complete
+
+    _block_network(monkeypatch)
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+
+    unset_schema = run_spa_inprocess(["agent", "schema"])
+    assert unset_schema.returncode == 0, unset_schema.stderr
+    unset_body = json.loads(unset_schema.stdout)
+    unset_names = {row["name"] for row in unset_body["data"]["commands"]}
+    assert "software refresh" not in unset_names
+    unset_by_name = {row["name"]: row for row in unset_body["data"]["commands"]}
+    for command in ("software register", "software download", "software search"):
+        flags = {flag["long"] for flag in unset_by_name[command].get("flags") or []}
+        assert "--channel" not in flags
+        assert "--source" not in flags
+    unset_help = run_spa_inprocess(["--no-agent", "software", "--help"])
+    assert unset_help.returncode == 0, unset_help.stderr
+    for token in _FETCHER_SURFACE:
+        assert token not in unset_help.stdout
+    register_help = run_spa_inprocess(["--no-agent", "software", "register", "--help"])
+    assert "--channel" not in register_help.stdout
+    assert "--source" not in register_help.stdout
+    unset_actions = complete(["spa", "software", ""], 2)
+    assert "refresh" not in unset_actions
+    unset_flags = complete(["spa", "software", "download", "--"], 3)
+    assert "--channel" not in unset_flags
+    assert "--source" not in unset_flags
+
+    unknown = run_spa_inprocess(["--no-agent", "software", "refresh", "--yes"])
+    assert unknown.returncode == 2
+    channel = run_spa_inprocess(
+        ["--no-agent", "software", "download", "--channel", "beta", "--yes"]
+    )
+    assert channel.returncode == 2
+    source = run_spa_inprocess(
+        ["--no-agent", "software", "register", "--source", "fetcher", "--yes"]
+    )
+    assert source.returncode == 2
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    set_schema = run_spa_inprocess(
+        ["agent", "schema"], extra_env={"SPA_FETCHER_URL": _FETCHER_FAKE}
+    )
+    assert set_schema.returncode == 0, set_schema.stderr
+    set_body = json.loads(set_schema.stdout)
+    set_names = {row["name"] for row in set_body["data"]["commands"]}
+    assert "software refresh" in set_names
+    set_by_name = {row["name"]: row for row in set_body["data"]["commands"]}
+    refresh_yes = next(
+        flag
+        for flag in set_by_name["software refresh"]["flags"]
+        if flag["long"] == "--yes"
+    )
+    assert "Splunk General Terms" in refresh_yes["help"]
+    for command in ("software register", "software download", "software search"):
+        flags = {flag["long"] for flag in set_by_name[command].get("flags") or []}
+        assert "--channel" in flags
+        assert "--source" in flags
+    set_help = run_spa_inprocess(
+        ["--no-agent", "software", "--help"],
+        extra_env={"SPA_FETCHER_URL": _FETCHER_FAKE},
+    )
+    assert set_help.returncode == 0, set_help.stderr
+    assert "refresh" in set_help.stdout
+    set_actions = complete(["spa", "software", ""], 2)
+    assert "refresh" in set_actions
+    set_flags = complete(["spa", "software", "download", "--"], 3)
+    assert "--channel" in set_flags
+    assert "--source" in set_flags
+    encoded = json.dumps(set_body)
+    assert _FETCHER_FAKE not in encoded
+    assert _FETCHER_FAKE not in set_help.stdout
+
+
+def test_daily_in_prerelease_is_not_picked_as_latest(tmp_path):
+    """A daily tarball in prerelease/ is not selected as GA latest."""
+    from spa.software import resolve_ga
+
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(
+        'schema_version: 1\nversions:\n  - version: "10.6.2.5"\n    build: b07ce3b48d58\n',
+        encoding="utf-8",
+    )
+    prerelease = software / "prerelease"
+    prerelease.mkdir()
+    (prerelease / "splunk-10.10.0.0-578a0ab3e9b8-linux-amd64.tgz").write_bytes(b"daily")
+    identity = resolve_ga(
+        software, product="splunk", version="latest", architecture="amd64"
+    )
+    assert identity["version"] == "10.6.2.5"
+    assert identity["build"] == "b07ce3b48d58"
+
+
+def test_refresh_pruning_keeps_referenced_and_skips_unreadable(tmp_path, monkeypatch):
+    """Prune drops stale majors except referenced rows; unreadable env skips all pruning."""
+    from spa.software import read_catalog, refresh_catalog
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(
+        "schema_version: 1\nversions:\n"
+        '  - version: "10.6.2.5"\n    build: b07ce3b48d58\n'
+        '  - version: "9.4.0"\n    build: cccccc000001\n'
+        '  - version: "8.2.11"\n    build: abcdef012345\n'
+        '  - version: "7.3.0"\n    build: deadbeef0001\n',
+        encoding="utf-8",
+    )
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    keep_env = tmp_path / "keep-env"
+    keep_env.mkdir()
+    (keep_env / "config").mkdir()
+    (keep_env / "config" / "splunk_config.yml").write_text(
+        "plugin: splunk-platform-automator\n"
+        "schema_version: 1\n"
+        "external: {}\n"
+        "splunk_defaults:\n"
+        "  splunk_admin_password: x\n"
+        "  splunk_version: 8.2.11\n"
+        "splunk_hosts:\n"
+        "  - name: idx1\n"
+        "    roles: [indexer]\n",
+        encoding="utf-8",
+    )
+    spa_dir = xdg / "spa"
+    spa_dir.mkdir(parents=True)
+    (spa_dir / "environments.yml").write_text(
+        "environments:\n  keep-old:\n    path: %s\n" % keep_env,
+        encoding="utf-8",
+    )
+    fetcher_url = (
+        "%s/fetch_build?product=splunk&plat_pkg=linux-amd64.tgz&deliver_as=url"
+        % _FETCHER_FAKE
+    )
+    artifact = (
+        "https://cdn.example.invalid/splunk-10.6.2.5-b07ce3b48d58-linux-amd64.tgz"
+    )
+    http = FakeHttp({fetcher_url: {"status": 200, "body": artifact.encode()}})
+    uf_url = (
+        "%s/fetch_build?product=splunkforwarder&plat_pkg=linux-amd64.tgz&deliver_as=url"
+        % _FETCHER_FAKE
+    )
+    http.responses[uf_url] = {
+        "status": 200,
+        "body": (
+            "https://cdn.example.invalid/"
+            "splunkforwarder-10.6.2.5-b07ce3b48d58-linux-amd64.tgz"
+        ).encode(),
+    }
+    result = refresh_catalog(software, http=http)
+    versions = [row["version"] for row in read_catalog(software)["versions"]]
+    assert "10.6.2.5" in versions
+    assert "9.4.0" in versions
+    assert "8.2.11" in versions
+    assert "7.3.0" not in versions
+    kept = " ".join(result.get("kept_referenced") or [])
+    assert "8.2.11" in kept
+
+    broken = tmp_path / "broken-env"
+    broken.mkdir()
+    (broken / "config").mkdir()
+    (broken / "config" / "splunk_config.yml").write_bytes(b"\xff\x00not-yaml")
+    (spa_dir / "environments.yml").write_text(
+        "environments:\n  keep-old:\n    path: %s\n  broken:\n    path: %s\n"
+        % (keep_env, broken),
+        encoding="utf-8",
+    )
+    (software / "splunk-software.yml").write_text(
+        "schema_version: 1\nversions:\n"
+        '  - version: "10.6.2.5"\n    build: b07ce3b48d58\n'
+        '  - version: "9.4.0"\n    build: cccccc000001\n'
+        '  - version: "8.2.11"\n    build: abcdef012345\n'
+        '  - version: "7.3.0"\n    build: deadbeef0001\n',
+        encoding="utf-8",
+    )
+    skipped = refresh_catalog(software, http=http)
+    skipped_versions = [row["version"] for row in read_catalog(software)["versions"]]
+    assert "9.4.0" in skipped_versions
+    assert "8.2.11" in skipped_versions
+    assert "7.3.0" in skipped_versions
+    warning = " ".join(skipped.get("warnings") or [])
+    assert "broken" in warning
+
+
+def test_nonga_forces_upload_and_warns(tmp_path, monkeypatch):
+    """Beta/daily always upload; validate warns when splunk_download.<product> is true."""
+    from spa.preflight import check_controller_data
+
+    software = tmp_path / "Software"
+    _write_catalog(software)
+    prerelease = software / "prerelease"
+    prerelease.mkdir()
+    (prerelease / _PRERELEASE).write_bytes(b"dummy")
+    config = """
+splunk_defaults:
+  splunk_version: 10.10.0.0
+  splunk_architecture: amd64
+  splunk_channel: beta
+  splunk_download:
+    splunk: true
+    splunkforwarder: false
+splunk_hosts:
+  - name: idx1
+    roles: [indexer]
+"""
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+    unset = check_controller_data(_preflight_paths(tmp_path, config, software))
+    assert unset.ok is False
+    assert "SPA_FETCHER_URL" in (unset.reason or "")
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    monkeypatch.setattr("spa.software.fetcher_reachable", lambda http=None: True)
+    state = check_controller_data(_preflight_paths(tmp_path, config, software))
+    notes = " ".join(getattr(state, "notes", ()) or ())
+    assert "beta/daily always upload" in notes
+    assert state.ok is True
+
+    missing = tmp_path / "missing-pre"
+    missing.mkdir()
+    (missing / "config").mkdir()
+    software2 = tmp_path / "Software2"
+    _write_catalog(software2)
+    state_missing = check_controller_data(
+        _preflight_paths(missing, config, software2)
+    )
+    assert state_missing.ok is False
+    assert "prerelease" in state_missing.reason or "download --channel" in state_missing.reason
+
+
+def test_validate_deploy_preflight_does_not_call_fetcher(tmp_path, monkeypatch):
+    """spa validate and deploy preflight never refresh the catalog through fetcher."""
+    from spa.preflight import check_controller_data
+
+    calls = []
+
+    def _tracked(*_args, **_kwargs):
+        calls.append((_args, _kwargs))
+        raise AssertionError("preflight must not call fetcher")
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    monkeypatch.setattr("spa.software.fetch_build", _tracked)
+    software = tmp_path / "Software"
+    _write_catalog(software)
+    (software / _GA_ENTERPRISE).write_bytes(b"dummy")
+    (software / _GA_FORWARDER).write_bytes(b"dummy")
+    config = """
+splunk_defaults:
+  splunk_version: 10.6.2.5
+  splunk_architecture: amd64
+splunk_hosts:
+  - name: idx1
+    roles: [indexer]
+"""
+    state = check_controller_data(_preflight_paths(tmp_path, config, software))
+    assert state.ok is True
+    assert calls == []
+
+
+def test_auth_check_never_prints_the_value(monkeypatch):
+    """spa software auth check reports SPA_FETCHER_URL set / not set and never prints it."""
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+    unset = run_spa_inprocess(["--agent", "software", "auth", "check"])
+    assert unset.returncode == 0, unset.stderr
+    unset_body = json.loads(unset.stdout)
+    assert unset_body["ok"] is True
+    blob = unset.stdout + unset.stderr + json.dumps(unset_body)
+    assert "SPA_FETCHER_URL" in blob
+    assert "not set" in blob
+    assert _FETCHER_FAKE not in blob
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    http = FakeHttp(
+        {
+            "%s/fetch_build?deliver_as=url" % _FETCHER_FAKE: {
+                "status": 200,
+                "body": b"ok",
+            }
+        }
+    )
+    monkeypatch.setattr("spa.software._UrllibHttp", lambda: http)
+    set_result = run_spa_inprocess(
+        ["--agent", "software", "auth", "check"],
+        extra_env={"SPA_FETCHER_URL": _FETCHER_FAKE},
+    )
+    assert set_result.returncode == 0, set_result.stderr
+    set_body = json.loads(set_result.stdout)
+    assert set_body["ok"] is True
+    text = set_result.stdout + set_result.stderr
+    assert "set" in text
+    assert _FETCHER_FAKE not in text
+    assert "fetcher.example.invalid" not in text
+
+
+def test_search_prints_cdn_for_ga_and_basename_for_nonga(tmp_path, monkeypatch):
+    """search prints the public CDN URL for GA and only the basename for fetcher non-GA."""
+    _dest, software, env = _software_env(tmp_path, _CATALOG)
+    ga = run_spa(
+        [
+            "--agent",
+            "software",
+            "search",
+            "--version",
+            "10.6.2.5",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+        ],
+        extra_env=env,
+    )
+    assert ga.returncode == 0, ga.stderr
+    ga_body = json.loads(ga.stdout)
+    assert ga_body["ok"] is True
+    assert ga_body["data"]["filename"] == _GA_ENTERPRISE
+    assert "download.splunk.com" in ga_body["data"]["url"]
+    human = run_spa(
+        [
+            "--no-agent",
+            "software",
+            "search",
+            "--version",
+            "10.6.2.5",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+        ],
+        extra_env=env,
+    )
+    assert _GA_ENTERPRISE in human.stdout
+    assert "download.splunk.com" in human.stdout
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    env = dict(env)
+    env["SPA_FETCHER_URL"] = _FETCHER_FAKE
+    beta_name = "splunkbeta-10.2.12-e3b58b814ffe-linux-amd64.tgz"
+    lookup = (
+        "%s/fetch_build?product=splunkbeta&plat_pkg=linux-amd64.tgz&deliver_as=url"
+        % _FETCHER_FAKE
+    )
+    artifact = "https://artifact.example.invalid/package/%s" % beta_name
+    monkeypatch.setattr(
+        "spa.software._UrllibHttp",
+        lambda: FakeHttp({lookup: {"status": 200, "body": artifact.encode()}}),
+    )
+    beta = run_spa_inprocess(
+        [
+            "--agent",
+            "software",
+            "search",
+            "--channel",
+            "beta",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+        ],
+        extra_env=env,
+    )
+    assert beta.returncode == 0, beta.stderr
+    beta_body = json.loads(beta.stdout)
+    assert beta_body["data"]["filename"] == beta_name
+    assert beta_body["data"].get("url") in (None, "", beta_name)
+    blob = json.dumps(beta_body)
+    assert "artifact.example.invalid" not in blob
+    assert _FETCHER_FAKE not in blob
+    human_beta = run_spa_inprocess(
+        [
+            "--no-agent",
+            "software",
+            "search",
+            "--channel",
+            "beta",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+        ],
+        extra_env=env,
+    )
+    assert beta_name in human_beta.stdout
+    assert "artifact.example.invalid" not in human_beta.stdout
+    assert "http" not in human_beta.stdout.lower() or "download.splunk.com" not in human_beta.stdout
+
+
+def test_software_extra_vars_are_run_scoped_basenames(tmp_path):
+    """Run-scoped extra-vars under SPA_ENV_DIR carry the exact non-GA basename, no URL, then delete."""
+    from spa.software import cleanup_run_extra_vars, write_run_extra_vars
+
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    basename = "splunkbeta-10.2.12-e3b58b814ffe-linux-amd64.tgz"
+    payload = write_run_extra_vars(
+        env_dir, {"splunk": basename, "splunkforwarder": None}
+    )
+    path = Path(payload["path"])
+    assert path.is_file()
+    assert path.parent == env_dir
+    text = path.read_text(encoding="utf-8")
+    assert basename in text
+    assert "http" not in text
+    assert _FETCHER_FAKE not in text
+    cleanup_run_extra_vars(path)
+    assert not path.exists()
+
+
+def test_doctor_reports_fetcher_url_set_or_not_set(tmp_path, monkeypatch):
+    """Doctor reports SPA_FETCHER_URL as set / not set and never prints the value."""
+    from spa import doctor as doctor_mod
+
+    spa_home = tmp_path / "spa_home"
+    spa_home.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+    unset = doctor_mod.collect_checks(spa_home=str(spa_home), env_dir=str(tmp_path / "env"))
+    by_id = {row["id"]: row for row in unset.data["checks"]}
+    row = by_id["spa_fetcher_url"]
+    assert row["message"] == "SPA_FETCHER_URL: not set"
+    assert _FETCHER_FAKE not in json.dumps(unset.data)
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    set_result = doctor_mod.collect_checks(
+        spa_home=str(spa_home), env_dir=str(tmp_path / "env")
+    )
+    set_row = next(
+        item for item in set_result.data["checks"] if item["id"] == "spa_fetcher_url"
+    )
+    assert set_row["message"] == "SPA_FETCHER_URL: set"
+    blob = json.dumps(set_result.data)
+    assert _FETCHER_FAKE not in blob
+    assert "fetcher.example.invalid" not in blob
