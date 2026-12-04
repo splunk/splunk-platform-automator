@@ -1077,12 +1077,27 @@ def test_deploy_hosts_limit_reaches_cup_connect(tmp_path, monkeypatch):
     def fake_run(self, name, extra=None, confirm=False, agent=False, **_k):
         seen["name"] = name
         seen["extra"] = extra
+        seen["kwargs"] = dict(_k)
         return CommandResult(ok=True, data={"custom_stats": {"cup_connect_hosts": []}})
 
     monkeypatch.setattr("spa.api.LocalSpaSession.run", fake_run)
-    result = session.deploy(hosts=["idx1"], confirm=True, agent=True)
+    result = session.deploy(
+        hosts=["idx1"],
+        confirm=True,
+        agent=True,
+        ansible_output=True,
+        native_output=True,
+        verbosity=2,
+        timestamps=True,
+        color=True,
+    )
     assert result.ok, result.error
     assert seen["name"] == "cup_connect"
     assert seen["extra"][0] == "-e"
     assert __import__("json").loads(seen["extra"][1]) == {"cup_limit_hosts": ["idx1"]}
     assert "--limit" not in seen["extra"]
+    assert seen["kwargs"]["ansible_output"] is True
+    assert seen["kwargs"]["native_output"] is True
+    assert seen["kwargs"]["verbosity"] == 2
+    assert seen["kwargs"]["timestamps"] is True
+    assert seen["kwargs"]["color"] is True

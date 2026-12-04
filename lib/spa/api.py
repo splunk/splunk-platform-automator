@@ -2238,11 +2238,13 @@ class LocalSpaSession:
         if blocked:
             return blocked
 
-        def _with_plan(result: CommandResult) -> CommandResult:
+        def _with_plan(result: CommandResult, include_plan_notes: bool = True) -> CommandResult:
             data = dict(result.data or {})
-            if plan_notes or data.get("notes"):
+            if (include_plan_notes and plan_notes) or data.get("notes"):
                 merged: List[str] = []
-                for note in list(data.get("notes") or []) + list(plan_notes):
+                for note in list(data.get("notes") or []) + (
+                    list(plan_notes) if include_plan_notes else []
+                ):
                     text = str(note)
                     if text not in merged:
                         merged.append(text)
@@ -2366,7 +2368,16 @@ class LocalSpaSession:
         if resolved:
             data["hosts"] = resolved
         if rc == 0:
-            cup_result = self._connect_cup_after_deploy(config, agent=agent, hosts=resolved)
+            cup_result = self._connect_cup_after_deploy(
+                config,
+                agent=agent,
+                hosts=resolved,
+                ansible_output=ansible_output,
+                native_output=native_output,
+                verbosity=verbosity,
+                timestamps=timestamps,
+                color=color,
+            )
             if cup_result is not None:
                 data["cup"] = cup_result.data or {}
                 if not cup_result.ok:
@@ -2385,7 +2396,8 @@ class LocalSpaSession:
                 code=rc,
                 data=data,
                 error=None if rc in (0, 130) else "playbook failed",
-            )
+            ),
+            include_plan_notes=rc != 0,
         )
 
     def suspend(
@@ -2953,7 +2965,15 @@ class LocalSpaSession:
         return CommandResult(ok=True, data=software_mod.auth_check())
 
     def _connect_cup_after_deploy(
-        self, config: Any, agent: bool, hosts: Optional[Sequence[str]] = None
+        self,
+        config: Any,
+        agent: bool,
+        hosts: Optional[Sequence[str]] = None,
+        ansible_output: bool = False,
+        native_output: bool = False,
+        verbosity: int = 0,
+        timestamps: bool = False,
+        color: bool = False,
     ) -> Optional[CommandResult]:
         from spa.cup import cup_env_name, selected_cup_hosts
 
@@ -2965,7 +2985,16 @@ class LocalSpaSession:
             selected &= set(hosts)
         if not selected:
             return None
-        return self.cup_connect(confirm=True, agent=agent, limit_hosts=hosts)
+        return self.cup_connect(
+            confirm=True,
+            agent=agent,
+            limit_hosts=hosts,
+            ansible_output=ansible_output,
+            native_output=native_output,
+            verbosity=verbosity,
+            timestamps=timestamps,
+            color=color,
+        )
 
     def _prune_cup_after_destroy(self, result: CommandResult) -> CommandResult:
         from spa.cup import (
@@ -3027,6 +3056,11 @@ class LocalSpaSession:
         confirm: bool = False,
         agent: bool = False,
         limit_hosts: Optional[Sequence[str]] = None,
+        ansible_output: bool = False,
+        native_output: bool = False,
+        verbosity: int = 0,
+        timestamps: bool = False,
+        color: bool = False,
     ) -> CommandResult:
         blocked = self._env_gate()
         if blocked:
@@ -3045,7 +3079,17 @@ class LocalSpaSession:
         extra = None
         if limit_hosts:
             extra = ["-e", json.dumps({"cup_limit_hosts": list(limit_hosts)})]
-        result = self.run("cup_connect", extra=extra, confirm=confirm, agent=agent)
+        result = self.run(
+            "cup_connect",
+            extra=extra,
+            confirm=confirm,
+            agent=agent,
+            ansible_output=ansible_output,
+            native_output=native_output,
+            verbosity=verbosity,
+            timestamps=timestamps,
+            color=color,
+        )
         payload = result.data if isinstance(result.data, dict) else None
         rows = cup_connect_rows_from_run(payload)
         if not rows and not result.ok:

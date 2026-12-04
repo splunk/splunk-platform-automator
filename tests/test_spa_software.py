@@ -2655,6 +2655,7 @@ def test_deploy_yes_prints_install_note_before_playbook(tmp_path, monkeypatch, c
 
     prompted = []
     before_playbook = []
+    rendered_install_note = "Note: %s" % _LATEST_UPLOAD_NOTE
 
     def _on_playbook():
         before_playbook.append(capsys.readouterr().err)
@@ -2673,13 +2674,15 @@ def test_deploy_yes_prints_install_note_before_playbook(tmp_path, monkeypatch, c
     assert human.ok
     assert prompted == []
     assert before_playbook
-    assert "Note: %s" % _LATEST_UPLOAD_NOTE in before_playbook[0]
+    assert rendered_install_note in before_playbook[0]
     assert "Proceed?" not in before_playbook[0]
+    final_stderr = capsys.readouterr().err
+    assert rendered_install_note not in final_stderr
 
     agent = session.deploy(confirm=True, agent=True)
     assert agent.ok
     notes = list((agent.data or {}).get("notes") or [])
-    assert _LATEST_UPLOAD_NOTE in notes
+    assert _LATEST_UPLOAD_NOTE not in notes
     plan = list((agent.data or {}).get("software_plan") or [])
     assert plan
     assert plan[0]["product"] == "splunk"
@@ -2688,8 +2691,8 @@ def test_deploy_yes_prints_install_note_before_playbook(tmp_path, monkeypatch, c
     assert plan[0]["mode"] == "upload"
 
 
-def test_deploy_merges_existing_notes_with_plan(tmp_path, monkeypatch):
-    """Deploy keeps notes already on the result, then appends plan notes once."""
+def test_deploy_keeps_runtime_notes_without_replaying_plan(tmp_path, monkeypatch):
+    """Successful deploy keeps runtime notes already on the result, but not plan notes."""
     from spa.api import LocalSpaSession
     from spa.runlog import RunLog
 
@@ -2698,7 +2701,7 @@ def test_deploy_merges_existing_notes_with_plan(tmp_path, monkeypatch):
 
     def _fields(self):
         payload = original(self)
-        payload["notes"] = ["run kept this note", _LATEST_UPLOAD_NOTE]
+        payload["notes"] = ["run kept this note", "runtime note from playbook"]
         return payload
 
     monkeypatch.setattr(RunLog, "envelope_fields", _fields)
@@ -2713,8 +2716,7 @@ def test_deploy_merges_existing_notes_with_plan(tmp_path, monkeypatch):
     assert result.ok
     notes = list((result.data or {}).get("notes") or [])
     assert notes[0] == "run kept this note"
-    assert notes.count(_LATEST_UPLOAD_NOTE) == 1
-    assert notes.index("run kept this note") < notes.index(_LATEST_UPLOAD_NOTE)
+    assert _LATEST_UPLOAD_NOTE not in notes
 
 
 def test_prerelease_basenames_pick_newest_by_version(tmp_path):
@@ -3132,3 +3134,38 @@ def test_prerelease_guest_get_url_uses_no_log():
         PROJECT_ROOT / "ansible" / "roles" / "splunk_software" / "defaults" / "main.yml"
     ).read_text(encoding="utf-8")
     assert "spa_software_prerelease_urls" not in defaults
+
+
+def test_find_target_version_reports_resolved_software_source():
+    """Resolved software logging reports version/build/source without claiming every path is local."""
+    import yaml
+
+    path = PROJECT_ROOT / "ansible" / "roles" / "splunk_software" / "tasks" / "find_target_version.yml"
+    text = path.read_text(encoding="utf-8")
+    loaded = yaml.safe_load(text)
+
+    classify = next(
+        task
+        for task in loaded
+        if task.get("name") == "Classify resolved splunk software source"
+    )
+    report = next(
+        task
+        for task in loaded
+        if task.get("name") == "Report resolved splunk software source"
+    )
+
+    facts = classify["ansible.builtin.set_fact"]
+    assert "guest-download-splunk-com" in facts["splunk_archive_source"]
+    assert "guest-prerelease-download" in facts["splunk_archive_source"]
+    assert "controller-local-file" in facts["splunk_archive_source"]
+    assert "controller-prerelease-file" in facts["splunk_archive_source"]
+
+    msg = report["ansible.builtin.debug"]["msg"]
+    assert msg["version"] == "{{ splunk_target_version }}"
+    assert msg["build"] == "{{ splunk_target_build }}"
+    assert msg["source"] == "{{ splunk_archive_source }}"
+    assert msg["artifact"] == "{{ splunk_archive_basename }}"
+    assert "splunk_archive_source in ['guest-download-splunk-com', 'guest-prerelease-download']" in msg["location"]
+    assert "downloaded on guest" in msg["location"]
+    assert "Using Splunk archive:" not in text
