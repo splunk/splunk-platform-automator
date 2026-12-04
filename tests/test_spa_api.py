@@ -231,7 +231,16 @@ SESSION_API_PARAMETERS = {
     "software_refresh": ("software_dir", "confirm", "agent"),
     "software_auth_check": (),
     "cup_list": (),
-    "cup_connect": ("confirm", "agent", "limit_hosts"),
+    "cup_connect": (
+        "confirm",
+        "agent",
+        "limit_hosts",
+        "ansible_output",
+        "native_output",
+        "verbosity",
+        "timestamps",
+        "color",
+    ),
     "hosts_list": ("status", "hosts"),
     "hosts_register": (
         "name",

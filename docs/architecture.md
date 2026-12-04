@@ -143,7 +143,7 @@ Every cataloged first-party framework or verification playbook has a leading `# 
 - A `category` of `deployment`, `operations`, `upgrade`, `verification`, or `infrastructure`
 - A `risk` of `read-only`, `mutating`, or `destructive`
 
-`requires_provisioned` is optional in the parser but tests require it for most first-party playbooks. A root framework playbook uses its filename stem as the public `spa run` name; a verification playbook uses `verification/<stem>`. Resolution accepts absolute paths only within an approved root and rejects outside-root or escaping paths.
+`requires_provisioned` is optional in the parser but tests require it for most first-party playbooks. `resolve_guest_urls` is an optional boolean and is set only on playbooks that install or upgrade Splunk software on guests. A root framework playbook uses its filename stem as the public `spa run` name; a verification playbook uses `verification/<stem>`. Resolution accepts absolute paths only within an approved root and rejects outside-root or escaping paths.
 
 Environment playbooks are different: metadata is optional, and missing metadata conservatively requires confirmation. Use `spa run NAME --help` and [the migration guide](migrate.md) for the operator-facing metadata behavior.
 

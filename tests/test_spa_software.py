@@ -637,7 +637,7 @@ def test_software_register_latest_rejects_build():
 @pytest.mark.parametrize(
     "provider,version,build,expect_hint",
     [
-        ("aws", "latest", None, True),
+        ("aws", "latest", None, False),
         ("ccm", "latest", None, False),
         ("aws", "8.2.11", "abcdef012345", True),
     ],
@@ -645,7 +645,7 @@ def test_software_register_latest_rejects_build():
 def test_software_register_download_hint(
     tmp_path, monkeypatch, provider, version, build, expect_hint
 ):
-    """AWS beta + host download hints to disable download; CCM with fetcher does not."""
+    """AWS beta pin + host download hints to disable download; latest without --channel resets to GA; CCM with fetcher does not hint."""
     from spa.software import disable_host_download_hint, install_unavailable
 
     _block_network(monkeypatch)
@@ -3033,9 +3033,68 @@ def test_ccm_prerelease_urls_are_removed_after_failed_run(tmp_path, monkeypatch)
     assert "artifact.example.invalid" not in blob
 
 
-def test_non_deploy_playbook_does_not_call_fetcher(tmp_path, monkeypatch):
-    """spa run does not resolve CCM guest URLs."""
-    from spa.playbooks import run_playbook
+def test_run_upgrade_splunk_resolves_guest_urls_and_cleans_up(tmp_path, monkeypatch):
+    """spa run upgrade_splunk resolves CCM guest URLs only for that opted-in playbook."""
+    import yaml
+
+    from spa.api import LocalSpaSession
+    from spa.software import RUN_EXTRA_VARS_NAME, _fetch_build_query
+
+    dest, software, env = _software_env(tmp_path, _CATALOG)
+    config = _nonga_config("ccm:\n  instance_type: t3a.medium\n", host_download=True)
+    (dest / "config" / "splunk_config.yml").write_text(config, encoding="utf-8")
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    env["SPA_FETCHER_URL"] = _FETCHER_FAKE
+    basename = "splunkbeta-10.2.12-e3b58b814ffe-linux-amd64.tgz"
+    artifact = "https://artifact.example.invalid/package/%s" % basename
+    lookup = "%s/fetch_build?%s" % (
+        _FETCHER_FAKE,
+        _fetch_build_query("splunk", "beta", "amd64", "10.10.0.0"),
+    )
+    monkeypatch.setattr(
+        "spa.software._UrllibHttp",
+        lambda: FakeHttp({lookup: {"status": 200, "body": artifact.encode()}}),
+    )
+    capture = tmp_path / "captured-extra.yml"
+    fake = tmp_path / "ansible-playbook"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, shutil, sys\n"
+        "capture = os.environ['SPA_TEST_CAPTURE_EXTRA']\n"
+        "for i, arg in enumerate(sys.argv):\n"
+        "    if arg == '-e' and i + 1 < len(sys.argv) and sys.argv[i + 1].startswith('@'):\n"
+        "        shutil.copy(sys.argv[i + 1][1:], capture)\n"
+        "        break\n"
+        "sys.exit(0)\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("SPA_TEST_CAPTURE_EXTRA", str(capture))
+    monkeypatch.setattr("spa.playbooks.tool_path", lambda _paths, name: str(fake))
+    paths = resolve_spa_paths(environ={**env, "SPA_ENV_DIR": str(dest)})
+    paths = replace(paths, software_dir=software, spa_env_dir=dest)
+    (paths.spa_env_dir / "ccm").mkdir()
+    (paths.spa_env_dir / "ccm" / "state.json").write_text(
+        '{"deployment_id": "dep-1"}\n', encoding="utf-8"
+    )
+    paths.inventory_dir.mkdir(parents=True, exist_ok=True)
+    (paths.inventory_dir / "hosts").write_text('idx1 ansible_host="example.invalid"\n')
+    result = LocalSpaSession(paths=paths).run("upgrade_splunk", confirm=True, agent=True)
+    assert result.ok is True
+    assert result.code == 0
+    assert capture.is_file()
+    captured = yaml.safe_load(capture.read_text(encoding="utf-8"))
+    assert captured["spa_software_prerelease_urls"]["splunk"] == artifact
+    assert not (paths.spa_env_dir / RUN_EXTRA_VARS_NAME).exists()
+    blob = json.dumps(result.data or {})
+    assert artifact not in blob
+    assert _FETCHER_FAKE not in blob
+    assert "artifact.example.invalid" not in blob
+
+
+def test_run_splunk_cli_does_not_call_fetcher(tmp_path, monkeypatch):
+    """spa run splunk_cli leaves CCM guest URL resolution disabled."""
+    from spa.api import LocalSpaSession
 
     dest, software, env = _software_env(tmp_path, _CATALOG)
     config = _nonga_config("ccm:\n  instance_type: t3a.medium\n", host_download=True)
@@ -3045,7 +3104,7 @@ def test_non_deploy_playbook_does_not_call_fetcher(tmp_path, monkeypatch):
 
     def _tracked(*_args, **_kwargs):
         calls.append(1)
-        raise AssertionError("non-deploy playbook must not call fetch_build")
+        raise AssertionError("splunk_cli must not call fetch_build")
 
     monkeypatch.setattr("spa.software.fetch_build", _tracked)
     fake = tmp_path / "ansible-playbook"
@@ -3054,9 +3113,15 @@ def test_non_deploy_playbook_does_not_call_fetcher(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.playbooks.tool_path", lambda _paths, name: str(fake))
     paths = resolve_spa_paths(environ={**env, "SPA_ENV_DIR": str(dest), "SPA_FETCHER_URL": _FETCHER_FAKE})
     paths = replace(paths, software_dir=software, spa_env_dir=dest)
-    playbook = PROJECT_ROOT / "ansible" / "splunk_install.yml"
-    rc = run_playbook(playbook, paths, command="run")
-    assert rc == 0
+    (paths.spa_env_dir / "ccm").mkdir()
+    (paths.spa_env_dir / "ccm" / "state.json").write_text(
+        '{"deployment_id": "dep-1"}\n', encoding="utf-8"
+    )
+    paths.inventory_dir.mkdir(parents=True, exist_ok=True)
+    (paths.inventory_dir / "hosts").write_text('idx1 ansible_host="example.invalid"\n')
+    result = LocalSpaSession(paths=paths).run("splunk_cli", confirm=True, agent=True)
+    assert result.ok is True
+    assert result.code == 0
     assert calls == []
 
 
@@ -3103,6 +3168,57 @@ splunk_hosts:
 
     monkeypatch.setattr("spa.software.fetch_build", _fail)
     result = LocalSpaSession(paths=paths).deploy(confirm=True, agent=True)
+    assert result.ok is False
+    assert result.code == 1
+    error = result.error or ""
+    assert FETCHER_UNREACHABLE in error
+    blob = error + json.dumps(result.data or {})
+    assert _FETCHER_FAKE not in blob
+    assert "http://" not in blob
+    assert "https://" not in blob
+    assert not (paths.spa_env_dir / RUN_EXTRA_VARS_NAME).exists()
+
+
+def test_run_upgrade_splunk_fetcher_failure_is_command_error(tmp_path, monkeypatch):
+    """spa run upgrade_splunk turns a fetcher failure into exit 1 with no URL."""
+    from spa.api import LocalSpaSession
+    from spa.software import FETCHER_UNREACHABLE, RUN_EXTRA_VARS_NAME
+
+    software = tmp_path / "Software"
+    _write_catalog(software)
+    config = """
+plugin: splunk-platform-automator
+schema_version: 1
+ccm:
+  instance_type: t3a.medium
+splunk_defaults:
+  splunk_admin_password: "x"
+  splunk_version: latest
+  splunk_architecture: amd64
+  splunk_channel: beta
+  splunk_download:
+    splunk: true
+    splunkforwarder: false
+splunk_hosts:
+  - name: idx1
+    roles: [indexer]
+"""
+    paths = _preflight_paths(tmp_path, config, software)
+    (paths.spa_env_dir / "ccm").mkdir()
+    (paths.spa_env_dir / "ccm" / "state.json").write_text(
+        '{"deployment_id": "dep-1"}\n', encoding="utf-8"
+    )
+    paths.inventory_dir.mkdir(parents=True, exist_ok=True)
+    (paths.inventory_dir / "hosts").write_text('idx1 ansible_host="example.invalid"\n')
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+
+    def _fail(*_args, **_kwargs):
+        from spa.software import SoftwareError
+
+        raise SoftwareError(FETCHER_UNREACHABLE)
+
+    monkeypatch.setattr("spa.software.fetch_build", _fail)
+    result = LocalSpaSession(paths=paths).run("upgrade_splunk", confirm=True, agent=True)
     assert result.ok is False
     assert result.code == 1
     error = result.error or ""

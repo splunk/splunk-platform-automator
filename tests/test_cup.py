@@ -811,7 +811,7 @@ def test_deploy_succeeds_without_cup_when_connect_not_true(tmp_path, monkeypatch
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_NO_CUP_CONFIG, monkeypatch)
     called = []
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         called.append((confirm, agent))
         return CommandResult(ok=True, data={"hosts": []})
 
@@ -852,7 +852,7 @@ def test_deploy_runs_cup_connect_after_site_when_hosts_selected(tmp_path, monkey
     )
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         order.append(("cup_connect", confirm, agent))
         return CommandResult(
             ok=True,
@@ -891,7 +891,7 @@ def test_deploy_skips_cup_connect_when_site_fails(tmp_path, monkeypatch):
     )
     called = []
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         called.append(True)
         return CommandResult(ok=True, data={"hosts": []})
 
@@ -910,7 +910,7 @@ def test_deploy_failed_cup_connect_is_not_ok_hosts_stay(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         return CommandResult(
             ok=False,
             error="cup connect failed (idx1: mint failed)",

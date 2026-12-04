@@ -2553,7 +2553,7 @@ def prerelease_guest_urls_for_config(
     provider: Optional[str] = None,
     http: Any = None,
 ) -> Dict[str, Dict[str, str]]:
-    """One fetch_build per product at deploy time for CCM host-download beta/daily.
+    """One fetch_build per product at deploy or upgrade run time for CCM host-download beta/daily.
 
     Never called at validate. Never persists the URL outside the run extra-vars file.
     """

@@ -253,6 +253,7 @@ def _validate_metadata(data: Dict[str, Any], path: Path) -> Dict[str, Any]:
         "category": category,
         "risk": risk,
         "requires_provisioned": False,
+        "resolve_guest_urls": False,
     }
     provisioned = data.get("requires_provisioned")
     if provisioned is not None:
@@ -261,6 +262,13 @@ def _validate_metadata(data: Dict[str, Any], path: Path) -> Dict[str, Any]:
                 "%s: spa-run.requires_provisioned must be a boolean" % path
             )
         out["requires_provisioned"] = provisioned
+    resolve_guest_urls = data.get("resolve_guest_urls")
+    if resolve_guest_urls is not None:
+        if resolve_guest_urls not in (True, False):
+            raise MetadataError(
+                "%s: spa-run.resolve_guest_urls must be a boolean" % path
+            )
+        out["resolve_guest_urls"] = resolve_guest_urls
     requires = data.get("requires")
     if requires is not None:
         if not isinstance(requires, list) or not all(isinstance(item, str) for item in requires):
@@ -317,6 +325,7 @@ def _row_from_stem(stem: str, source: str, path: Path, require_meta: bool) -> Di
         row["missing"] = True
         row["requires_confirmation"] = True
         row["requires_provisioned"] = False
+        row["resolve_guest_urls"] = False
         if require_meta:
             raise MetadataError("Missing # spa-run: metadata in %s" % path)
         return row
@@ -329,6 +338,7 @@ def _row_from_stem(stem: str, source: str, path: Path, require_meta: bool) -> Di
         risk=meta["risk"], missing_metadata=False
     )
     row["requires_provisioned"] = bool(meta.get("requires_provisioned"))
+    row["resolve_guest_urls"] = bool(meta.get("resolve_guest_urls"))
     return row
 
 
@@ -458,7 +468,8 @@ def _software_extra_vars_path(
 ) -> Optional[str]:
     """Write run-scoped identities and non-GA basenames under SPA_ENV_DIR.
 
-    CCM guest URLs are resolved only when resolve_guest_urls is true (deploy_site).
+    CCM guest URLs are resolved for deploy and for playbooks with
+    spa-run.resolve_guest_urls: true.
     GA identities are only for requested version latest, keyed by architecture.
     """
     from spa.preflight import load_config_mapping

@@ -462,6 +462,11 @@ class SpaSession(Protocol):
         confirm: bool = False,
         agent: bool = False,
         limit_hosts: Optional[Sequence[str]] = None,
+        ansible_output: bool = False,
+        native_output: bool = False,
+        verbosity: int = 0,
+        timestamps: bool = False,
+        color: bool = False,
     ) -> CommandResult: ...
 
     def hosts_list(
@@ -2531,6 +2536,7 @@ class LocalSpaSession:
             resolve_named,
             run_playbook,
         )
+        from spa.software import SoftwareError
 
         try:
             playbook, renamed_from, canonical = resolve_named(name, self.paths, extra_dir=extra_dir)
@@ -2584,20 +2590,30 @@ class LocalSpaSession:
             timestamps=timestamps,
             color=color,
         )
-        rc = run_playbook(
-            playbook,
-            self.paths,
-            args,
-            on_progress=self.on_progress,
-            command="run",
-            agent=agent,
-            ansible_output=ansible_output or verbose,
-            native_output=native_output,
-            verbosity=verbosity,
-            timestamps=timestamps,
-            color=color,
-            run_log=log,
-        )
+        try:
+            rc = run_playbook(
+                playbook,
+                self.paths,
+                args,
+                on_progress=self.on_progress,
+                command="run",
+                agent=agent,
+                ansible_output=ansible_output or verbose,
+                native_output=native_output,
+                verbosity=verbosity,
+                timestamps=timestamps,
+                color=color,
+                run_log=log,
+                resolve_guest_urls=bool(meta and meta.get("resolve_guest_urls")),
+            )
+        except SoftwareError as exc:
+            log.finish(1)
+            return CommandResult(
+                ok=False,
+                code=1,
+                error=str(exc),
+                data=log.envelope_fields(),
+            )
         log.finish(rc)
         data: Dict[str, Any] = {"playbook": canonical, "path": str(playbook)}
         data.update(log.envelope_fields())
