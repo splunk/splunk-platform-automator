@@ -3230,6 +3230,243 @@ splunk_hosts:
     assert not (paths.spa_env_dir / RUN_EXTRA_VARS_NAME).exists()
 
 
+_BOTH_PRODUCTS_INVENTORY = {
+    "_meta": {"hostvars": {"idx1": {}, "uf1": {}}},
+    "role_indexer": {"hosts": ["idx1"]},
+    "role_universal_forwarder": {"hosts": ["uf1"]},
+}
+
+
+def _both_products_config(channel="beta", version="10.10.0.0", build=None):
+    build_line = "  splunk_build: %s\n" % build if build else ""
+    return """
+plugin: splunk-platform-automator
+schema_version: 1
+ccm:
+  instance_type: t3a.medium
+splunk_defaults:
+  splunk_admin_password: "x"
+  splunk_version: %s
+%s  splunk_architecture: amd64
+  splunk_channel: %s
+  splunk_download:
+    splunk: true
+    splunkforwarder: true
+splunk_hosts:
+  - name: idx1
+    roles: [indexer]
+  - name: uf1
+    roles: [universal_forwarder]
+""" % (version, build_line, channel)
+
+
+def _stub_ansible_ok(tmp_path, monkeypatch):
+    fake = tmp_path / "ansible-playbook"
+    fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setattr("spa.playbooks.tool_path", lambda _paths, name: str(fake))
+
+
+def _track_fetch_build(monkeypatch):
+    called = []
+
+    def _tracked(product, *args, **kwargs):
+        called.append(product)
+        return {
+            "artifact_url": "https://artifact.example.invalid/%s.tgz" % product,
+            "filename": "%s-dummy.tgz" % product,
+        }
+
+    monkeypatch.setattr("spa.software.fetch_build", _tracked)
+    return called
+
+
+def _ccm_session_paths(tmp_path, monkeypatch, config, *, ping=False):
+    from spa.api import LocalSpaSession
+
+    software = tmp_path / "Software"
+    _write_catalog(software)
+    paths = _preflight_paths(tmp_path, config, software)
+    (paths.spa_env_dir / "ccm").mkdir()
+    (paths.spa_env_dir / "ccm" / "state.json").write_text(
+        '{"deployment_id": "dep-1"}\n', encoding="utf-8"
+    )
+    paths.inventory_dir.mkdir(parents=True, exist_ok=True)
+    (paths.inventory_dir / "hosts").write_text(
+        'idx1 ansible_host="example.invalid"\n'
+        'uf1 ansible_host="example.invalid"\n'
+    )
+    monkeypatch.delenv("CCM_TOKEN", raising=False)
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    monkeypatch.setattr("spa.software.fetcher_reachable", lambda http=None: True)
+    monkeypatch.setattr(
+        "spa.shell.get_inventory_data", lambda: _BOTH_PRODUCTS_INVENTORY
+    )
+    if ping:
+        monkeypatch.setattr("spa.hosts.ping_hosts", lambda *a, **k: {"hosts": []})
+    _stub_ansible_ok(tmp_path, monkeypatch)
+    return LocalSpaSession(paths=paths), paths
+
+
+def test_required_installer_specs_without_hosts_unchanged():
+    """required_installer_specs(config) with no hosts is the config-wide set."""
+    from spa.preflight import required_installer_specs
+
+    config = {
+        "splunk_defaults": {"splunk_version": "10.1.0", "splunk_architecture": "amd64"},
+        "splunk_hosts": [
+            {"name": "sh1", "roles": ["search_head"]},
+            {"name": "idx1", "roles": ["indexer"]},
+            {
+                "name": "uf1",
+                "roles": ["universal_forwarder"],
+                "splunk_architecture": "arm64",
+            },
+            {"name": "ldap1", "roles": ["ldap_server"]},
+        ],
+    }
+    expected = (
+        {
+            "arch_type": "splunk",
+            "version": "10.1.0",
+            "architecture": "amd64",
+            "channel": "ga",
+        },
+        {
+            "arch_type": "splunkforwarder",
+            "version": "10.1.0",
+            "architecture": "arm64",
+            "channel": "ga",
+        },
+    )
+    assert required_installer_specs(config) == expected
+    assert required_installer_specs(config, hosts=None) == expected
+
+
+def test_upgrade_splunk_host_scope_narrows_fetch_build(tmp_path, monkeypatch):
+    """upgrade_splunk --hosts indexer fetches splunk only; all hosts or --limit fetch both."""
+    session, _paths = _ccm_session_paths(
+        tmp_path, monkeypatch, _both_products_config(), ping=False
+    )
+    called = _track_fetch_build(monkeypatch)
+
+    limited = session.run(
+        "upgrade_splunk", hosts=["indexer"], confirm=True, agent=True
+    )
+    assert limited.ok is True
+    assert called == ["splunk"]
+
+    called.clear()
+    full = session.run("upgrade_splunk", confirm=True, agent=True)
+    assert full.ok is True
+    assert called == ["splunk", "splunkforwarder"]
+
+    called.clear()
+    ansible_limit = session.run(
+        "upgrade_splunk", extra=["--limit", "idx1"], confirm=True, agent=True
+    )
+    assert ansible_limit.ok is True
+    assert called == ["splunk", "splunkforwarder"]
+
+    called.clear()
+    hosts_and_limit = session.run(
+        "upgrade_splunk",
+        hosts=["indexer"],
+        extra=["--limit", "uf1"],
+        confirm=True,
+        agent=True,
+    )
+    assert hosts_and_limit.ok is True
+    assert called == ["splunk", "splunkforwarder"]
+
+
+def test_deploy_hosts_narrows_fetch_build(tmp_path, monkeypatch):
+    """deploy --hosts indexer fetches splunk only; all hosts fetch both products."""
+    session, _paths = _ccm_session_paths(
+        tmp_path, monkeypatch, _both_products_config(), ping=True
+    )
+    called = _track_fetch_build(monkeypatch)
+
+    limited = session.deploy(hosts=["indexer"], confirm=True, agent=True)
+    assert limited.ok is True
+    assert called == ["splunk"]
+
+    called.clear()
+    full = session.deploy(confirm=True, agent=True)
+    assert full.ok is True
+    assert called == ["splunk", "splunkforwarder"]
+
+
+_UNPINNED_DAILY_NOTE = (
+    "splunk daily is not pinned; set splunk_version and splunk_build with spa config "
+    "before the next upgrade run so every host gets the same build."
+)
+
+
+def test_unpinned_daily_upgrade_note_not_on_pinned_or_deploy(tmp_path, monkeypatch):
+    """Unpinned daily upgrade notes the product/channel; pinned and deploy do not."""
+    unpinned = (
+        "plugin: splunk-platform-automator\n"
+        "schema_version: 1\n"
+        + _nonga_config(
+            "ccm:\n  instance_type: t3a.medium\n", host_download=True, channel="daily"
+        ).replace("splunk_version: 10.10.0.0", "splunk_version: latest")
+    )
+    session, paths = _ccm_session_paths(tmp_path, monkeypatch, unpinned, ping=True)
+    _track_fetch_build(monkeypatch)
+
+    success = session.run("upgrade_splunk", confirm=True, agent=True)
+    assert success.ok is True
+    success_notes = list((success.data or {}).get("notes") or [])
+    assert _UNPINNED_DAILY_NOTE in success_notes
+    blob = " ".join(success_notes) + json.dumps(success.data or {})
+    assert "http" not in blob
+    assert "https" not in blob
+    assert _FETCHER_FAKE not in blob
+    assert "artifact.example.invalid" not in blob
+
+    def _fail(*_args, **_kwargs):
+        from spa.software import SoftwareError
+
+        raise SoftwareError("fetcher at SPA_FETCHER_URL did not answer; pin --version and --build")
+
+    monkeypatch.setattr("spa.software.fetch_build", _fail)
+    failed = session.run("upgrade_splunk", confirm=True, agent=True)
+    assert failed.ok is False
+    failed_notes = list((failed.data or {}).get("notes") or [])
+    assert _UNPINNED_DAILY_NOTE in failed_notes
+    assert "http://" not in (failed.error or "")
+    assert "https://" not in json.dumps(failed.data or {})
+
+    pinned = (
+        "plugin: splunk-platform-automator\n"
+        "schema_version: 1\n"
+        + _nonga_config(
+            "ccm:\n  instance_type: t3a.medium\n", host_download=True, channel="daily"
+        )
+    )
+    pinned = pinned.replace("splunk_version: 10.10.0.0", "splunk_version: 10.4.7")
+    pinned = pinned.replace(
+        "  splunk_architecture: amd64\n",
+        "  splunk_architecture: amd64\n  splunk_build: b44d456358bf\n",
+    )
+    paths.config_file.write_text(pinned, encoding="utf-8")
+    _track_fetch_build(monkeypatch)
+    pinned_result = session.run("upgrade_splunk", confirm=True, agent=True)
+    assert pinned_result.ok is True
+    pinned_notes = list((pinned_result.data or {}).get("notes") or [])
+    assert _UNPINNED_DAILY_NOTE not in pinned_notes
+    assert not any("not pinned" in note for note in pinned_notes)
+
+    paths.config_file.write_text(unpinned, encoding="utf-8")
+    _track_fetch_build(monkeypatch)
+    deployed = session.deploy(confirm=True, agent=True)
+    assert deployed.ok is True
+    deploy_notes = list((deployed.data or {}).get("notes") or [])
+    assert _UNPINNED_DAILY_NOTE not in deploy_notes
+    assert not any("not pinned" in note for note in deploy_notes)
+
+
 def test_prerelease_guest_get_url_uses_no_log():
     """get_url that reads spa_software_prerelease_urls must not log the artifact URL."""
     import yaml

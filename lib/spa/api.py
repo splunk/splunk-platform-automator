@@ -2331,7 +2331,9 @@ class LocalSpaSession:
             log.finish(1)
             data = log.envelope_fields()
             return _with_plan(CommandResult(ok=False, error=confirmed, code=1, data=data))
+        extra_had_limit = "--limit" in list(extra or [])
         args = with_ansible_limit(extra, resolved)
+        guest_hosts = None if extra_had_limit else resolved
         try:
             playbook = resolve("deploy_site", self.paths)
         except PlaybookError as exc:
@@ -2356,6 +2358,7 @@ class LocalSpaSession:
                 color=color,
                 run_log=log,
                 resolve_guest_urls=True,
+                hosts=guest_hosts,
             )
         except SoftwareError as exc:
             log.finish(1)
@@ -2550,6 +2553,7 @@ class LocalSpaSession:
             resolved = self._resolve_hosts(hosts)
         except HostLookupError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
+        extra_had_limit = "--limit" in list(extra or [])
         args = list(extra or [])
         if apps_playbook:
             from spa.app_playbooks import AppPlaybookError, resolve_apps_playbook, run_extra_vars
@@ -2564,6 +2568,34 @@ class LocalSpaSession:
                 return CommandResult(ok=False, error=str(exc), code=2)
             args = run_extra_vars(row) + args
         args = with_ansible_limit(args, resolved)
+        guest_hosts = None if extra_had_limit else resolved
+        resolve_urls = bool(meta and meta.get("resolve_guest_urls"))
+        pin_note = ""
+        if resolve_urls:
+            from spa.preflight import load_config_mapping
+            from spa.providers import provider_from_config
+            from spa.software import unpinned_prerelease_note, unpinned_prerelease_products
+
+            try:
+                cfg = load_config_mapping(Path(self.paths.config_file))
+            except Exception:
+                cfg = {}
+            pin_note = unpinned_prerelease_note(
+                unpinned_prerelease_products(
+                    cfg, provider_from_config(cfg), hosts=guest_hosts
+                )
+            )
+
+        def _with_pin_note(payload: Dict[str, Any]) -> Dict[str, Any]:
+            if not pin_note:
+                return payload
+            data = dict(payload or {})
+            notes = list(data.get("notes") or [])
+            if pin_note not in notes:
+                notes.append(pin_note)
+            data["notes"] = notes
+            return data
+
         missing = meta is None
         risk = None if missing else meta.get("risk")
         if requires_confirmation(risk=risk, missing_metadata=missing):
@@ -2604,7 +2636,8 @@ class LocalSpaSession:
                 timestamps=timestamps,
                 color=color,
                 run_log=log,
-                resolve_guest_urls=bool(meta and meta.get("resolve_guest_urls")),
+                resolve_guest_urls=resolve_urls,
+                hosts=guest_hosts,
             )
         except SoftwareError as exc:
             log.finish(1)
@@ -2612,7 +2645,7 @@ class LocalSpaSession:
                 ok=False,
                 code=1,
                 error=str(exc),
-                data=log.envelope_fields(),
+                data=_with_pin_note(log.envelope_fields()),
             )
         log.finish(rc)
         data: Dict[str, Any] = {"playbook": canonical, "path": str(playbook)}
@@ -2625,7 +2658,7 @@ class LocalSpaSession:
         return CommandResult(
             ok=rc == 0,
             code=rc,
-            data=data,
+            data=_with_pin_note(data),
             error=None if rc in (0, 130) else "playbook failed",
         )
 

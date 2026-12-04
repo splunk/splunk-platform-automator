@@ -8,7 +8,8 @@ From the environment directory. Discover names with `spa run list` / `spa run NA
   upgrade, pin both `splunk_version` and `splunk_build` with `spa config ...`
   before the first `spa run upgrade_*`. Each upgrade run asks the fetcher again,
   and an unpinned `latest` can resolve a different build partway through the
-  ordered upgrade and leave hosts on mixed builds. GA upgrades are unaffected.
+  ordered upgrade and leave hosts on mixed builds. `spa run` prints a note when
+  that prerelease upgrade is not pinned. GA upgrades are unaffected.
 - Make sure the binaries are download to the Software directory
 - Check the [Splunk Upgrade Order Process](https://docs.splunk.com/images/d/d3/Splunk_upgrade_order_of_ops.pdf)
 

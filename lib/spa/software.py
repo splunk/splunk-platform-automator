@@ -14,7 +14,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlencode, urljoin, urlparse
 
 try:
@@ -2552,6 +2552,7 @@ def prerelease_guest_urls_for_config(
     config: Dict[str, Any],
     provider: Optional[str] = None,
     http: Any = None,
+    hosts: Optional[Sequence[str]] = None,
 ) -> Dict[str, Dict[str, str]]:
     """One fetch_build per product at deploy or upgrade run time for CCM host-download beta/daily.
 
@@ -2562,7 +2563,7 @@ def prerelease_guest_urls_for_config(
     if provider != "ccm":
         return {}
     found: Dict[str, Dict[str, str]] = {}
-    for spec in required_installer_specs(config):
+    for spec in required_installer_specs(config, hosts=hosts):
         product = spec["arch_type"]
         channel = spec.get("channel") or "ga"
         if product == "windowsforwarder" or channel not in ("beta", "daily"):
@@ -2611,6 +2612,55 @@ def prerelease_basenames_for_config(
         if (folder / name).is_file():
             found[product] = name
     return found
+
+
+def unpinned_prerelease_products(
+    config: Dict[str, Any],
+    provider: Optional[str] = None,
+    hosts: Optional[Sequence[str]] = None,
+) -> Tuple[Tuple[str, str], ...]:
+    """CCM host-download beta/daily products whose version is latest or that lack splunk_build.
+
+    Never calls the fetcher.
+    """
+    from spa.preflight import product_host_download, required_installer_specs
+
+    if provider != "ccm":
+        return ()
+    found: List[Tuple[str, str]] = []
+    seen = set()
+    for spec in required_installer_specs(config, hosts=hosts):
+        product = spec["arch_type"]
+        channel = spec.get("channel") or "ga"
+        if product == "windowsforwarder" or channel not in ("beta", "daily"):
+            continue
+        if not product_host_download(config, product):
+            continue
+        if product in seen:
+            continue
+        version = spec.get("version") or "latest"
+        if version == "latest" or not spec.get("build"):
+            seen.add(product)
+            found.append((product, channel))
+    return tuple(found)
+
+
+def unpinned_prerelease_note(products: Sequence[Tuple[str, str]]) -> str:
+    """One operator note naming products and channels only. Never includes a URL."""
+    labels = ["%s %s" % (product, channel) for product, channel in products]
+    if not labels:
+        return ""
+    if len(labels) == 1:
+        named = labels[0]
+        verb = "is"
+    else:
+        named = " and ".join(labels)
+        verb = "are"
+    return (
+        "%s %s not pinned; set splunk_version and splunk_build with spa config "
+        "before the next upgrade run so every host gets the same build."
+        % (named, verb)
+    )
 
 
 def _config_channel(config: Dict[str, Any]) -> str:

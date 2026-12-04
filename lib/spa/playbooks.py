@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import subprocess
 
@@ -464,7 +464,10 @@ def _resolve_path(name: str, paths: SpaPaths, extra_dir: Optional[str] = None) -
 
 
 def _software_extra_vars_path(
-    paths: SpaPaths, *, resolve_guest_urls: bool = False
+    paths: SpaPaths,
+    *,
+    resolve_guest_urls: bool = False,
+    hosts: Optional[Sequence[str]] = None,
 ) -> Optional[str]:
     """Write run-scoped identities and non-GA basenames under SPA_ENV_DIR.
 
@@ -513,7 +516,7 @@ def _software_extra_vars_path(
     urls: Dict[str, Dict[str, str]] = {}
     if resolve_guest_urls:
         urls = prerelease_guest_urls_for_config(
-            Path(paths.software_dir), cfg, provider=provider
+            Path(paths.software_dir), cfg, provider=provider, hosts=hosts
         )
     url_map = {product: row["url"] for product, row in urls.items() if row.get("url")}
     for product, row in urls.items():
@@ -545,6 +548,7 @@ def run_playbook(
     run_log: Optional[Any] = None,
     *,
     resolve_guest_urls: bool = False,
+    hosts: Optional[Sequence[str]] = None,
 ) -> int:
     apply_paths_env(paths)
     from spa.runlog import CALLBACK_EVENT_PREFIX, RunLog, redact
@@ -553,7 +557,7 @@ def run_playbook(
     extra_vars_path = None
     try:
         extra_vars_path = _software_extra_vars_path(
-            paths, resolve_guest_urls=resolve_guest_urls
+            paths, resolve_guest_urls=resolve_guest_urls, hosts=hosts
         )
         extra_args = list(extra or [])
         if extra_vars_path:

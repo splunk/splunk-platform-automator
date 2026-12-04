@@ -283,13 +283,25 @@ def product_host_download(config: Dict[str, Any], product: str) -> bool:
     return bool(download.get(product))
 
 
-def required_installer_specs(config: Dict[str, Any]) -> Tuple[Dict[str, str], ...]:
+def _config_host_inventory_names(host: Dict[str, Any]) -> List[str]:
+    """Inventory hostnames for one splunk_hosts entry (name / list / iter, same as resolve_hosts)."""
+    from spa.providers.classify import _expand_host
+
+    return _expand_host(host)
+
+
+def required_installer_specs(
+    config: Dict[str, Any], hosts: Optional[Sequence[str]] = None
+) -> Tuple[Dict[str, str], ...]:
     """One installer spec per distinct product/version/architecture the config uses."""
     defaults = config.get("splunk_defaults") if isinstance(config.get("splunk_defaults"), dict) else {}
+    wanted = None if hosts is None else set(hosts)
     seen: List[Dict[str, str]] = []
     found = set()
     for host in config.get("splunk_hosts") or []:
         if not isinstance(host, dict):
+            continue
+        if wanted is not None and not wanted.intersection(_config_host_inventory_names(host)):
             continue
         environment = _named_environment(config, host)
         version = _host_version(host, environment, defaults)
