@@ -193,6 +193,7 @@ SESSION_API_PARAMETERS = {
     ),
     "licenses": ("software_dir", "config", "env_recommend"),
     "licenses_add": ("path", "software_dir", "force", "replace", "confirm", "agent"),
+    "software_list": ("software_dir", "architecture", "product"),
     "cup_list": (),
     "cup_connect": ("confirm", "agent", "limit_hosts"),
     "hosts_list": ("status", "hosts"),

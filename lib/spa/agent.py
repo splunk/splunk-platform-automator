@@ -1181,6 +1181,35 @@ COMMAND_SCHEMA = {
             "example": "spa --agent licenses add FILE --yes",
         },
         {
+            "name": "software",
+            "summary": "List Splunk installer catalog and on-disk status. Bare spa software exits 2.",
+            "example": "spa --agent software list",
+        },
+        {
+            "name": "software list",
+            "summary": "List GA catalog rows (computed filename) and on-disk status, including prerelease files.",
+            "flags": [
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--architecture",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "takes_value": True,
+                    "choices": ["amd64", "x86_64", "arm64"],
+                },
+                {
+                    "long": "--product",
+                    "help": "Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to list both.",
+                    "takes_value": True,
+                    "choices": ["splunk", "splunkforwarder"],
+                },
+            ],
+            "example": "spa --agent software list",
+        },
+        {
             "name": "cup",
             "summary": "Cup enterprise profiles for selected Splunk hosts. Bare spa cup exits 2.",
             "example": "spa --agent cup list",

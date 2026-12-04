@@ -1364,6 +1364,32 @@ Example:
 spa --agent licenses add FILE --yes
 ```
 
+## `software`
+
+List Splunk installer catalog and on-disk status. Bare spa software exits 2.
+
+Example:
+
+```bash
+spa --agent software list
+```
+
+## `software list`
+
+List GA catalog rows (computed filename) and on-disk status, including prerelease files.
+
+| Flag | Description |
+| --- | --- |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
+| `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to list both. |
+
+Example:
+
+```bash
+spa --agent software list
+```
+
 ## `cup`
 
 Cup enterprise profiles for selected Splunk hosts. Bare spa cup exits 2.

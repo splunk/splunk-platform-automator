@@ -399,6 +399,13 @@ class SpaSession(Protocol):
         agent: bool = False,
     ) -> CommandResult: ...
 
+    def software_list(
+        self,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+    ) -> CommandResult: ...
+
     def cup_list(self) -> CommandResult: ...
 
     def cup_connect(
@@ -2634,6 +2641,27 @@ class LocalSpaSession:
         if follow:
             data["next"] = follow
         return _mutation_result("licenses add", data)
+
+    def software_list(
+        self,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+    ) -> CommandResult:
+        from spa import software as software_mod
+
+        software = Path(software_dir).expanduser() if software_dir else Path(self.paths.software_dir)
+        if not software.is_absolute():
+            software = (Path.cwd() / software).resolve()
+        else:
+            software = software.resolve()
+        try:
+            data = software_mod.list_software(
+                software, architecture=architecture, product=product
+            )
+        except software_mod.SoftwareError as exc:
+            return CommandResult(ok=False, error=str(exc), code=1)
+        return CommandResult(ok=True, data=data)
 
     def _connect_cup_after_deploy(
         self, config: Any, agent: bool, hosts: Optional[Sequence[str]] = None

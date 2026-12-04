@@ -46,6 +46,7 @@ HELP_CONTRACTS = [
             "shell",
             "provider",
             "licenses",
+            "software",
             "config",
             "apps",
             "agent",
@@ -607,6 +608,24 @@ HELP_CONTRACTS = [
         ],
     ),
     (
+        ["software", "--help"],
+        [
+            "usage: spa software",
+            "ACTION",
+            "list",
+            "spa software needs an action",
+        ],
+    ),
+    (
+        ["software", "list", "--help"],
+        [
+            "usage: spa software list",
+            "--software-dir",
+            "--architecture",
+            "--product",
+        ],
+    ),
+    (
         ["agent", "--help"],
         [
             "usage: spa agent [schema]",
@@ -1089,6 +1108,7 @@ def _help_action_names():
         "completion",
         "architecture",
         "licenses",
+        "software",
         "provider",
         "version",
         "self",
@@ -1235,6 +1255,10 @@ def test_agent_schema_is_complete_and_documented():
     assert "--customize" in {flag["long"] for flag in by_name["apps snippet"]["flags"]}
     search_flags = {flag["long"] for flag in by_name["apps search"]["flags"]}
     assert {"--limit", "--type", "--kind"} <= search_flags
+    assert by_name["software"]["example"] == "spa --agent software list"
+    assert "flags" not in by_name["software"]
+    software_flags = {flag["long"] for flag in by_name["software list"].get("flags") or []}
+    assert software_flags == {"--software-dir", "--architecture", "--product"}
     assert "--markdown" in {flag["long"] for flag in by_name["agent schema"]["flags"]}
     assert "features" not in by_name
     assert "--markdown" in {flag["long"] for flag in by_name["config schema"]["flags"]}
@@ -1245,6 +1269,7 @@ def test_agent_schema_is_complete_and_documented():
     for parent, banned in (
         ("config", ("--keys", "--command")),
         ("hosts", ("--status", "--hosts")),
+        ("software", ("--software-dir", "--architecture", "--product")),
         (
             "provider aws",
             (
@@ -1292,6 +1317,7 @@ def test_agent_schema_is_complete_and_documented():
         "run": ("spa run list", "spa run NAME --help", "spa run NAME"),
         "logs": ("spa logs list", "spa logs RUN_ID", "spa logs --last"),
         "licenses": ("spa licenses list", "spa licenses add FILE --yes"),
+        "software": ("spa software list",),
         "cup": ("spa cup list", "spa cup connect --yes"),
         "provider aws": (
             "spa provider aws check-auth",
