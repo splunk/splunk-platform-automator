@@ -317,12 +317,10 @@ def test_role_host_without_archive_fails_after_baseconfig(tmp_path):
     state = check_controller_data(paths)
     assert state.ok is False
     assert "baseconfig" not in state.reason.lower()
-    assert "splunk-*-*-?inux-amd64.tgz" in state.reason
     assert "latest" in state.reason
     assert "amd64" in state.reason
     assert str(software) in state.reason
-    assert "cannot be guessed" in state.reason
-    assert "https://www.splunk.com/en_us/download/splunk-enterprise.html" in state.reason
+    assert "spa software register --version V --build B --yes" in state.reason
 
 
 def _touch_archive(software, arch_type="splunk", version="9.3.2", architecture="amd64"):
@@ -335,7 +333,7 @@ def _touch_archive(software, arch_type="splunk", version="9.3.2", architecture="
     return path
 
 
-def test_splunk_download_true_still_requires_the_archive(tmp_path):
+def test_splunk_download_true_without_identity_names_register(tmp_path):
     software = _baseconfig_software(
         tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")
     )
@@ -349,7 +347,7 @@ splunk_hosts:
 """
     state = check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software))
     assert state.ok is False
-    assert "splunk-*-*-?inux-amd64.tgz" in state.reason
+    assert "spa software register --version V --build B --yes" in state.reason
 
 
 def test_host_with_no_roles_does_not_require_an_archive(tmp_path):
@@ -419,6 +417,26 @@ splunk_hosts:
     assert check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software)).ok is True
 
 
+def test_windows_forwarder_still_requires_msi_when_splunk_download_true(tmp_path):
+    """Windows MSI stays upload-only; splunk_download does not skip the local file."""
+    software = _baseconfig_software(
+        tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")
+    )
+    config = """
+splunk_defaults:
+  splunk_download:
+    splunkforwarder: true
+splunk_hosts:
+  - name: ufwin1
+    roles: [universal_forwarder_windows]
+"""
+    state = check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software))
+    assert state.ok is False
+    assert "x64-release.msi" in state.reason
+    _touch_archive(software, "windowsforwarder")
+    assert check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software)).ok is True
+
+
 def test_dummy_linux_tarball_makes_a_role_host_ok(tmp_path):
     software = _baseconfig_software(
         tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")
@@ -443,7 +461,8 @@ def test_omitted_architecture_globs_amd64(tmp_path, provider_yaml):
     config = provider_yaml + "splunk_hosts:\n  - name: idx1\n    roles: [indexer]\n"
     state = check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software))
     assert state.ok is False
-    assert "splunk-*-*-?inux-amd64.tgz" in state.reason
+    assert "amd64" in state.reason
+    assert "spa software register --version V --build B --yes" in state.reason
 
 
 def test_config_arm64_globs_arm64(tmp_path):
@@ -459,8 +478,9 @@ splunk_hosts:
 """
     state = check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software))
     assert state.ok is False
-    assert "splunk-*-*-?inux-arm64.tgz" in state.reason
+    assert "arm64" in state.reason
     assert "amd64" not in state.reason
+    assert "spa software register --version V --build B --yes" in state.reason
 
 
 def test_pinned_version_globs_that_version_only(tmp_path):
@@ -477,7 +497,8 @@ splunk_hosts:
 """
     state = check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software))
     assert state.ok is False
-    assert "splunk-10.1.0-*-?inux-amd64.tgz" in state.reason
+    assert "10.1.0" in state.reason
+    assert "spa software register --version V --build B --yes" in state.reason
 
 
 def test_latest_versions_must_match_across_types(tmp_path):
@@ -648,8 +669,8 @@ def test_deploy_mismatch_appends_missing_guest_archive(tmp_path, monkeypatch):
     result = session.deploy(confirm=True)
     assert result.ok is False
     assert "idx1 architecture mismatch: config amd64, host aarch64" in result.error
-    assert "splunk-*-*-?inux-arm64.tgz" in result.error
-    assert "https://www.splunk.com/en_us/download/splunk-enterprise.html" in result.error
+    assert "arm64" in result.error
+    assert "spa software register --version V --build B --yes" in result.error
     assert not called
 
 
@@ -687,5 +708,5 @@ def test_deploy_match_missing_tarball_does_not_start_ansible(tmp_path, monkeypat
     monkeypatch.setattr("spa.api.apply_paths_env", lambda *a, **k: {})
     result = session.deploy(confirm=True)
     assert result.ok is False
-    assert "splunk-*-*-?inux-amd64.tgz" in result.error
+    assert "spa software register --version V --build B --yes" in result.error
     assert not called

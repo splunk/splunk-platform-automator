@@ -252,10 +252,28 @@ def _host_architecture(host: Dict[str, Any], environment: Dict[str, Any], defaul
     return "amd64"
 
 
-def required_splunk_archives(config: Dict[str, Any]) -> Tuple[Tuple[str, str, str], ...]:
-    """One (arch_type, version, architecture) per distinct installer the config uses."""
+def _host_build(
+    host: Dict[str, Any], environment: Dict[str, Any], defaults: Dict[str, Any]
+) -> Optional[str]:
+    if host.get("splunk_build"):
+        return str(host["splunk_build"])
+    if environment.get("splunk_build"):
+        return str(environment["splunk_build"])
+    if defaults.get("splunk_build"):
+        return str(defaults["splunk_build"])
+    return None
+
+
+def product_host_download(config: Dict[str, Any], product: str) -> bool:
     defaults = config.get("splunk_defaults") if isinstance(config.get("splunk_defaults"), dict) else {}
-    seen = []
+    download = defaults.get("splunk_download") if isinstance(defaults.get("splunk_download"), dict) else {}
+    return bool(download.get(product))
+
+
+def required_installer_specs(config: Dict[str, Any]) -> Tuple[Dict[str, str], ...]:
+    """One installer spec per distinct product/version/architecture the config uses."""
+    defaults = config.get("splunk_defaults") if isinstance(config.get("splunk_defaults"), dict) else {}
+    seen: List[Dict[str, str]] = []
     found = set()
     for host in config.get("splunk_hosts") or []:
         if not isinstance(host, dict):
@@ -263,16 +281,32 @@ def required_splunk_archives(config: Dict[str, Any]) -> Tuple[Tuple[str, str, st
         environment = _named_environment(config, host)
         version = _host_version(host, environment, defaults)
         architecture = _host_architecture(host, environment, defaults)
+        build = _host_build(host, environment, defaults) or ""
         for role in host.get("roles") or []:
             arch_type = _role_arch_type(str(role))
             if not arch_type:
                 continue
-            key = (arch_type, version, architecture)
+            key = (arch_type, version, architecture, build)
             if key in found:
                 continue
             found.add(key)
-            seen.append(key)
+            spec = {
+                "arch_type": arch_type,
+                "version": version,
+                "architecture": architecture,
+            }
+            if build:
+                spec["build"] = build
+            seen.append(spec)
     return tuple(seen)
+
+
+def required_splunk_archives(config: Dict[str, Any]) -> Tuple[Tuple[str, str, str], ...]:
+    """One (arch_type, version, architecture) per distinct installer the config uses."""
+    return tuple(
+        (spec["arch_type"], spec["version"], spec["architecture"])
+        for spec in required_installer_specs(config)
+    )
 
 
 def _version_sort_key(text: str) -> Tuple[int, ...]:
@@ -301,20 +335,57 @@ def software_archive_error(
     config: Dict[str, Any],
     architecture_override: Optional[str] = None,
 ) -> Optional[str]:
-    """Missing-file or latest-version-alignment reason, or None when Software is ok."""
-    specs = required_splunk_archives(config)
-    directory = str(software_dir)
+    """Missing identity/file or latest-version-alignment reason, or None when Software is ok."""
+    from spa import software as software_mod
+
+    specs = required_installer_specs(config)
+    directory = Path(software_dir)
     latest_resolved: List[Tuple[str, str]] = []
-    for arch_type, version, architecture in specs:
-        suffix = architecture_override or architecture
-        pattern = splunk_archive_glob(arch_type, version, suffix)
-        matches = glob.glob(os.path.join(directory, pattern))
-        if not matches:
-            return missing_archive_reason(arch_type, version, suffix, directory)
+    for spec in specs:
+        arch_type = spec["arch_type"]
+        version = spec["version"]
+        suffix = architecture_override or spec["architecture"]
+        if arch_type == "windowsforwarder":
+            pattern = splunk_archive_glob(arch_type, version, suffix)
+            matches = glob.glob(os.path.join(str(directory), pattern))
+            if not matches:
+                return missing_archive_reason(arch_type, version, suffix, str(directory))
+            continue
+        try:
+            identity = software_mod.resolve_ga(
+                directory,
+                product=arch_type,
+                version=version,
+                architecture=suffix,
+                splunk_build=spec.get("build"),
+            )
+        except software_mod.SoftwareError as exc:
+            return str(exc)
+        if identity is None:
+            return (
+                "No GA identity for %s version %s architecture %s in %s. %s"
+                % (arch_type, version, suffix, directory, software_mod.REGISTER_HINT)
+            )
         if version == "latest":
-            resolved = newest_archive_version(matches)
-            if resolved:
-                latest_resolved.append((arch_type, resolved))
+            latest_resolved.append((arch_type, identity["version"]))
+        expected = software_mod.package_filename(
+            arch_type, identity["version"], identity["build"], suffix
+        )
+        local_file = (directory / expected).is_file()
+        host_download = product_host_download(config, arch_type)
+        if host_download:
+            if suffix == "arm64" or not local_file:
+                error = software_mod.validate_ga_head(
+                    arch_type,
+                    identity["version"],
+                    identity["build"],
+                    suffix,
+                )
+                if error:
+                    return error
+            continue
+        if not local_file:
+            return missing_archive_reason(arch_type, version, suffix, str(directory))
     unique_latest = {resolved for _, resolved in latest_resolved}
     if len(latest_resolved) > 1 and len(unique_latest) > 1:
         parts = ", ".join("%s %s" % (arch_type, resolved) for arch_type, resolved in latest_resolved)

@@ -60,6 +60,7 @@ VERSION_NUMBER_PATTERN = re.compile(r"^\d+(\.\d+)*$")
 SPLUNK_VERSION_PATTERN = r"^(latest|\d+(\.\d+)*)$"
 DEPRECATED_AWS = "The aws block is deprecated and has been replaced by terraform.aws."
 SPLUNK_ARCHITECTURE_PATTERN = r"^(amd64|x86_64|arm64)$"
+SPLUNK_BUILD_PATTERN = r"^[0-9a-f]{12}$"
 SPLUNK_SITE_PATTERN = r"^site\d+$"
 # Splunk site factor tokens: origin:N, total:N, optional siteN:N
 IDXC_SITE_FACTOR_PATTERN = (
@@ -391,11 +392,11 @@ class SplunkDownloadConfig(BaseModel):
     """Splunk download settings."""
     splunk: Optional[bool] = Field(
         None,
-        description="When true, the host downloads the Splunk Enterprise tarball whose basename is already in Software. The build number cannot be guessed. When false, the controller uploads the archive from Software. Default false. Omit the key to keep that.",
+        description="When true, the host downloads the Splunk Enterprise tarball from the public CDN. A matching file on the controller is not required. When false, the controller uploads the archive from Software. Default false. Omit the key to keep that.",
     )
     splunkforwarder: Optional[bool] = Field(
         None,
-        description="When true, the host downloads the universal forwarder tarball whose basename is already in Software. The build number cannot be guessed. When false, the controller uploads the archive from Software. Default false. Omit the key to keep that.",
+        description="When true, the host downloads the universal forwarder tarball from the public CDN. A matching file on the controller is not required. When false, the controller uploads the archive from Software. Default false. Omit the key to keep that.",
     )
 
 
@@ -497,6 +498,11 @@ class SplunkDefaultsConfig(BaseModel):
         None,
         pattern=SPLUNK_ARCHITECTURE_PATTERN,
         description="CPU suffix of the Splunk tarball: amd64, x86_64, or arm64. This is not the machine running spa. Default amd64. Omit the key to keep that.",
+    )
+    splunk_build: Optional[str] = Field(
+        None,
+        pattern=SPLUNK_BUILD_PATTERN,
+        description="Twelve-character Splunk build id used with a dotted splunk_version. No default. Omit the key to resolve the build from the catalog or a matching tarball on disk.",
     )
     splunk_user: Optional[str] = Field(
         None,
@@ -1371,6 +1377,11 @@ class SplunkEnvironment(BaseModel):
         pattern=SPLUNK_VERSION_PATTERN,
         description="Installer version for hosts in this environment. Overrides the global version. No default. Omit the key to inherit it.",
     )
+    splunk_build: Optional[str] = Field(
+        None,
+        pattern=SPLUNK_BUILD_PATTERN,
+        description="Build id for hosts in this environment. Overrides the global build. No default. Omit the key to inherit it.",
+    )
     splunk_admin_password: Optional[str] = Field(
         None,
         description="Admin password for hosts in this environment. Overrides the global password. No default. Omit the key to inherit it. Use an env lookup when you set it.",
@@ -1656,6 +1667,11 @@ class SplunkHost(BaseModel):
         None,
         pattern=SPLUNK_VERSION_PATTERN,
         description="Per-host override of splunk_defaults.splunk_version. Installer version for this host only. No default. Omit the key to inherit the global version.",
+    )
+    splunk_build: Optional[str] = Field(
+        None,
+        pattern=SPLUNK_BUILD_PATTERN,
+        description="Per-host override of splunk_defaults.splunk_build. Installer build for this host only. No default. Omit the key to inherit the global build.",
     )
     splunk_architecture: Optional[str] = Field(
         None,

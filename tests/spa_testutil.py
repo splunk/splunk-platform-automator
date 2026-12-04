@@ -86,8 +86,8 @@ def ensure_software_stubs(stub_dir: Path) -> None:
     for name in (
         "Splunk_Enterprise.lic",
         "Splunk_ITSI.lic",
-        "splunk-9.4.0-ci-linux-amd64.tgz",
-        "splunkforwarder-9.4.0-ci-linux-amd64.tgz",
+        "splunk-9.4.0-000000000000-linux-amd64.tgz",
+        "splunkforwarder-9.4.0-000000000000-linux-amd64.tgz",
     ):
         path = stub / name
         if not path.exists():

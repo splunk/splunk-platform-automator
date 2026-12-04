@@ -92,6 +92,7 @@ GLOBAL_OPTS_WITH_VALUE = ("--start-dir", "--env")
 # so `config header --intent set` stays `config header` and not `config header set`.
 _COMMAND_WORD_VALUE_FLAGS = GLOBAL_OPTS_WITH_VALUE + (
     "--version",
+    "--build",
     "--architecture",
     "--software-dir",
     "--product",
@@ -711,7 +712,8 @@ CUP_NEEDS_ACTION = (
 )
 SOFTWARE_NEEDS_ACTION = (
     "spa software needs an action.\n"
-    "List: spa software list"
+    "List:     spa software list\n"
+    "Register: spa software register --version V --build B --yes"
 )
 
 
@@ -3040,11 +3042,13 @@ def _run(argv: Sequence[str]) -> int:
         default=argparse.SUPPRESS,
         help="Confirm without prompting",
     )
+    from spa.software import REGISTER_YES_HELP
+
     p_software = _add_command(
         sub,
         "software",
-        help="List Splunk installer catalog and on-disk status",
-        description="List Splunk installer catalog and on-disk status",
+        help="List or register Splunk installer catalog and on-disk status",
+        description="List or register Splunk installer catalog and on-disk status",
         epilog=SOFTWARE_NEEDS_ACTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -3069,6 +3073,50 @@ def _run(argv: Sequence[str]) -> int:
         "--product",
         choices=("splunk", "splunkforwarder"),
         help="Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to list both.",
+    )
+    p_software_register = _add_action(
+        software_sub,
+        "register",
+        help="Record a GA version and build from the official Splunk download page",
+        description=(
+            "Record a GA version and build copied from the official Splunk download / wget page. "
+            "No login. In-window versions upsert the catalog; older GA pins splunk_version and "
+            "splunk_build in splunk_config.yml. --yes confirms this mutation and accepts the "
+            "Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+            "for the software being downloaded."
+        ),
+    )
+    _add_mode_flags(p_software_register)
+    p_software_register.add_argument(
+        "--version",
+        dest="software_version",
+        help="Dotted GA version from the official Splunk download page",
+    )
+    p_software_register.add_argument(
+        "--build",
+        dest="software_build",
+        help="Twelve-character build id from the official Splunk download page",
+    )
+    p_software_register.add_argument(
+        "--architecture",
+        choices=("amd64", "x86_64", "arm64"),
+        help="Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+    )
+    p_software_register.add_argument(
+        "--product",
+        choices=("splunk", "splunkforwarder"),
+        help="Enterprise (splunk) or Universal Forwarder (splunkforwarder)",
+    )
+    p_software_register.add_argument(
+        "--software-dir",
+        help="Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+    )
+    p_software_register.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=REGISTER_YES_HELP,
     )
     from spa.cup import cup_is_installed
 
@@ -4237,9 +4285,36 @@ def _run(argv: Sequence[str]) -> int:
 
     if args.command == "software":
         software_cmd = _action(args, "software_cmd")
-        if software_cmd != "list":
+        if software_cmd not in {"list", "register"}:
             return _reject(SOFTWARE_NEEDS_ACTION, as_agent)
         from spa import software as software_mod
+
+        if software_cmd == "register":
+            version = getattr(args, "software_version", None)
+            build = getattr(args, "software_build", None)
+            if not version or not build:
+                return _reject(
+                    "spa software register needs --version and --build.\n"
+                    "Example: spa software register --version V --build B --yes",
+                    as_agent,
+                )
+            result = session.software_register(
+                version=version,
+                build=build,
+                software_dir=getattr(args, "software_dir", None),
+                architecture=getattr(args, "architecture", None),
+                product=getattr(args, "product", None),
+                confirm=bool(getattr(args, "yes", False)),
+                agent=as_agent,
+            )
+            if as_agent:
+                return _emit_result(result, True)
+            if result.error:
+                print(result.error, file=sys.stderr)
+                return result.code
+            sys.stdout.write(software_mod.format_software_register_text(result.data or {}))
+            _print_next(result.data if isinstance(result.data, dict) else {})
+            return result.code
 
         result = session.software_list(
             software_dir=getattr(args, "software_dir", None),

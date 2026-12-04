@@ -613,6 +613,7 @@ HELP_CONTRACTS = [
             "usage: spa software",
             "ACTION",
             "list",
+            "register",
             "spa software needs an action",
         ],
     ),
@@ -623,6 +624,20 @@ HELP_CONTRACTS = [
             "--software-dir",
             "--architecture",
             "--product",
+        ],
+    ),
+    (
+        ["software", "register", "--help"],
+        [
+            "usage: spa software register",
+            "--version",
+            "--build",
+            "--architecture",
+            "--product",
+            "--software-dir",
+            "--yes",
+            "Splunk General Terms",
+            "https://www.splunk.com/en_us/legal/splunk-general-terms.html",
         ],
     ),
     (
@@ -682,7 +697,7 @@ def test_complete_help_contract(argv, required):
 
 # Help rows look like "    validate (val)      Validate splunk_config.yml".
 _COMMAND_ROW = re.compile(r"^    ([a-z][a-z0-9_-]*)(?: \(([a-z0-9]+)\))?\s{2,}\S", re.MULTILINE)
-_ACTION_PARENTS = ("environment", "hosts", "apps", "licenses", "cup")
+_ACTION_PARENTS = ("environment", "hosts", "apps", "licenses", "software", "cup")
 
 
 def _command_rows(help_text: str):
@@ -1259,6 +1274,25 @@ def test_agent_schema_is_complete_and_documented():
     assert "flags" not in by_name["software"]
     software_flags = {flag["long"] for flag in by_name["software list"].get("flags") or []}
     assert software_flags == {"--software-dir", "--architecture", "--product"}
+    assert by_name["software register"]["requires_confirmation"] is True
+    assert by_name["software register"]["example"] == (
+        "spa --agent software register --version V --build B --yes"
+    )
+    register_flags = {flag["long"] for flag in by_name["software register"].get("flags") or []}
+    assert register_flags == {
+        "--version",
+        "--build",
+        "--architecture",
+        "--product",
+        "--software-dir",
+        "--yes",
+    }
+    register_yes = next(
+        flag for flag in by_name["software register"]["flags"] if flag["long"] == "--yes"
+    )
+    assert "Splunk General Terms" in register_yes["help"]
+    assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in register_yes["help"]
+    assert "confirm" in register_yes["help"].lower()
     assert "--markdown" in {flag["long"] for flag in by_name["agent schema"]["flags"]}
     assert "features" not in by_name
     assert "--markdown" in {flag["long"] for flag in by_name["config schema"]["flags"]}
@@ -1317,7 +1351,10 @@ def test_agent_schema_is_complete_and_documented():
         "run": ("spa run list", "spa run NAME --help", "spa run NAME"),
         "logs": ("spa logs list", "spa logs RUN_ID", "spa logs --last"),
         "licenses": ("spa licenses list", "spa licenses add FILE --yes"),
-        "software": ("spa software list",),
+        "software": (
+            "spa software list",
+            "spa software register --version V --build B --yes",
+        ),
         "cup": ("spa cup list", "spa cup connect --yes"),
         "provider aws": (
             "spa provider aws check-auth",

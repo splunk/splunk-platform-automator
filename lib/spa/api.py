@@ -406,6 +406,17 @@ class SpaSession(Protocol):
         product: Optional[str] = None,
     ) -> CommandResult: ...
 
+    def software_register(
+        self,
+        version: str,
+        build: str,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+        confirm: bool = False,
+        agent: bool = False,
+    ) -> CommandResult: ...
+
     def cup_list(self) -> CommandResult: ...
 
     def cup_connect(
@@ -2662,6 +2673,52 @@ class LocalSpaSession:
         except software_mod.SoftwareError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)
         return CommandResult(ok=True, data=data)
+
+    def software_register(
+        self,
+        version: str,
+        build: str,
+        software_dir: Optional[str] = None,
+        architecture: Optional[str] = None,
+        product: Optional[str] = None,
+        confirm: bool = False,
+        agent: bool = False,
+    ) -> CommandResult:
+        from spa import software as software_mod
+
+        blocked = self._confirm_gate(
+            "spa software register",
+            confirm=confirm,
+            agent=agent,
+            details=[
+                "version: %s" % version,
+                "build: %s" % build,
+                software_mod.REGISTER_YES_HELP,
+            ],
+            risk="software_register",
+        )
+        if blocked:
+            return blocked
+        software = Path(software_dir).expanduser() if software_dir else Path(self.paths.software_dir)
+        if not software.is_absolute():
+            software = (Path.cwd() / software).resolve()
+        else:
+            software = software.resolve()
+        config_path = Path(self.paths.config_file) if self.paths.config_file else None
+        try:
+            data = software_mod.register_software(
+                software,
+                version,
+                build,
+                config_path=config_path if config_path and config_path.is_file() else None,
+                spa_home=Path(self.paths.spa_home),
+            )
+        except software_mod.SoftwareError as exc:
+            return CommandResult(ok=False, error=str(exc), code=1)
+        if architecture or product:
+            data["architecture"] = architecture or software_mod.DEFAULT_ARCHITECTURE
+            data["product"] = product
+        return _mutation_result("software register", data)
 
     def _connect_cup_after_deploy(
         self, config: Any, agent: bool, hosts: Optional[Sequence[str]] = None

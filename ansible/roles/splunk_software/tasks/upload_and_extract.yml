@@ -19,7 +19,7 @@
     - splunk
     - splunk_software
   ansible.builtin.set_fact:
-    splunk_url: 'https://d7wz6hmoaavd0.cloudfront.net/products/{%- if splunk_install_app == "splunk" -%}splunk{%- else -%}universalforwarder{%- endif -%}/releases/{{splunk_target_version}}/linux/{{splunk_archive.0|basename}}'
+    splunk_url: '{{ splunk_download_base_url }}/products/{%- if splunk_install_app == "splunk" -%}splunk{%- else -%}universalforwarder{%- endif -%}/releases/{{splunk_target_version}}/linux/{{splunk_archive.0|basename}}'
   when: splunk_download is defined and
     (splunk_install_app == "splunk" and splunk_download.splunk|default(false) or
     splunk_install_app == "splunkforwarder" and splunk_download.splunkforwarder|default(false))

@@ -1366,7 +1366,7 @@ spa --agent licenses add FILE --yes
 
 ## `software`
 
-List Splunk installer catalog and on-disk status. Bare spa software exits 2.
+List or register Splunk installer catalog and on-disk status. Bare spa software exits 2.
 
 Example:
 
@@ -1388,6 +1388,27 @@ Example:
 
 ```bash
 spa --agent software list
+```
+
+## `software register`
+
+Record a GA version and build from the official Splunk download page. No login. In-window upserts the catalog; older GA pins splunk_version and splunk_build. --yes confirms and accepts the Splunk General Terms.
+
+Requires confirmation: yes (`--yes`).
+
+| Flag | Description |
+| --- | --- |
+| `--version` | Dotted GA version from the official Splunk download page |
+| `--build` | Twelve-character build id from the official Splunk download page |
+| `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
+| `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder) |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `-y`, `--yes` | Confirm this mutation and accept the Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) for the software being downloaded |
+
+Example:
+
+```bash
+spa --agent software register --version V --build B --yes
 ```
 
 ## `cup`
