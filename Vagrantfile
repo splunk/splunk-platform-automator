@@ -196,6 +196,148 @@ settings['splunk_hosts'].each do |splunk_host|
   end
 end
 
+# Create-time root disk grow: VirtualBox Boot action hook.
+# Import has cloned the box disk and the VM UUID exists; power-on has not started.
+# Extra VDI attach is not implemented here.
+SPA_SPECIAL_HOST_VARS = special_host_vars
+unless defined?(SpaVboxRootDisk)
+  module SpaVboxRootDisk
+    def self.vbox_path(path)
+      return path if path.nil? || path.empty?
+      if ENV['VAGRANT_WSL_ENABLE_WINDOWS_ACCESS'] == '1'
+        Vagrant::Util::Platform.wsl_to_windows_path(path)
+      else
+        path
+      end
+    end
+
+    def self.root_hdd(info)
+      info.each do |key, value|
+        next unless key =~ /^(.+)-ImageUUID-(\d+)-(\d+)$/
+        controller, port, device = $1, $2, $3
+        loc = info["#{controller}-#{port}-#{device}"]
+        next if loc.nil? || loc == "none" || loc == "emptydrive"
+        next if loc.to_s.downcase.end_with?(".iso")
+        return {
+          controller: controller,
+          port: port,
+          device: device,
+          uuid: value,
+          location: loc,
+        }
+      end
+      nil
+    end
+
+    def self.convert_root_to_vdi(driver, vm_uuid, disk, medium, ui)
+      location = medium["Location"]
+      raise "spa: root disk has no Location; cannot convert to VDI" if location.nil? || location.empty?
+      vdi_path = location.sub(/\.[^.\\\/]+$/i, ".vdi")
+      vdi_path = vbox_path(vdi_path)
+      ui.info("spa: converting root disk #{medium["Storage format"]} to VDI so it can grow")
+      begin
+        driver.execute("clonemedium", "disk", disk[:uuid], vdi_path, "--format", "VDI")
+      rescue Vagrant::Errors::VBoxManageError
+        vdi_path = vdi_path.sub(/\.vdi$/i, "-spa.vdi")
+        vdi_path = vbox_path(vdi_path)
+        driver.execute("clonemedium", "disk", disk[:uuid], vdi_path, "--format", "VDI")
+      end
+      new_info = driver.show_medium_info("disk", vdi_path)
+      new_uuid = new_info["UUID"]
+      driver.execute(
+        "storageattach", vm_uuid,
+        "--storagectl", disk[:controller],
+        "--port", disk[:port].to_s,
+        "--device", disk[:device].to_s,
+        "--type", "hdd",
+        "--medium", vdi_path
+      )
+      begin
+        driver.execute("closemedium", "disk", disk[:uuid], "--delete")
+      rescue Vagrant::Errors::VBoxManageError => err
+        ui.warn("spa: could not remove the old root medium: #{err}")
+      end
+      new_uuid
+    end
+
+    def self.grow(env)
+      machine = env[:machine]
+      return unless machine && machine.provider_name == :virtualbox
+      return if env[:spa_vm_already_created]
+      hostname = machine.name.to_s
+      vars = SPA_SPECIAL_HOST_VARS[hostname]
+      return if vars.nil? || vars['virtualbox'].nil?
+      root_gb = vars['virtualbox']['root_disk_size']
+      return if root_gb.nil?
+      root_gb = root_gb.to_i
+      return if root_gb <= 0
+      driver = machine.provider.driver
+      vm_uuid = machine.id
+      raise "spa: VM UUID missing; cannot grow root disk for #{hostname}" if vm_uuid.nil?
+      ui = env[:ui]
+      disk = root_hdd(driver.show_vm_info)
+      raise "spa: could not find root HDD UUID for #{hostname}" if disk.nil?
+      medium = driver.show_medium_info("disk", disk[:uuid])
+      current_mb = medium["Capacity"].to_s.split.first.to_i
+      requested_mb = root_gb * 1024
+      if requested_mb <= current_mb
+        ui.info("spa: root disk #{current_mb} MB already >= requested #{requested_mb} MB; skip resize")
+        return
+      end
+      uuid = disk[:uuid]
+      fmt = medium["Storage format"].to_s.upcase
+      unless ["VDI", "VHD"].include?(fmt)
+        uuid = convert_root_to_vdi(driver, vm_uuid, disk, medium, ui)
+      end
+      ui.info("spa: resizing root disk from #{current_mb} MB to #{requested_mb} MB")
+      driver.execute("modifymedium", "disk", uuid, "--resize", requested_mb.to_s)
+    end
+
+    class RecordCreated
+      def initialize(app, env)
+        @app = app
+      end
+
+      def call(env)
+        machine = env[:machine]
+        already = false
+        if machine && machine.provider_name == :virtualbox && machine.id
+          begin
+            already = machine.provider.driver.vm_exists?(machine.id)
+          rescue StandardError
+            already = true
+          end
+        end
+        env[:spa_vm_already_created] = already
+        @app.call(env)
+      end
+    end
+
+    class GrowRootDisk
+      def initialize(app, env)
+        @app = app
+      end
+
+      def call(env)
+        SpaVboxRootDisk.grow(env)
+        @app.call(env)
+      end
+    end
+
+    class Plugin < Vagrant.plugin("2")
+      name "spa_vbox_root_disk"
+
+      action_hook(:spa_vbox_root_disk_mark, :machine_action_up) do |hook|
+        hook.prepend(SpaVboxRootDisk::RecordCreated)
+      end
+
+      action_hook(:spa_vbox_root_disk_grow, VagrantPlugins::ProviderVirtualBox::Action::Boot) do |hook|
+        hook.prepend(SpaVboxRootDisk::GrowRootDisk)
+      end
+    end
+  end
+end
+
 # Create and configure the specified systems
 Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
 
@@ -351,6 +493,90 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
       # Use this command to install python: 'which python || sudo apt-get -y install python'
       if special_host_vars[server['name']]['os'].has_key?("remote_command")
         srv.vm.provision "shell", inline: "#{special_host_vars[server['name']]['os']['remote_command']}"
+      end
+
+      # First-boot root filesystem expand after a create-time VDI grow.
+      # run: "once" does not retry a failed first boot.
+      if !special_host_vars[server['name']]['virtualbox']['root_disk_size'].nil?
+        srv.vm.provision "spa-grow-root-fs", type: "shell", privileged: true, run: "once", inline: <<-'SCRIPT'
+set -u
+log() { echo "spa-grow-root: $*"; }
+
+ROOT_SRC=$(findmnt -n -o SOURCE /)
+FSTYPE=$(findmnt -n -o FSTYPE /)
+# Do not resolve mapper paths to /dev/dm-N: lvs treats that as a VG name.
+TYPE=$(lsblk -ndo TYPE "$ROOT_SRC" | awk '{print $1}')
+is_lvm=0
+if [ "$TYPE" = "lvm" ]; then
+  is_lvm=1
+fi
+
+if [ "$is_lvm" -eq 1 ]; then
+  PART=$(pvs --noheadings -o pv_name | awk '{print $1}' | head -1)
+else
+  PART="$ROOT_SRC"
+fi
+if [ -z "$PART" ]; then
+  log "could not find the partition to grow"
+  exit 1
+fi
+
+DISK_NAME=$(lsblk -ndo PKNAME "$PART" | awk '{print $1}')
+PART_NAME=$(lsblk -ndo NAME "$PART" | awk '{print $1}')
+if [ -z "$DISK_NAME" ]; then
+  PARTNUM=""
+else
+  PARTNUM=${PART_NAME#"$DISK_NAME"}
+  PARTNUM=${PARTNUM#p}
+fi
+DISK_DEV="/dev/${DISK_NAME}"
+
+if ! command -v growpart >/dev/null 2>&1; then
+  if command -v dnf >/dev/null 2>&1; then
+    dnf install -y cloud-utils-growpart || true
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y cloud-utils-growpart || true
+  elif command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y
+    apt-get install -y cloud-guest-utils || true
+  fi
+fi
+
+if [ -n "$PARTNUM" ]; then
+  if command -v growpart >/dev/null 2>&1; then
+    growpart "$DISK_DEV" "$PARTNUM" || log "growpart: already grown or no-op"
+  elif command -v parted >/dev/null 2>&1; then
+    parted -s "$DISK_DEV" resizepart "$PARTNUM" 100% || log "parted: already grown or no-op"
+  else
+    log "neither growpart nor parted available"
+    exit 1
+  fi
+else
+  log "no partition number for $PART; skip partition grow"
+fi
+
+if [ "$is_lvm" -eq 1 ]; then
+  pvresize "$PART" || true
+  lvextend -l +100%FREE "$ROOT_SRC" || true
+fi
+
+case "$FSTYPE" in
+  xfs)
+    xfs_growfs /
+    ;;
+  ext4|ext3|ext2)
+    resize2fs "$ROOT_SRC"
+    ;;
+  *)
+    log "unsupported fstype $FSTYPE"
+    exit 1
+    ;;
+esac
+
+log "df after grow:"
+df -h /
+SCRIPT
       end
 
       #print "Special host vars:\n"
