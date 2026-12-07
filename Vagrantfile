@@ -196,12 +196,14 @@ settings['splunk_hosts'].each do |splunk_host|
   end
 end
 
-# Create-time root disk grow: VirtualBox Boot action hook.
+# Create-time root disk grow and extra VDI attach: VirtualBox Boot action hook.
 # Import has cloned the box disk and the VM UUID exists; power-on has not started.
-# Extra VDI attach is not implemented here.
 SPA_SPECIAL_HOST_VARS = special_host_vars
+SPA_ENV_DIR = env_dir
 unless defined?(SpaVboxRootDisk)
   module SpaVboxRootDisk
+    IDE_TYPES = ["PIIX4", "PIIX3", "ICH6"].freeze
+
     def self.vbox_path(path)
       return path if path.nil? || path.empty?
       if ENV['VAGRANT_WSL_ENABLE_WINDOWS_ACCESS'] == '1'
@@ -209,6 +211,18 @@ unless defined?(SpaVboxRootDisk)
       else
         path
       end
+    end
+
+    def self.vdi_filename(hostname, n)
+      "#{hostname}-dataDisk#{n}.vdi"
+    end
+
+    def self.vdi_path(hostname, n)
+      File.join(SPA_ENV_DIR, vdi_filename(hostname, n))
+    end
+
+    def self.orphan_message(path)
+      "spa: extra disk file already exists at #{path} but the VM is not created. Delete that file and redeploy; do not attach the leftover disk."
     end
 
     def self.root_hdd(info)
@@ -227,6 +241,62 @@ unless defined?(SpaVboxRootDisk)
         }
       end
       nil
+    end
+
+    def self.controller_meta(info, controller_name)
+      info.each do |key, value|
+        next unless key =~ /^storagecontrollername(\d+)$/
+        next unless value == controller_name
+        n = $1
+        return {
+          name: controller_name,
+          type: info["storagecontrollertype#{n}"],
+          portcount: info["storagecontrollerportcount#{n}"].to_i,
+          maxportcount: info["storagecontrollermaxportcount#{n}"].to_i,
+        }
+      end
+      nil
+    end
+
+    def self.devices_per_port(controller_type)
+      return 2 if IDE_TYPES.include?(controller_type.to_s)
+      1
+    end
+
+    def self.occupied_slots(info, controller)
+      slots = []
+      info.each do |key, _value|
+        next unless key =~ /^(.+)-ImageUUID-(\d+)-(\d+)$/
+        next unless $1 == controller
+        loc = info["#{controller}-#{$2}-#{$3}"]
+        next if loc.nil? || loc == "none"
+        slots << [$2.to_i, $3.to_i]
+      end
+      slots
+    end
+
+    def self.next_free_slot(info, controller_name)
+      meta = controller_meta(info, controller_name)
+      raise "spa: no storage controller metadata for #{controller_name}" if meta.nil?
+      occupied = occupied_slots(info, controller_name)
+      dpp = devices_per_port(meta[:type])
+      max_port = meta[:maxportcount]
+      max_port = 1 if max_port <= 0
+      (0...max_port).each do |port|
+        (0...dpp).each do |device|
+          return { port: port, device: device, meta: meta } unless occupied.include?([port, device])
+        end
+      end
+      raise "spa: no free port on controller #{controller_name} to attach extra disk"
+    end
+
+    def self.ensure_portcount(driver, vm_uuid, meta, port)
+      return if port < meta[:portcount]
+      new_count = port + 1
+      max_count = meta[:maxportcount]
+      new_count = max_count if max_count > 0 && new_count > max_count
+      driver.execute("storagectl", vm_uuid, "--name", meta[:name], "--portcount", new_count.to_s)
+      meta[:portcount] = new_count
     end
 
     def self.convert_root_to_vdi(driver, vm_uuid, disk, medium, ui)
@@ -293,6 +363,61 @@ unless defined?(SpaVboxRootDisk)
       driver.execute("modifymedium", "disk", uuid, "--resize", requested_mb.to_s)
     end
 
+    def self.disk_size_gb(spec)
+      if spec.respond_to?(:key?)
+        (spec['size'] || spec[:size]).to_i
+      else
+        spec.to_i
+      end
+    end
+
+    def self.additional_disks(vars)
+      disks = vars && vars['virtualbox'] && vars['virtualbox']['additional_disks']
+      return [] if disks.nil?
+      Array(disks)
+    end
+
+    def self.attach_extra(env)
+      machine = env[:machine]
+      return unless machine && machine.provider_name == :virtualbox
+      return if env[:spa_vm_already_created]
+      hostname = machine.name.to_s
+      vars = SPA_SPECIAL_HOST_VARS[hostname]
+      return if vars.nil? || vars['virtualbox'].nil?
+      disks = additional_disks(vars)
+      return if disks.empty?
+      driver = machine.provider.driver
+      vm_uuid = machine.id
+      raise "spa: VM UUID missing; cannot attach extra disks for #{hostname}" if vm_uuid.nil?
+      ui = env[:ui]
+      info = driver.show_vm_info
+      root = root_hdd(info)
+      raise "spa: could not find root HDD controller for #{hostname}" if root.nil?
+      controller = root[:controller]
+      disks.each_with_index do |spec, i|
+        n = i + 1
+        size_gb = disk_size_gb(spec)
+        raise "spa: additional_disks[#{i}] has no size" if size_gb <= 0
+        local_path = vdi_path(hostname, n)
+        raise orphan_message(local_path) if File.exist?(local_path)
+        vbox_filename = vbox_path(local_path)
+        ui.info("spa: creating extra disk #{File.basename(local_path)} (#{size_gb} GB)")
+        driver.execute("createmedium", "--filename", vbox_filename, "--variant", "Standard", "--size", (size_gb * 1024).to_s)
+        info = driver.show_vm_info
+        slot = next_free_slot(info, controller)
+        ensure_portcount(driver, vm_uuid, slot[:meta], slot[:port])
+        ui.info("spa: attaching #{File.basename(local_path)} to #{controller} port #{slot[:port]} device #{slot[:device]}")
+        driver.execute(
+          "storageattach", vm_uuid,
+          "--storagectl", controller,
+          "--port", slot[:port].to_s,
+          "--device", slot[:device].to_s,
+          "--type", "hdd",
+          "--medium", vbox_filename
+        )
+      end
+    end
+
     class RecordCreated
       def initialize(app, env)
         @app = app
@@ -320,6 +445,7 @@ unless defined?(SpaVboxRootDisk)
 
       def call(env)
         SpaVboxRootDisk.grow(env)
+        SpaVboxRootDisk.attach_extra(env)
         @app.call(env)
       end
     end
@@ -395,9 +521,6 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
         srv.vm.network :private_network, ip: server['ip_addr']
       end
 
-# If we need a second disk for testing
-#      dataDisk1 = srv.vm.hostname+'dataDisk1.vdi'
-
       # Set per-server VirtualBox provider configuration/overrides
       if provider == "virtualbox"
         srv.vm.provider :virtualbox do |vb, override|
@@ -405,12 +528,6 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
           vb.memory = special_host_vars[server['name']]['virtualbox']['memory']
           vb.cpus = special_host_vars[server['name']]['virtualbox']['cpus']
 
-# If we need a second disk for testing
-#
-#        if not File.exists?(dataDisk1)
-#          vb.customize ['createmedium', '--filename', dataDisk1, '--variant', 'Standard', '--size', 10 * 1024]
-#        end
-#        vb.customize ['storageattach', :id, '--storagectl', 'IDE', '--port', 1, '--device', 0, '--type', 'hdd', '--medium', dataDisk1]
           if ENV.key?('VAGRANT_WSL_ENABLE_WINDOWS_ACCESS') and ENV['VAGRANT_WSL_ENABLE_WINDOWS_ACCESS'] == '1'
             vb.customize ['modifyvm', :id, '--uartmode1', 'disconnected']
           end
