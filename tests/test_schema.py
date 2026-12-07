@@ -992,6 +992,79 @@ class TestInvalidConfigurations:
         assert "memory" in str(exc_info.value).lower()
 
 
+def _vbox_config(**vbox):
+    return {
+        "plugin": "splunk-platform-automator",
+        "virtualbox": vbox,
+        "splunk_hosts": [{"name": "idx1", "roles": ["indexer"]}],
+    }
+
+
+class TestVirtualBoxDiskSize:
+    """virtualbox.root_disk_size and additional_disks. Omit keeps the box disk."""
+
+    def test_root_disk_size_rejects_below_8(self):
+        with pytest.raises(ConfigValidationError, match="root_disk_size"):
+            validate_config(_vbox_config(root_disk_size=7))
+
+    def test_root_disk_size_accepts_omit_and_50(self):
+        omitted = validate_config(_vbox_config(memory=512))
+        assert omitted.virtualbox.root_disk_size is None
+        set_50 = validate_config(_vbox_config(root_disk_size=50))
+        assert set_50.virtualbox.root_disk_size == 50
+
+    def test_per_host_root_disk_size_accepts_100(self):
+        config = {
+            "plugin": "splunk-platform-automator",
+            "splunk_hosts": [
+                {
+                    "name": "idx1",
+                    "roles": ["indexer"],
+                    "virtualbox": {"root_disk_size": 100},
+                }
+            ],
+        }
+        result = validate_config(config)
+        assert result.splunk_hosts[0].virtualbox.root_disk_size == 100
+        too_small = {
+            "plugin": "splunk-platform-automator",
+            "splunk_hosts": [
+                {
+                    "name": "idx1",
+                    "roles": ["indexer"],
+                    "virtualbox": {"root_disk_size": 7},
+                }
+            ],
+        }
+        with pytest.raises(ConfigValidationError, match="root_disk_size"):
+            validate_config(too_small)
+
+    def test_additional_disks_item_rejects_missing_size_or_below_8(self):
+        with pytest.raises(ConfigValidationError, match="size"):
+            validate_config(_vbox_config(additional_disks=[{}]))
+        with pytest.raises(ConfigValidationError, match="size"):
+            validate_config(_vbox_config(additional_disks=[{"size": 7}]))
+
+    def test_additional_disks_rejects_a_fourth_disk(self):
+        with pytest.raises(ConfigValidationError, match="additional_disks"):
+            validate_config(
+                _vbox_config(
+                    additional_disks=[
+                        {"size": 8},
+                        {"size": 8},
+                        {"size": 8},
+                        {"size": 8},
+                    ]
+                )
+            )
+
+    def test_additional_disks_accepts_two_items(self):
+        result = validate_config(
+            _vbox_config(additional_disks=[{"size": 100}, {"size": 50}])
+        )
+        assert [disk.size for disk in result.virtualbox.additional_disks] == [100, 50]
+
+
 def _ccm_config(**ccm):
     return {
         "plugin": "splunk-platform-automator",

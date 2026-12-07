@@ -150,6 +150,8 @@ features:
       box is the Vagrant box name, memory is MB (minimum 256), cpus at least 1, start_ip is
       the first guest IPv4 in the host-only network (VirtualBox host-only range is
       192.168.56.0/21). Optional synced_folder mounts a controller path into the guest.
+      Set root_disk_size when the lab needs a larger root disk than the box. Set
+      additional_disks when the lab needs extra attached disks.
       Per-host virtualbox: overrides the global block (box, cpus, memory).
     when_not_to_use: >-
       AWS labs; use the AWS provider. Windows UF guests are not a documented Vagrant image;
@@ -162,6 +164,12 @@ features:
       - virtualbox.box
       - virtualbox.memory
       - virtualbox.cpus
+      - path: virtualbox.root_disk_size
+        note: A requested size smaller than the box is left unchanged. Later edits are not a live resize.
+      - path: virtualbox.additional_disks
+        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+      - path: "virtualbox.additional_disks[].size"
+        note: Extra disks are optional raw devices. Later edits are not a live reattach.
       - virtualbox.install_vbox_additions
       - virtualbox.synced_folder
       - "virtualbox.synced_folder[].source"
@@ -171,15 +179,24 @@ features:
       - "splunk_hosts[].virtualbox.box"
       - "splunk_hosts[].virtualbox.memory"
       - "splunk_hosts[].virtualbox.cpus"
+      - path: "splunk_hosts[].virtualbox.root_disk_size"
+        note: A requested size smaller than the box is left unchanged. Later edits are not a live resize.
+      - path: "splunk_hosts[].virtualbox.additional_disks"
+        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+      - path: "splunk_hosts[].virtualbox.additional_disks[].size"
+        note: Extra disks are optional raw devices. Later edits are not a live reattach.
       - "splunk_hosts[].virtualbox.install_vbox_additions"
       - "splunk_hosts[].virtualbox.synced_folder"
       - "splunk_hosts[].virtualbox.synced_folder[].source"
       - "splunk_hosts[].virtualbox.synced_folder[].target"
+    recommended:
+      virtualbox.root_disk_size: 50
     snippet: |
       virtualbox:
         box: almalinux/8
         memory: 512
         cpus: 1
+        root_disk_size: 50
 
   - id: provider.ccm
     title: CCM provider

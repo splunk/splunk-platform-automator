@@ -147,6 +147,32 @@ splunk_hosts:
         assert hours["changed"] is True
         assert _load(path)["ccm"]["operation_hours"] == "business_hours"
 
+    def test_set_additional_disks_stores_a_list_of_objects(self, tmp_path):
+        """CFG-PATH-001. virtualbox.additional_disks is a list of {size} objects, not ints."""
+        path = _config(
+            tmp_path,
+            """\
+plugin: splunk-platform-automator
+splunk_defaults:
+  splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
+virtualbox:
+  box: almalinux/8
+  memory: 2048
+  cpus: 2
+splunk_hosts:
+  - name: sh
+    roles: [search_head]
+""",
+        )
+        result = config_set(
+            path, PROJECT_ROOT, "virtualbox.additional_disks", '[{"size":100}]'
+        )
+        assert result["changed"] is True
+        stored = _load(path)["virtualbox"]["additional_disks"]
+        assert stored == [{"size": 100}]
+        assert isinstance(stored, list)
+        assert isinstance(stored[0], dict)
+
     def test_selector_get_set_and_unset_use_stable_identity(self, tmp_path):
         """CFG-PATH-002 CFG-PATH-004 CFG-PATH-005."""
         path = _config(tmp_path)

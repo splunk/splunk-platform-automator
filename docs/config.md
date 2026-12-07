@@ -123,10 +123,13 @@ os:
 | `terraform.aws.subnet_id` | string | optional | VPC subnet id. No default. Omit the key to use the default subnet in the region. |
 | `terraform.aws.tags` | map[string, string] | optional | Map of AWS tag name to tag value. No default. Omit the key to set no tags. Include SPADirName "{{ spa_env_dir \| basename }}" so AWS tags name the env directory. |
 | `virtualbox` | object | optional | VirtualBox guest size and network for Vagrant. Holds no value itself. |
+| `virtualbox.additional_disks` | list[object] | optional; max_length=3 | Extra attached disks. Holds no value itself. Omit the key for no extra disks. |
+| `virtualbox.additional_disks[].size` | integer | required; ge=8 | Size of this extra disk in GB. Minimum 8. Required. Extra disks are optional raw devices. Later edits are not a live reattach. |
 | `virtualbox.box` | string | optional; default='almalinux/8' | Vagrant box name. |
 | `virtualbox.cpus` | integer | optional; default=1; ge=1 | Guest virtual CPU count. Minimum 1. |
 | `virtualbox.install_vbox_additions` | boolean | optional; default=False | When true, install VirtualBox guest additions. |
 | `virtualbox.memory` | integer | optional; default=512; ge=256 | Guest memory in MB. Minimum 256. |
+| `virtualbox.root_disk_size` | integer | optional; ge=8 | Root disk size in GB. Minimum 8. No default. Omit the key to keep the box disk size. A requested size smaller than the box is left unchanged. Later edits are not a live resize. |
 | `virtualbox.start_ip` | string | optional; default='192.168.60.100'; pattern=^(?:(?:25[0-5]\|2[0-4]\d\|[01]?\d?\d)\.){3}(?:25[0-5]\|2[0-4]\d\|[01]?\d?\d)$ | First guest IPv4 on the VirtualBox host-only network. Later guests increment from it. VirtualBox host-only networks use 192.168.56.0/21. |
 | `virtualbox.synced_folder` | list[object] | optional | Folders mounted from the Ansible controller into the guest. Holds no value itself. |
 | `virtualbox.synced_folder[].source` | string | required | Path on the Ansible controller to mount into the guest. Required. |
@@ -707,10 +710,13 @@ splunk_systemd: {}
 | `splunk_hosts[].terraform.aws.subnet_id` | string | optional | Per-host override of `terraform.aws.subnet_id`: VPC subnet id. No default. Omit the key to use the default subnet in the region. |
 | `splunk_hosts[].terraform.aws.tags` | map[string, string] | optional | Per-host override of `terraform.aws.tags`: Map of AWS tag name to tag value. No default. Omit the key to set no tags. |
 | `splunk_hosts[].virtualbox` | object | optional | Per-host override of `virtualbox`: VirtualBox settings for this host only. Holds no value itself. |
+| `splunk_hosts[].virtualbox.additional_disks` | list[object] | optional; max_length=3 | Per-host override of `virtualbox.additional_disks`: Extra attached disks. Holds no value itself. Omit the key for no extra disks. |
+| `splunk_hosts[].virtualbox.additional_disks[].size` | integer | required; ge=8 | Per-host override of `virtualbox.additional_disks[].size`: Size of this extra disk in GB. Minimum 8. Required. Extra disks are optional raw devices. Later edits are not a live reattach. |
 | `splunk_hosts[].virtualbox.box` | string | optional; default='almalinux/8' | Per-host override of `virtualbox.box`: Vagrant box name. |
 | `splunk_hosts[].virtualbox.cpus` | integer | optional; default=1; ge=1 | Per-host override of `virtualbox.cpus`: Guest virtual CPU count. Minimum 1. |
 | `splunk_hosts[].virtualbox.install_vbox_additions` | boolean | optional; default=False | Per-host override of `virtualbox.install_vbox_additions`: When true, install VirtualBox guest additions. |
 | `splunk_hosts[].virtualbox.memory` | integer | optional; default=512; ge=256 | Per-host override of `virtualbox.memory`: Guest memory in MB. Minimum 256. |
+| `splunk_hosts[].virtualbox.root_disk_size` | integer | optional; ge=8 | Per-host override of `virtualbox.root_disk_size`: Root disk size in GB. Minimum 8. No default. Omit the key to keep the box disk size. A requested size smaller than the box is left unchanged. Later edits are not a live resize. |
 | `splunk_hosts[].virtualbox.start_ip` | string | optional; default='192.168.60.100'; pattern=^(?:(?:25[0-5]\|2[0-4]\d\|[01]?\d?\d)\.){3}(?:25[0-5]\|2[0-4]\d\|[01]?\d?\d)$ | Per-host override of `virtualbox.start_ip`: First guest IPv4 on the VirtualBox host-only network. Later guests increment from it. |
 | `splunk_hosts[].virtualbox.synced_folder` | list[object] | optional | Per-host override of `virtualbox.synced_folder`: Folders mounted from the Ansible controller into the guest. Holds no value itself. |
 | `splunk_hosts[].virtualbox.synced_folder[].source` | string | required | Per-host override of `virtualbox.synced_folder[].source`: Path on the Ansible controller to mount into the guest. Required. |

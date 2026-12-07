@@ -118,6 +118,7 @@ def test_catalog_recommended_values_match_schema_type_and_allowed():
     assert "terraform.aws.instance_type" in found
     assert found["terraform.aws.instance_type"] == "t3.medium"
     assert found["terraform.aws.root_volume_size"] == 50
+    assert found["virtualbox.root_disk_size"] == 50
     assert found["os.packages"] == ["sysstat", "lsof", "net-tools"]
 
 

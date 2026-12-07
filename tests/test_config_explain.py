@@ -294,6 +294,9 @@ def test_explain_list_and_integer_examples_stay_strict_json():
     disk = explain_config("terraform.aws.root_volume_size")
     shown = disk.get("example") or disk["command"]
     assert shown == "spa config set terraform.aws.root_volume_size 50"
+    vbox_disk = explain_config("virtualbox.root_disk_size")
+    shown = vbox_disk.get("example") or vbox_disk["command"]
+    assert shown == "spa config set virtualbox.root_disk_size 50"
     license_file = explain_config("splunk_defaults.splunk_license_file")
     assert license_file["type"] == "string | list[string]"
     shown = license_file.get("example") or license_file.get("command") or ""
