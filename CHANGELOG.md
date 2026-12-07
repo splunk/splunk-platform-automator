@@ -47,6 +47,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **`spa environment remove` after VirtualBox destroy**: leftover empty `.vagrant/machines/<name>/virtualbox/` dirs no longer count as deployed. Remove without `--force` still refuses when a Vagrant machine `id` file is present.
+
 - **HEC listener wait**: `spa run verification/wait_for_hec` polls every host with `hec:` until enabled inputs are live and the collector port is listening. Live suites run it before `verify_hec`. The playbook exits 0 when no host has `hec:`. `verify_hec` still waits for the port and retries the collector POST.
 
 - **Deployment-server HEC apps**: `include_role` for `org_all_hec_inputs` uses `loop_var: hec_ds_app` so `with_fileglob` cannot shadow `item.dest`.

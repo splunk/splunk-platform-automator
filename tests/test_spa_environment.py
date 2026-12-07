@@ -351,6 +351,38 @@ def test_remove_refuses_deployed_without_force(tmp_path):
     assert not dest.exists()
 
 
+def test_remove_allows_empty_vagrant_machine_dirs(tmp_path):
+    extra = _xdg(tmp_path)
+    dest = tmp_path / "vbox-gone"
+    assert run_spa_init(
+        ["--provider", "aws", "--example", "single_node.yml", str(dest)], extra_env=extra
+    ).returncode == 0
+    leftover = dest / ".vagrant" / "machines" / "shidx" / "virtualbox"
+    leftover.mkdir(parents=True)
+    removed = run_spa_inprocess(["environment", "remove", dest.name, "--yes"], extra_env=extra)
+    assert removed.returncode == 0, removed.stderr
+    assert not dest.exists()
+
+
+def test_remove_refuses_vagrant_machine_id_without_force(tmp_path):
+    extra = _xdg(tmp_path)
+    dest = tmp_path / "vbox-live"
+    assert run_spa_init(
+        ["--provider", "aws", "--example", "single_node.yml", str(dest)], extra_env=extra
+    ).returncode == 0
+    id_file = dest / ".vagrant" / "machines" / "shidx" / "virtualbox" / "id"
+    id_file.parent.mkdir(parents=True)
+    id_file.write_text("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n", encoding="utf-8")
+    refused = run_spa_inprocess(["environment", "remove", dest.name, "--yes"], extra_env=extra)
+    assert refused.returncode != 0
+    assert dest.is_dir()
+    forced = run_spa_inprocess(
+        ["environment", "remove", dest.name, "--yes", "--force"], extra_env=extra
+    )
+    assert forced.returncode == 0, forced.stderr
+    assert not dest.exists()
+
+
 def _remove_env(tmp_path: Path, spa_home: Path) -> dict:
     return {
         "HOME": str(tmp_path / "home"),

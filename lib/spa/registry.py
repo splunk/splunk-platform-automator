@@ -560,9 +560,17 @@ def _vagrant_machines_present(path: Path) -> bool:
     if not machines.is_dir():
         return False
     try:
-        return any(machines.iterdir())
+        # vagrant destroy leaves empty machines/<name>/<provider>/ dirs; only an
+        # id file means a VM is still registered.
+        for id_file in machines.glob("*/*/id"):
+            try:
+                if id_file.is_file() and id_file.stat().st_size > 0:
+                    return True
+            except OSError:
+                continue
     except OSError:
         return False
+    return False
 
 
 def looks_deployed(path: Path) -> bool:
