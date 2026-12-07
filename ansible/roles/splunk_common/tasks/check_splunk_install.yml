@@ -22,6 +22,14 @@
       loop_control:
         label: "{{ item.item }}"
       when: item.stat.exists
+
+    - name: Default splunk_install_app when no product directory exists
+      tags:
+        - splunk
+        - splunk_common
+      ansible.builtin.set_fact:
+        splunk_install_app: splunk
+      when: splunk_install_app is not defined
   when: splunk_install_app is not defined
 
 - name: Check for existing splunk install
@@ -29,7 +37,7 @@
     - splunk
     - splunk_common
   ansible.builtin.stat:
-    path: "{{splunk_install_dir}}/{{splunk_install_app}}/bin/splunk"
+    path: "{{ splunk_install_dir }}/{{ splunk_install_app | default('splunk') }}/bin/splunk"
   register: splunk_bin_stat
 
 - name: Set var splunk_is_installed=true
