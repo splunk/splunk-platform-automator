@@ -585,10 +585,28 @@ def test_tfvars_omits_external_hosts():
 def test_vagrantfile_skips_external_hosts_before_the_ip_increment():
     from spa_testutil import PROJECT_ROOT
 
-    text = (PROJECT_ROOT / "Vagrantfile").read_text(encoding="utf-8")
+    text = (PROJECT_ROOT / "vagrant" / "Vagrantfile").read_text(encoding="utf-8")
     skip = "next if splunk_host.key?('external')"
     assert skip in text
     assert text.index(skip) < text.index("start_num += 1")
+
+
+def test_vagrantfile_names_virtualbox_vms_from_env_and_host():
+    from spa_testutil import PROJECT_ROOT
+
+    text = (PROJECT_ROOT / "vagrant" / "Vagrantfile").read_text(encoding="utf-8")
+    assert (
+        'vb.name = "#{File.basename(env_dir)}_#{server[\'name\']}"' in text
+    )
+
+
+def test_vagrantfile_puts_extra_disks_beside_the_root_disk():
+    from spa_testutil import PROJECT_ROOT
+
+    text = (PROJECT_ROOT / "vagrant" / "Vagrantfile").read_text(encoding="utf-8")
+    assert "File.join(SPA_ENV_DIR, vdi_filename" not in text
+    assert 'info["CfgFile"]' in text
+    assert "File.dirname" in text
 
 
 def _external_paths(tmp_path, host, key):

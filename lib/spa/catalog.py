@@ -1208,9 +1208,10 @@ def format_config_text(text: str) -> str:
 
     A blank line goes before every top-level key after the first and before
     every mapping item after the first in a list that sits at most two keys
-    deep outside any other list (hosts, clusters, apps). Comments directly
-    above such a line stay attached to it. Other blank lines are kept only
-    before comments, so round-trip dumps cannot leave gaps inside a section.
+    deep outside any other list (hosts, clusters, apps). One-line mapping
+    items stay compact. Comments directly above such a line stay attached to
+    it. Other blank lines are kept only before comments, so round-trip dumps
+    cannot leave gaps inside a section.
     """
     out: List[str] = []
     stack: List[Dict[str, Any]] = []
@@ -1249,6 +1250,7 @@ def format_config_text(text: str) -> str:
         match = _LAYOUT_KEY.match(body)
         gap = False
         comment_column = column
+        parent = None
         if body.startswith("-") and (len(body) == 1 or body[1] in " \t"):
             comment_column = column + 2
             while stack and (stack[-1]["col"] > column or (stack[-1]["item"] and stack[-1]["col"] == column)):
@@ -1257,7 +1259,18 @@ def format_config_text(text: str) -> str:
             if parent is not None and match is not None:
                 inside_item = any(entry["item"] for entry in stack)
                 parent["items"] += 1
-                gap = parent["items"] > 1 and not inside_item and len(stack) <= 2
+                prev_lines = [
+                    prev
+                    for prev in out[parent.get("item_out_start", len(out)) :]
+                    if prev.strip() and not prev.lstrip().startswith("#")
+                ]
+                prev_compact = parent["items"] > 1 and len(prev_lines) == 1
+                gap = (
+                    parent["items"] > 1
+                    and not inside_item
+                    and len(stack) <= 2
+                    and not prev_compact
+                )
             stack.append({"col": column, "item": True, "items": 0})
             if match is not None and not (match.group("rest") or "").split("#", 1)[0].strip():
                 stack.append({"col": column + len(match.group("dash")), "item": False, "items": 0})
@@ -1273,6 +1286,8 @@ def format_config_text(text: str) -> str:
         if gap:
             ensure_gap(column, comment_column)
         out.append(line)
+        if parent is not None and match is not None:
+            parent["item_out_start"] = len(out) - 1
         if _LAYOUT_BLOCK_SCALAR.search(body):
             block_indent = column
     while out and out[-1] == "":

@@ -148,7 +148,7 @@ splunk_hosts:
         assert _load(path)["ccm"]["operation_hours"] == "business_hours"
 
     def test_set_additional_disks_stores_a_list_of_objects(self, tmp_path):
-        """CFG-PATH-001. virtualbox.additional_disks is a list of {size} objects, not ints."""
+        """CFG-PATH-001 CFG-LAYOUT-006. List of {size} objects; one-line items stay compact."""
         path = _config(
             tmp_path,
             """\
@@ -165,13 +165,18 @@ splunk_hosts:
 """,
         )
         result = config_set(
-            path, PROJECT_ROOT, "virtualbox.additional_disks", '[{"size":100}]'
+            path,
+            PROJECT_ROOT,
+            "virtualbox.additional_disks",
+            '[{"size":8},{"size":16}]',
         )
         assert result["changed"] is True
         stored = _load(path)["virtualbox"]["additional_disks"]
-        assert stored == [{"size": 100}]
+        assert stored == [{"size": 8}, {"size": 16}]
         assert isinstance(stored, list)
         assert isinstance(stored[0], dict)
+        text = path.read_text(encoding="utf-8")
+        assert "  additional_disks:\n  - size: 8\n  - size: 16\n" in text
 
     def test_selector_get_set_and_unset_use_stable_identity(self, tmp_path):
         """CFG-PATH-002 CFG-PATH-004 CFG-PATH-005."""

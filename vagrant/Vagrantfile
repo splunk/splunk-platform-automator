@@ -23,7 +23,7 @@ Vagrant.require_version '>= 2.2.7'
 VAGRANTFILE_API_VERSION = '2'
 
 require 'yaml'
-spa_home = File.dirname(File.expand_path(__FILE__))
+spa_home = File.expand_path("..", File.dirname(File.expand_path(__FILE__)))
 if ENV['SPA_ENV_DIR'].to_s.empty?
   print "ERROR: SPA_ENV_DIR is not set. Run spa from an env dir (spa init), not from the framework tree.\n"
   exit 2
@@ -199,14 +199,13 @@ end
 # Create-time root disk grow and extra VDI attach: VirtualBox Boot action hook.
 # Import has cloned the box disk and the VM UUID exists; power-on has not started.
 SPA_SPECIAL_HOST_VARS = special_host_vars
-SPA_ENV_DIR = env_dir
 unless defined?(SpaVboxRootDisk)
   module SpaVboxRootDisk
     IDE_TYPES = ["PIIX4", "PIIX3", "ICH6"].freeze
 
     def self.vbox_path(path)
       return path if path.nil? || path.empty?
-      if ENV['VAGRANT_WSL_ENABLE_WINDOWS_ACCESS'] == '1'
+      if ENV['VAGRANT_WSL_ENABLE_WINDOWS_ACCESS'] == '1' && posix_path(path).start_with?("/")
         Vagrant::Util::Platform.wsl_to_windows_path(path)
       else
         path
@@ -217,8 +216,30 @@ unless defined?(SpaVboxRootDisk)
       "#{hostname}-dataDisk#{n}.vdi"
     end
 
-    def self.vdi_path(hostname, n)
-      File.join(SPA_ENV_DIR, vdi_filename(hostname, n))
+    def self.posix_path(path)
+      path.to_s.tr("\\", "/")
+    end
+
+    def self.vm_folder(info, root)
+      cfg = posix_path(info["CfgFile"])
+      return File.dirname(cfg) unless cfg.empty?
+      loc = posix_path(root && root[:location])
+      dir = File.dirname(loc)
+      raise "spa: cannot determine VM folder for extra disks" if dir.empty? || dir == "."
+      dir
+    end
+
+    def self.vdi_path(hostname, n, directory)
+      File.join(directory, vdi_filename(hostname, n))
+    end
+
+    def self.host_path_exists?(path)
+      p = posix_path(path)
+      return true if File.exist?(p)
+      if ENV['VAGRANT_WSL_ENABLE_WINDOWS_ACCESS'] == '1' && p =~ /\A([A-Za-z]):\/(.*)\z/
+        return File.exist?("/mnt/#{$1.downcase}/#{$2}")
+      end
+      false
     end
 
     def self.orphan_message(path)
@@ -394,12 +415,13 @@ unless defined?(SpaVboxRootDisk)
       root = root_hdd(info)
       raise "spa: could not find root HDD controller for #{hostname}" if root.nil?
       controller = root[:controller]
+      disk_dir = vm_folder(info, root)
       disks.each_with_index do |spec, i|
         n = i + 1
         size_gb = disk_size_gb(spec)
         raise "spa: additional_disks[#{i}] has no size" if size_gb <= 0
-        local_path = vdi_path(hostname, n)
-        raise orphan_message(local_path) if File.exist?(local_path)
+        local_path = vdi_path(hostname, n, disk_dir)
+        raise orphan_message(local_path) if host_path_exists?(local_path)
         vbox_filename = vbox_path(local_path)
         ui.info("spa: creating extra disk #{File.basename(local_path)} (#{size_gb} GB)")
         driver.execute("createmedium", "--filename", vbox_filename, "--variant", "Standard", "--size", (size_gb * 1024).to_s)
@@ -483,7 +505,7 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
             exit 2
           end
           special_host_vars[server['name']]['virtualbox']['synced_folder'].each do |folder|
-            srv.vm.synced_folder "#{folder['source']}", "#{folder['target']}"
+            srv.vm.synced_folder File.expand_path(folder['source'], spa_home), "#{folder['target']}"
           end
         end
 
@@ -527,6 +549,7 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
           #override.vm.box = server['box']['vb']
           vb.memory = special_host_vars[server['name']]['virtualbox']['memory']
           vb.cpus = special_host_vars[server['name']]['virtualbox']['cpus']
+          vb.name = "#{File.basename(env_dir)}_#{server['name']}"
 
           if ENV.key?('VAGRANT_WSL_ENABLE_WINDOWS_ACCESS') and ENV['VAGRANT_WSL_ENABLE_WINDOWS_ACCESS'] == '1'
             vb.customize ['modifyvm', :id, '--uartmode1', 'disconnected']
@@ -615,85 +638,10 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
       # First-boot root filesystem expand after a create-time VDI grow.
       # run: "once" does not retry a failed first boot.
       if !special_host_vars[server['name']]['virtualbox']['root_disk_size'].nil?
-        srv.vm.provision "spa-grow-root-fs", type: "shell", privileged: true, run: "once", inline: <<-'SCRIPT'
-set -u
-log() { echo "spa-grow-root: $*"; }
-
-ROOT_SRC=$(findmnt -n -o SOURCE /)
-FSTYPE=$(findmnt -n -o FSTYPE /)
-# Do not resolve mapper paths to /dev/dm-N: lvs treats that as a VG name.
-TYPE=$(lsblk -ndo TYPE "$ROOT_SRC" | awk '{print $1}')
-is_lvm=0
-if [ "$TYPE" = "lvm" ]; then
-  is_lvm=1
-fi
-
-if [ "$is_lvm" -eq 1 ]; then
-  PART=$(pvs --noheadings -o pv_name | awk '{print $1}' | head -1)
-else
-  PART="$ROOT_SRC"
-fi
-if [ -z "$PART" ]; then
-  log "could not find the partition to grow"
-  exit 1
-fi
-
-DISK_NAME=$(lsblk -ndo PKNAME "$PART" | awk '{print $1}')
-PART_NAME=$(lsblk -ndo NAME "$PART" | awk '{print $1}')
-if [ -z "$DISK_NAME" ]; then
-  PARTNUM=""
-else
-  PARTNUM=${PART_NAME#"$DISK_NAME"}
-  PARTNUM=${PARTNUM#p}
-fi
-DISK_DEV="/dev/${DISK_NAME}"
-
-if ! command -v growpart >/dev/null 2>&1; then
-  if command -v dnf >/dev/null 2>&1; then
-    dnf install -y cloud-utils-growpart || true
-  elif command -v yum >/dev/null 2>&1; then
-    yum install -y cloud-utils-growpart || true
-  elif command -v apt-get >/dev/null 2>&1; then
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update -y
-    apt-get install -y cloud-guest-utils || true
-  fi
-fi
-
-if [ -n "$PARTNUM" ]; then
-  if command -v growpart >/dev/null 2>&1; then
-    growpart "$DISK_DEV" "$PARTNUM" || log "growpart: already grown or no-op"
-  elif command -v parted >/dev/null 2>&1; then
-    parted -s "$DISK_DEV" resizepart "$PARTNUM" 100% || log "parted: already grown or no-op"
-  else
-    log "neither growpart nor parted available"
-    exit 1
-  fi
-else
-  log "no partition number for $PART; skip partition grow"
-fi
-
-if [ "$is_lvm" -eq 1 ]; then
-  pvresize "$PART" || true
-  lvextend -l +100%FREE "$ROOT_SRC" || true
-fi
-
-case "$FSTYPE" in
-  xfs)
-    xfs_growfs /
-    ;;
-  ext4|ext3|ext2)
-    resize2fs "$ROOT_SRC"
-    ;;
-  *)
-    log "unsupported fstype $FSTYPE"
-    exit 1
-    ;;
-esac
-
-log "df after grow:"
-df -h /
-SCRIPT
+        grow_script = File.join(spa_home, "vagrant/grow-root-fs.sh")
+        raise "spa: missing #{grow_script}" unless File.file?(grow_script)
+        srv.vm.provision "spa-grow-root-fs", type: "shell",
+          privileged: true, run: "once", path: grow_script
       end
 
       #print "Special host vars:\n"

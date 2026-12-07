@@ -23,7 +23,7 @@ _ACTIONS = {
     "RELEASE.md": "strip",
     "ROADMAP.md": "strip",
     "VERSION": "strip",
-    "Vagrantfile": "strip",
+    "vagrant": "strip",
     "ansible": "strip",
     "ansible.cfg": "strip",
     "bin": "strip",

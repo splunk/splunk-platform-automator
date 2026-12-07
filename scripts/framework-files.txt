@@ -9,7 +9,7 @@ README.md
 RELEASE.md
 ROADMAP.md
 VERSION
-Vagrantfile
+vagrant
 ansible
 ansible.cfg
 bin

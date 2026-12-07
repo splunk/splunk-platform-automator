@@ -32,10 +32,10 @@ Skills and agents should use full names (`spa hosts ssh`, `spa validate`), not `
 
 ## Path contract
 
-- **`SPA_HOME`** is the framework (playbooks, Terraform modules, `Vagrantfile`, `bin/`, skills). A clone is develop-only for `spa`; operators use a prefix or clone as home, never as the env.
+- **`SPA_HOME`** is the framework (playbooks, Terraform modules, `vagrant/`, `bin/`, skills). A clone is develop-only for `spa`; operators use a prefix or clone as home, never as the env.
 - **`SPA_ENV_DIR`** is one Splunk environment (`config/splunk_config.yml`, optional `.spa.yml`, `inventory/hosts`, Terraform state, `.vagrant/`, optional `saved_base_config_apps/`). Do not copy `ansible/` into the env. Do not put a Vagrantfile in the env.
 - Unset both → cwd discovery and then the registered default select the env. A clone-equal layout is **not** valid for operator commands.
-- When they differ, Terraform **modules** stay under `$SPA_HOME/terraform/aws`; **state** stays in the env. VirtualBox uses `VAGRANT_CWD=$SPA_HOME` and `VAGRANT_DOTFILE_PATH=$SPA_ENV_DIR/.vagrant`.
+- When they differ, Terraform **modules** stay under `$SPA_HOME/terraform/aws`; **state** stays in the env. VirtualBox uses `VAGRANT_CWD=$SPA_HOME/vagrant` and `VAGRANT_DOTFILE_PATH=$SPA_ENV_DIR/.vagrant`.
 - `../Software` and `../apps` prefer a sibling of the **env**, then the clone.
 - Install the `spa` launcher once. Each command resolves cwd, `--env NAME`, or the registered default.
 

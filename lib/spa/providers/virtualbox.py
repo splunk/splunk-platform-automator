@@ -1,4 +1,4 @@
-"""VirtualBox lifecycle via Vagrant (Vagrantfile stays in SPA_HOME)."""
+"""VirtualBox lifecycle via Vagrant (Vagrantfile stays in SPA_HOME/vagrant)."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ class Provider:
         return "vagrant_up" if action == "provision" else "vagrant_destroy"
 
     def _vagrantfile(self):
-        return self.paths.spa_home / "Vagrantfile"
+        return self.paths.spa_home / "vagrant" / "Vagrantfile"
 
     def _ansible_dir(self, required: bool) -> Optional[str]:
         """Directory holding ansible, usually the SPA venv and not on PATH."""
@@ -90,7 +90,7 @@ class Provider:
 
     def _vagrant_env(self) -> Dict[str, str]:
         env = {**os.environ, **self.paths.export_env()}
-        env["VAGRANT_CWD"] = str(self.paths.spa_home)
+        env["VAGRANT_CWD"] = str(self.paths.spa_home / "vagrant")
         env["VAGRANT_DOTFILE_PATH"] = str(self.paths.spa_env_dir / ".vagrant")
         # The Vagrantfile looks for ansible on PATH; spa keeps it in the venv.
         ansible_dir = self._ansible_dir(required=False)
@@ -103,9 +103,9 @@ class Provider:
     def _require_vagrantfile(self) -> None:
         if not self._vagrantfile().is_file():
             raise ProviderError(
-                "Vagrantfile not found in SPA_HOME (%s). VirtualBox lifecycle "
-                "runs Vagrant from the framework tree."
-                % self.paths.spa_home
+                "Vagrantfile not found in $SPA_HOME/vagrant (%s). VirtualBox "
+                "lifecycle runs Vagrant from the framework tree."
+                % (self.paths.spa_home / "vagrant")
             )
 
     def _require_clean_machine_state(self) -> None:
@@ -162,7 +162,7 @@ class Provider:
             run_log.start_heartbeat()
             proc = subprocess.Popen(
                 cmd,
-                cwd=str(self.paths.spa_home),
+                cwd=str(self.paths.spa_home / "vagrant"),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -213,7 +213,7 @@ class Provider:
             )
         result = subprocess.run(
             cmd,
-            cwd=str(self.paths.spa_home),
+            cwd=str(self.paths.spa_home / "vagrant"),
             capture_output=capture,
             text=True,
             env=self._vagrant_env(),
