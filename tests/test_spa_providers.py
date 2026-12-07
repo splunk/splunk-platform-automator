@@ -240,7 +240,9 @@ def _vbox_paths(tmp_path, config="virtualbox:\n  memory: 4096\nsplunk_hosts:\n  
     env = tmp_path / "env"
     home.mkdir()
     env.mkdir()
-    (home / "Vagrantfile").write_text("# test\n")
+    vagrant_dir = home / "vagrant"
+    vagrant_dir.mkdir()
+    (vagrant_dir / "Vagrantfile").write_text("# test\n")
     config_path = env / "config" / "splunk_config.yml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(config)
@@ -640,9 +642,9 @@ def test_virtualbox_suspend_runs_vagrant_halt(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.providers.virtualbox.subprocess.run", fake_run)
     result = provider.suspend(yes=True, agent=False, hosts=["idx1"])
     assert ["halt", "idx1"] in [c[0] for c in calls]
-    assert calls[0][1] == str(paths.spa_home)
+    assert calls[0][1] == str(paths.spa_home / "vagrant")
     vagrant_env = calls[0][3]
-    assert vagrant_env["VAGRANT_CWD"] == str(paths.spa_home)
+    assert vagrant_env["VAGRANT_CWD"] == str(paths.spa_home / "vagrant")
     assert vagrant_env["VAGRANT_DOTFILE_PATH"] == str(paths.spa_env_dir / ".vagrant")
     assert result["instances"][0]["name"] == "idx1"
 
@@ -696,7 +698,7 @@ def test_virtualbox_provision_drops_ansible_flags(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.providers.virtualbox.subprocess.run", fake_run)
     assert provider.provision(["-e", "auto_approve=true"]) == 0
     assert seen[0][0] == ["up"]
-    assert seen[0][1]["VAGRANT_CWD"] == str(paths.spa_home)
+    assert seen[0][1]["VAGRANT_CWD"] == str(paths.spa_home / "vagrant")
     assert seen[0][1]["VAGRANT_DOTFILE_PATH"] == str(paths.spa_env_dir / ".vagrant")
 
 

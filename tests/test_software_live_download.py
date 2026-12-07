@@ -397,10 +397,7 @@ def test_01_controller_download_ga_amd64_enterprise(live_scratch):
 
 
 def test_02_controller_download_ga_arm64_enterprise(live_scratch):
-    """Catalog latest for arm64 has a public CDN URL whose HEAD is 403/404."""
-    from spa.software import head
-
-    _require_fetcher()
+    """Public GA search for arm64 is empty when splunk.com listed no arm64 filename."""
     software = live_scratch / "controller"
     software.mkdir(parents=True, exist_ok=True)
     extra = _controller_extra(software)
@@ -434,14 +431,10 @@ def test_02_controller_download_ga_arm64_enterprise(live_scratch):
         extra=extra,
     )
     payload = _agent_data(searched, context="row 2 search")
-    url = str(payload.get("url") or "")
-    filename = str(payload.get("filename") or "")
-    match = _GA_NAME.match(filename)
-    assert match is not None, filename
-    assert match.group(4) == "arm64"
-    assert "download.splunk.com" in url
-    probed = head(url)
-    assert probed.status in (403, 404), probed.status
+    assert payload.get("items") == []
+    assert not payload.get("filename")
+    assert "url" not in payload
+    assert "download.splunk.com" not in json.dumps(payload)
 
 
 def test_03_controller_download_beta_amd64_enterprise(live_scratch):

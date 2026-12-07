@@ -142,7 +142,9 @@ Put Splunk installers in `~/Splunk-Platform-Automator/Software` and extract PS a
 
 ## VirtualBox
 
-Needed only when `virtualbox:` is in `splunk_config.yml`. `spa doctor --provider virtualbox` (or `spa doctor` from a VirtualBox env) checks Vagrant, VirtualBox, the driver match, and `vagrant-vbguest`. `spa hosts ssh` / `copy` use inventory.
+Needed only when `virtualbox:` is in `splunk_config.yml`. `spa doctor --provider virtualbox` (or `spa doctor` from a VirtualBox env) checks Vagrant, VirtualBox, the driver match, and `vagrant-vbguest`. `spa hosts ssh` / `copy` use inventory. VirtualBox names each VM `{env}_{host}` from the environment directory basename and inventory hostname.
+
+Set `virtualbox.root_disk_size` and `virtualbox.additional_disks` before the first deploy: a smaller root request stays at the box size, extra disks stay raw, and changing either key later is not a live resize — destroy, delete any leftover `{hostname}-dataDiskN.vdi` beside the root disk in the VirtualBox VM folder (a leftover file fails the next create), then redeploy. First-boot guest expand uses `run: "once"` and does not retry a failed first boot. Extra disks are created in that VM folder, not in the env directory.
 
 **macOS (Homebrew):**
 

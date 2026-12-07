@@ -1152,7 +1152,6 @@ _STRIP_FILES = (
     "RELEASE.md",
     "ROADMAP.md",
     "VERSION",
-    "Vagrantfile",
     "ansible.cfg",
     "install.sh",
     "requirements.txt",
@@ -1170,6 +1169,7 @@ _STRIP_DIRS = (
     "scripts",
     "skills",
     "template",
+    "vagrant",
 )
 _CHECKOUT_FILES = (
     "CONTRIBUTING.md",

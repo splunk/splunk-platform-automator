@@ -1187,7 +1187,7 @@ COMMAND_SCHEMA = {
         },
         {
             "name": "software list",
-            "summary": "List GA catalog rows (computed filename) and on-disk status, including prerelease files.",
+            "summary": "List GA catalog rows (version, build, architecture; omitted architecture reads as amd64) and on-disk status, including matching prerelease files.",
             "flags": [
                 {
                     "long": "--software-dir",
@@ -1289,7 +1289,8 @@ COMMAND_SCHEMA = {
             "name": "software download",
             "summary": (
                 "Download a linux tarball into Software. ARCHIVE is a basename from "
-                "spa software search; spa uses public GA or daily without --channel. "
+                "spa software search; spa HEADs the public CDN before GET, then uses "
+                "daily without --channel if that object is not public. "
                 "Omit ARCHIVE to resolve --version/--build or catalog and disk. "
                 "--yes confirms and accepts the Splunk General Terms."
             ),
@@ -1317,7 +1318,7 @@ COMMAND_SCHEMA = {
                 },
                 {
                     "long": "--architecture",
-                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default: env splunk_architecture, else amd64)",
                     "takes_value": True,
                     "choices": ["amd64", "x86_64", "arm64"],
                 },
@@ -1358,7 +1359,7 @@ COMMAND_SCHEMA = {
         },
         {
             "name": "software search",
-            "summary": "List public GA from splunk.com (filename, version, build) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.",
+            "summary": "List public GA from splunk.com data-filename rows (filename, version, build) without downloading. Default --channel ga. Unmatched public GA is empty; try --channel daily when SPA_FETCHER_URL is set. UF names are paired from listed Enterprise identities. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.",
             "flags": [
                 {
                     "long": "--version",

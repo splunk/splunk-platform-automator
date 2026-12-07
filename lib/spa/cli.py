@@ -3068,7 +3068,7 @@ def _run(argv: Sequence[str]) -> int:
     p_software_list = _add_action(
         software_sub,
         "list",
-        help="List GA catalog rows and on-disk status, including prerelease files",
+        help="List GA catalog rows and on-disk status, including matching prerelease files",
     )
     _add_mode_flags(p_software_list)
     p_software_list.add_argument(
@@ -3150,7 +3150,8 @@ def _run(argv: Sequence[str]) -> int:
         help="Download a linux tarball into Software",
         description=(
             "Download a linux tarball into Software. ARCHIVE is a basename from "
-            "spa software search; spa uses public GA or daily without --channel. "
+            "spa software search; spa HEADs the public CDN before GET, then uses "
+            "daily without --channel if that object is not public. "
             "Omit ARCHIVE to resolve --version/--build or the catalog and disk. "
             "No login. --yes confirms this mutation and accepts the "
             "Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
@@ -3179,7 +3180,7 @@ def _run(argv: Sequence[str]) -> int:
     p_software_download.add_argument(
         "--architecture",
         choices=("amd64", "x86_64", "arm64"),
-        help="Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+        help="Tarball CPU suffix: amd64, x86_64, or arm64 (default: env splunk_architecture, else amd64)",
     )
     p_software_download.add_argument(
         "--product",
@@ -3202,11 +3203,13 @@ def _run(argv: Sequence[str]) -> int:
         "search",
         help="List public GA from splunk.com without downloading",
         description=(
-            "List public GA from splunk.com (filename, version, build). Default "
-            "--channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily "
-            "it is the sustain/splunk-10.6 branch. On ga, --version latest compares "
-            "catalog, remote, and disk. --downloaded lists controller tarballs with "
-            "no public GET. Fetcher daily: "
+            "List public GA from splunk.com data-filename rows (filename, version, "
+            "build). Default --channel ga. Unmatched public GA is empty; try "
+            "--channel daily when SPA_FETCHER_URL is set. UF names are paired from "
+            "listed Enterprise identities. On ga, --version 10.6 is a public 10.6.x "
+            "prefix; on daily it is the sustain/splunk-10.6 branch. On ga, "
+            "--version latest compares catalog, remote, and disk. --downloaded lists "
+            "controller tarballs with no public GET. Fetcher daily: "
             "spa software search --channel daily --version 10.8. "
             "beta/daily need SPA_FETCHER_URL unless --downloaded. "
             "No write and no tarball GET."

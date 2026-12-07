@@ -111,6 +111,7 @@ Modeled on [cup](https://github.com/splunk/cup) agent mode (detect agent env, JS
 - [x] Terraform AWS + `spa provider aws` ([docs/aws.md](docs/aws.md))
 - [x] `spa provider aws` uses `--region`, then `terraform.aws.region`, then `AWS_REGION` / `AWS_DEFAULT_REGION` / `~/.aws/config`, names that source, and marks it in `spa provider aws regions list`
 - [x] VirtualBox spa provider (`spa deploy` / `destroy` / suspend-resume via Vagrant) — [#56](https://github.com/splunk/splunk-platform-automator/issues/56)
+- [x] VirtualBox root disk size and extra attached disks — [#203](https://github.com/splunk/splunk-platform-automator/issues/203)
 - [ ] Shared network access groups (provider-agnostic CLI; AWS first; SPA_HOME state; env destroy does not delete) — [#58](https://github.com/splunk/splunk-platform-automator/issues/58)
 - [x] External / BYO SSH hosts (register only; mixed with managed; never terminate the real machine) — [#57](https://github.com/splunk/splunk-platform-automator/issues/57).
 - [x] CCM provider (Corporate Cloud Manager EC2 via REST, not Terraform) — [#146](https://github.com/splunk/splunk-platform-automator/issues/146). Operator page: [docs/ccm.md](docs/ccm.md)

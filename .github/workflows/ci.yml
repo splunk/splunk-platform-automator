@@ -29,6 +29,7 @@ jobs:
           if compgen -G "scripts/*.sh" > /dev/null; then
             bash -n scripts/*.sh
           fi
+          sh -n vagrant/*.sh
 
       # CI is Python 3.11; nested f-string quotes are 3.12+ and crash spa import.
       - name: Syntax-check Python (3.11)

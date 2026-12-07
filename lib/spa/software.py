@@ -1,8 +1,7 @@
 """Splunk installer catalog and Software directory listing.
 
 The catalog file is $SPA_SOFTWARE_DIR/splunk-software.yml (spa-owned, no secrets).
-GA rows store version and build only. Filename is computed from version, build,
-architecture, and product.
+GA rows store version, build, and architecture (omitted architecture reads as amd64).
 """
 
 from __future__ import annotations
@@ -257,6 +256,33 @@ def empty_catalog() -> Dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "versions": []}
 
 
+def _row_architecture(row: Dict[str, Any]) -> str:
+    arch = str(row.get("architecture") or "").strip()
+    if arch in ("amd64", "x86_64", "arm64"):
+        return arch
+    return DEFAULT_ARCHITECTURE
+
+
+def _catalog_identity(version: str, build: str, architecture: Any = None) -> Dict[str, str]:
+    return {
+        "version": str(version).strip(),
+        "build": str(build).strip(),
+        "architecture": _row_architecture({"architecture": architecture}),
+    }
+
+
+def _upsert_catalog_identity(
+    rows: List[Dict[str, str]], version: str, build: str, architecture: str
+) -> None:
+    ident = _catalog_identity(version, build, architecture)
+    for row in rows:
+        if row["version"] == ident["version"] and _row_architecture(row) == ident["architecture"]:
+            row["build"] = ident["build"]
+            row["architecture"] = ident["architecture"]
+            return
+    rows.append(ident)
+
+
 def read_catalog(software_dir: Path) -> Dict[str, Any]:
     """Parse splunk-software.yml. Missing file is an empty GA catalog."""
     path = catalog_path(software_dir)
@@ -281,7 +307,7 @@ def read_catalog(software_dir: Path) -> Dict[str, Any]:
         build = str(entry.get("build") or "").strip()
         if not version or not build:
             raise SoftwareError("%s versions need version and build" % path.name)
-        rows.append({"version": version, "build": build})
+        rows.append(_catalog_identity(version, build, entry.get("architecture")))
     catalog: Dict[str, Any] = {
         "schema_version": int(loaded.get("schema_version") or SCHEMA_VERSION),
         "versions": rows,
@@ -291,22 +317,31 @@ def read_catalog(software_dir: Path) -> Dict[str, Any]:
     return catalog
 
 
-def list_prerelease(software_dir: Path) -> List[Dict[str, Any]]:
-    """Tarballs in Software/prerelease/ (non-recursive)."""
+def list_prerelease(
+    software_dir: Path, architecture: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Tarballs in Software/prerelease/ (non-recursive), optionally by architecture."""
     folder = Path(software_dir) / PRERELEASE_DIRNAME
     if not folder.is_dir():
         return []
     try:
-        names = sorted(
-            path.name
+        paths = [
+            path
             for path in folder.iterdir()
             if path.is_file() and path.name.endswith(".tgz")
-        )
+        ]
     except OSError:
         return []
-    return [
-        {"kind": "prerelease", "filename": name, "status": "present"} for name in names
-    ]
+    items: List[Dict[str, Any]] = []
+    for path in sorted(paths, key=lambda entry: entry.name):
+        if architecture:
+            parsed = parse_any_tarball(path.name)
+            if not parsed or parsed.get("architecture") != architecture:
+                continue
+        items.append(
+            {"kind": "prerelease", "filename": path.name, "status": "present"}
+        )
+    return items
 
 
 def list_software(
@@ -314,7 +349,7 @@ def list_software(
     architecture: Optional[str] = None,
     product: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """GA catalog rows with computed filenames and on-disk status, plus prerelease files."""
+    """GA catalog rows with on-disk status, plus prerelease files matching architecture."""
     arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
     products: Sequence[str] = (product,) if product else PRODUCTS
     root = Path(software_dir)
@@ -322,8 +357,11 @@ def list_software(
     catalog = read_catalog(root) if exists else empty_catalog()
     items: List[Dict[str, Any]] = []
     for row in catalog.get("versions") or []:
+        row_arch = _row_architecture(row)
+        if row_arch != arch:
+            continue
         for prod in products:
-            filename = package_filename(prod, row["version"], row["build"], arch)
+            filename = package_filename(prod, row["version"], row["build"], row_arch)
             present = exists and (root / filename).is_file()
             items.append(
                 {
@@ -331,13 +369,13 @@ def list_software(
                     "version": row["version"],
                     "build": row["build"],
                     "product": prod,
-                    "architecture": arch,
+                    "architecture": row_arch,
                     "filename": filename,
                     "status": "present" if present else "missing",
                 }
             )
     if exists:
-        items.extend(list_prerelease(root))
+        items.extend(list_prerelease(root, architecture=arch))
     return {
         "software_dir": str(root),
         "software_dir_exists": exists,
@@ -374,7 +412,7 @@ def format_software_list_text(data: Any) -> str:
 
 
 def write_catalog(software_dir: Path, catalog: Dict[str, Any]) -> None:
-    """Write splunk-software.yml with version+build rows only (no filename, no URL)."""
+    """Write splunk-software.yml with version, build, and architecture (no filename, no URL)."""
     if yaml is None:
         raise SoftwareError("PyYAML is required to write %s" % CATALOG_FILENAME)
     root = Path(software_dir)
@@ -387,7 +425,7 @@ def write_catalog(software_dir: Path, catalog: Dict[str, Any]) -> None:
         build = str(entry.get("build") or "").strip()
         if not version or not build:
             raise SoftwareError("%s versions need version and build" % CATALOG_FILENAME)
-        rows.append({"version": version, "build": build})
+        rows.append(_catalog_identity(version, build, entry.get("architecture")))
     payload: Dict[str, Any] = {
         "schema_version": int(catalog.get("schema_version") or SCHEMA_VERSION),
         "updated": str(
@@ -516,6 +554,7 @@ def version_matches(wanted: Optional[str], version: str, latest: Optional[str]) 
 
 
 def _ga_identities(rows: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Version+build only. Search must not use this to stamp architecture onto listed rows."""
     by_version: Dict[str, Dict[str, str]] = {}
     for row in rows:
         version = str(row.get("version") or "").strip()
@@ -532,6 +571,68 @@ def _ga_identities(rows: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
                 "product": str(row.get("product") or "splunk"),
             }
     return list(by_version.values())
+
+
+def _listed_enterprise_identities(
+    rows: Sequence[Dict[str, str]], architecture: str
+) -> List[Dict[str, str]]:
+    """Version+build from listed Enterprise data-filename rows for this architecture."""
+    found: List[Dict[str, str]] = []
+    seen = set()
+    for row in _listed_catalog_identities(rows):
+        if row["architecture"] != architecture:
+            continue
+        key = (row["version"], row["build"])
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append({"version": row["version"], "build": row["build"]})
+    return found
+
+
+def _listed_catalog_identities(rows: Sequence[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Version+build+architecture from listed Enterprise data-filename rows."""
+    found: List[Dict[str, str]] = []
+    seen = set()
+    for row in rows:
+        if str(row.get("product") or "") != "splunk":
+            continue
+        version = str(row.get("version") or "").strip()
+        build = str(row.get("build") or "").strip()
+        architecture = _row_architecture(row)
+        if not version or not build:
+            continue
+        key = (version, architecture)
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(_catalog_identity(version, build, architecture))
+    return found
+
+
+def _listed_ga_search_items(
+    software_dir: Path,
+    rows: Sequence[Dict[str, str]],
+    *,
+    products: Sequence[str],
+    architecture: str,
+    version: Optional[str],
+    latest: Optional[str],
+) -> List[Dict[str, str]]:
+    """Search rows from listed data-filename identities. Pairs UF from listed Enterprise."""
+    matching = [
+        ident
+        for ident in _listed_enterprise_identities(rows, architecture)
+        if version_matches(version, ident["version"], latest)
+    ]
+    return _search_rows(
+        matching,
+        products,
+        architecture,
+        channel="ga",
+        default_source="splunk.com",
+        software_dir=software_dir,
+    )
 
 
 def _highest_identity(rows: Sequence[Dict[str, str]]) -> Optional[str]:
@@ -576,11 +677,20 @@ def _latest_ga_search_items(
     architecture: str,
     public: Dict[str, Any],
 ) -> List[Dict[str, str]]:
-    catalog_latest = _highest_row(list(read_catalog(software_dir).get("versions") or []))
+    catalog_latest = _highest_row(
+        [
+            row
+            for row in list(read_catalog(software_dir).get("versions") or [])
+            if _row_architecture(row) == architecture
+        ]
+    )
     remote_latest = None
     if public.get("ok"):
-        current = _ga_identities(list(public.get("current") or []))
-        remote_latest = _highest_row(current)
+        remote_latest = _highest_row(
+            _listed_enterprise_identities(
+                list(public.get("current") or []), architecture
+            )
+        )
     items: List[Dict[str, str]] = []
     for prod in products:
         if catalog_latest is not None:
@@ -663,6 +773,8 @@ def _local_ga_identities(
 ) -> List[Dict[str, str]]:
     by_version: Dict[str, Dict[str, str]] = {}
     for row in read_catalog(software_dir).get("versions") or []:
+        if _row_architecture(row) != architecture:
+            continue
         by_version[str(row["version"])] = {
             "version": str(row["version"]),
             "build": str(row["build"]),
@@ -788,13 +900,14 @@ def _search_rows(
             filename = package_filename(
                 prod, ident["version"], ident["build"], architecture, channel=channel
             )
+            source = ident.get("source") or default_source
             row: Dict[str, str] = {
                 "product": prod,
                 "version": ident["version"],
                 "build": ident["build"],
                 "architecture": architecture,
                 "filename": filename,
-                "source": ident.get("source") or default_source,
+                "source": source,
                 "channel": channel,
             }
             if software_dir is not None:
@@ -1245,9 +1358,16 @@ def download(url: str, dest: Path, http: Any = None) -> None:
             tmp.unlink()
 
 
-def _catalog_has_identity(software_dir: Path, version: str, build: str) -> bool:
+def _catalog_has_identity(
+    software_dir: Path, version: str, build: str, architecture: str
+) -> bool:
+    arch = _row_architecture({"architecture": architecture})
     for row in read_catalog(software_dir).get("versions") or []:
-        if str(row.get("version") or "") == version and str(row.get("build") or "") == build:
+        if (
+            str(row.get("version") or "") == version
+            and str(row.get("build") or "") == build
+            and _row_architecture(row) == arch
+        ):
             return True
     return False
 
@@ -1277,23 +1397,25 @@ def resolve_archive_identity(
             parsed["channel"] = "daily"
             parsed["source"] = "disk"
             return parsed
-    if _catalog_has_identity(root, parsed["version"], parsed["build"]):
+    if _catalog_has_identity(
+        root, parsed["version"], parsed["build"], parsed["architecture"]
+    ):
         parsed["channel"] = "ga"
         parsed["source"] = "catalog"
         return parsed
-    if (
-        validate_ga_head(
-            parsed["product"],
-            parsed["version"],
-            parsed["build"],
-            parsed["architecture"],
-            http=http,
-        )
-        is None
-    ):
+    kind, err = _probe_ga_cdn_head(
+        parsed["product"],
+        parsed["version"],
+        parsed["build"],
+        parsed["architecture"],
+        http=http,
+    )
+    if kind == "ok":
         parsed["channel"] = "ga"
         parsed["source"] = "remote"
         return parsed
+    if kind == "error":
+        raise SoftwareError(err or "HEAD of public GA archive failed")
     parsed["channel"] = "daily"
     parsed["source"] = "fetcher"
     return parsed
@@ -1365,21 +1487,27 @@ def _download_archive(
         }
     if channel == "ga":
         dest = root / name
-        download(ga_download_url(product, version, build, arch), dest, http=http)
-        return {
-            "software_dir": str(root),
-            "items": [
-                _download_item(
-                    product=product,
-                    version=version,
-                    build=build,
-                    architecture=arch,
-                    filename=name,
-                    dest=dest,
-                    channel="ga",
-                )
-            ],
-        }
+        kind, err = _probe_ga_cdn_head(product, version, build, arch, http=http)
+        if kind == "ok":
+            download(ga_download_url(product, version, build, arch), dest, http=http)
+            return {
+                "software_dir": str(root),
+                "items": [
+                    _download_item(
+                        product=product,
+                        version=version,
+                        build=build,
+                        architecture=arch,
+                        filename=name,
+                        dest=dest,
+                        channel="ga",
+                    )
+                ],
+            }
+        if kind == "error":
+            raise SoftwareError(err or "HEAD of public GA archive failed")
+        if not fetcher_is_configured():
+            raise SoftwareError(ARCHIVE_NOT_PUBLIC % name)
     if not fetcher_is_configured():
         raise SoftwareError(ARCHIVE_NOT_PUBLIC % name)
     fetched = fetch_build(
@@ -1410,6 +1538,19 @@ def _download_archive(
     }
 
 
+def config_tarball_architecture(config_path: Optional[Path] = None) -> str:
+    """splunk_defaults.splunk_architecture from an env config, else amd64."""
+    if config_path is None:
+        return DEFAULT_ARCHITECTURE
+    path = Path(config_path)
+    if not path.is_file():
+        return DEFAULT_ARCHITECTURE
+    arch = str(_authored_defaults(path).get("splunk_architecture") or "").strip()
+    if arch in ("amd64", "x86_64", "arm64"):
+        return arch
+    return DEFAULT_ARCHITECTURE
+
+
 def download_software(
     software_dir: Path,
     *,
@@ -1420,12 +1561,13 @@ def download_software(
     channel: Optional[str] = None,
     source: Optional[str] = None,
     archive: Optional[str] = None,
+    config_path: Optional[Path] = None,
     http: Any = None,
 ) -> Dict[str, Any]:
     """Resolve identity and GET each product tarball into Software (GA top level, non-GA prerelease/)."""
     if archive:
         return _download_archive(software_dir, archive, http=http)
-    arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
+    arch = (architecture or "").strip() or config_tarball_architecture(config_path)
     products: Sequence[str] = (product,) if product else PRODUCTS
     wanted_version = str(version or "latest").strip() or "latest"
     wanted_build = str(build or "").strip()
@@ -1466,6 +1608,23 @@ def download_software(
             url = identity.get("url") or ga_download_url(
                 prod, identity["version"], identity["build"], identity.get("architecture") or arch
             )
+            kind, err = _probe_ga_cdn_head(
+                prod,
+                identity["version"],
+                identity["build"],
+                identity.get("architecture") or arch,
+                http=http,
+            )
+            if kind != "ok":
+                raise SoftwareError(
+                    err
+                    or install_unavailable(
+                        prod,
+                        identity["version"],
+                        identity.get("architecture") or arch,
+                        cause=INSTALL_CAUSE_PIN_CDN_UNAVAILABLE,
+                    )
+                )
         download(url, dest, http=http)
         items.append(
             {
@@ -1493,6 +1652,32 @@ def format_software_download_text(data: Any) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _probe_ga_cdn_head(
+    product: str,
+    version: str,
+    build: str,
+    architecture: str,
+    http: Any = None,
+) -> Tuple[str, Optional[str]]:
+    """HEAD the public CDN URL. ('ok', None), ('not_public', sentence), or ('error', text)."""
+    arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
+    url = ga_download_url(product, version, build, arch)
+    try:
+        result = head(url, http=http)
+    except SoftwareError as exc:
+        return "error", str(exc)
+    if result.status in (200, 206):
+        return "ok", None
+    if result.status in (403, 404):
+        return (
+            "not_public",
+            install_unavailable(
+                product, version, arch, cause=INSTALL_CAUSE_PIN_CDN_UNAVAILABLE
+            ),
+        )
+    return "error", "HEAD of %s failed with status %s" % (url, result.status)
+
+
 def validate_ga_head(
     product: str,
     version: str,
@@ -1501,23 +1686,10 @@ def validate_ga_head(
     http: Any = None,
 ) -> Optional[str]:
     """None when the CDN object is available. Error text otherwise. Never writes a file."""
-    arch = (architecture or DEFAULT_ARCHITECTURE).strip() or DEFAULT_ARCHITECTURE
-    if arch == "arm64":
-        return install_unavailable(
-            product, version, arch, cause=INSTALL_CAUSE_PIN_CDN_UNAVAILABLE
-        )
-    url = ga_download_url(product, version, build, arch)
-    try:
-        result = head(url, http=http)
-    except SoftwareError as exc:
-        return str(exc)
-    if result.status in (200, 206):
+    kind, err = _probe_ga_cdn_head(product, version, build, architecture, http=http)
+    if kind == "ok":
         return None
-    if result.status in (403, 404) or result.status >= 400:
-        return install_unavailable(
-            product, version, arch, cause=INSTALL_CAUSE_PIN_CDN_UNAVAILABLE
-        )
-    return None
+    return err
 
 
 def _require_version_build(version: str, build: str) -> None:
@@ -1769,14 +1941,7 @@ def _register_archive(
     if channel == "ga" and in_window(version, highest_version(software_dir)):
         catalog = read_catalog(software_dir)
         rows = list(catalog.get("versions") or [])
-        replaced = False
-        for row in rows:
-            if row["version"] == version:
-                row["build"] = build
-                replaced = True
-                break
-        if not replaced:
-            rows.append({"version": version, "build": build})
+        _upsert_catalog_identity(rows, version, build, arch)
         catalog["versions"] = rows
         catalog["updated"] = datetime.now(timezone.utc).astimezone().isoformat(
             timespec="seconds"
@@ -1939,14 +2104,12 @@ def register_software(
     if in_window(version, ceiling):
         catalog = read_catalog(root)
         rows = list(catalog.get("versions") or [])
-        replaced = False
-        for row in rows:
-            if row["version"] == version:
-                row["build"] = build
-                replaced = True
-                break
-        if not replaced:
-            rows.append({"version": version, "build": build})
+        _upsert_catalog_identity(
+            rows,
+            version,
+            build,
+            (architecture or "").strip() or DEFAULT_ARCHITECTURE,
+        )
         catalog["versions"] = rows
         catalog["updated"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
         write_catalog(root, catalog)
@@ -2333,23 +2496,17 @@ def search_software(
             if not items and not public.get("ok"):
                 raise SoftwareError(UNREACHABLE_EMPTY)
         elif public.get("ok"):
-            current = _ga_identities(list(public.get("current") or []))
-            history = _ga_identities(list(public.get("history") or []))
-            by_version = {row["version"]: row for row in history}
-            by_version.update({row["version"]: row for row in current})
-            latest = _highest_identity(current)
-            matching = [
-                ident
-                for ident in by_version.values()
-                if version_matches(wanted, ident["version"], latest)
-            ]
-            items = _search_rows(
-                matching,
-                products,
-                arch,
-                channel="ga",
-                default_source="splunk.com",
-                software_dir=software_dir,
+            listed = list(public.get("current") or []) + list(public.get("history") or [])
+            latest = _highest_identity(
+                _listed_enterprise_identities(list(public.get("current") or []), arch)
+            )
+            items = _listed_ga_search_items(
+                software_dir,
+                listed,
+                products=products,
+                architecture=arch,
+                version=wanted,
+                latest=latest,
             )
         else:
             local = _local_ga_identities(
@@ -2524,42 +2681,48 @@ def prune_catalog(
 
 def refresh_catalog(software_dir: Path, http: Any = None) -> Dict[str, Any]:
     fetched = fetch_public_ga(http)
-    current = _ga_identities(fetched.get("current") or [])
+    current = _listed_catalog_identities(fetched.get("current") or [])
     if not fetched.get("ok") or not current:
         raise SoftwareError(UNREACHABLE_EMPTY)
     latest = max(current, key=lambda row: _version_sort_key(row["version"]))
     catalog = read_catalog(software_dir)
     existing = [
-        {"version": str(row["version"]), "build": str(row.get("build") or "")}
+        _catalog_identity(row["version"], row.get("build") or "", row.get("architecture"))
         for row in (catalog.get("versions") or [])
         if isinstance(row, dict) and row.get("version")
     ]
     notes: List[str] = []
     if HISTORY_UNAVAILABLE_NOTE in (fetched.get("notes") or []):
-        by_version = {row["version"]: dict(row) for row in existing}
-        by_version[latest["version"]] = {
-            "version": latest["version"],
-            "build": latest["build"],
+        by_key = {
+            (row["version"], _row_architecture(row)): dict(row) for row in existing
         }
-        catalog["versions"] = list(by_version.values())
+        by_key[(latest["version"], latest["architecture"])] = dict(latest)
+        catalog["versions"] = list(by_key.values())
         notes.append(HISTORY_MERGE_NOTE)
     else:
-        public = _ga_identities(
+        public = _listed_catalog_identities(
             list(fetched.get("current") or []) + list(fetched.get("history") or [])
         )
         window = [
-            {"version": ident["version"], "build": ident["build"]}
+            ident
             for ident in public
             if in_window(ident["version"], latest["version"])
         ]
+        window_keys = {(row["version"], row["architecture"]) for row in window}
         window_versions = {row["version"] for row in window}
+        extra_arch = [
+            row
+            for row in existing
+            if (row["version"], _row_architecture(row)) not in window_keys
+            and row["version"] in window_versions
+        ]
         kept_outside = [
             row
             for row in existing
             if row["version"] not in window_versions
             and not in_window(row["version"], latest["version"])
         ]
-        catalog["versions"] = window + kept_outside
+        catalog["versions"] = window + extra_arch + kept_outside
     write_catalog(software_dir, catalog)
     pruned = prune_catalog(software_dir, catalog)
     catalog["versions"] = pruned["versions"]

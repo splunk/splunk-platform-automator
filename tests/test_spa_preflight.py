@@ -710,3 +710,86 @@ def test_deploy_match_missing_tarball_does_not_start_ansible(tmp_path, monkeypat
     assert result.ok is False
     assert "spa software download --yes" in result.error
     assert not called
+
+
+class _FakeHttp:
+    """Injectable HEAD client for arm64 host-download preflight. Never opens a socket."""
+
+    def __init__(self, responses):
+        self.responses = dict(responses)
+        self.calls = []
+
+    def request(self, method, url, headers=None, dest=None):
+        from spa.software import HeadResult
+
+        self.calls.append((method, url, headers, dest))
+        value = self.responses.get((method, url), self.responses.get(url))
+        if value is None:
+            raise AssertionError("no fake response for %s %s" % (method, url))
+        if isinstance(value, BaseException):
+            raise value
+        return HeadResult(
+            status=int(value.get("status") or 200),
+            url=str(value.get("url") or url),
+            headers=dict(value.get("headers") or {}),
+            body=value.get("body") or b"",
+        )
+
+
+_PREFLIGHT_CATALOG = """\
+schema_version: 1
+updated: "2026-12-03T18:00:00+01:00"
+versions:
+  - version: "10.6.2.5"
+    build: b07ce3b48d58
+"""
+
+_ARM64_HOST_DOWNLOAD = """
+splunk_defaults:
+  splunk_version: 10.6.2.5
+  splunk_architecture: arm64
+  splunk_download:
+    splunk: true
+splunk_hosts:
+  - name: idx1
+    roles: [indexer]
+"""
+
+
+def test_arm64_host_download_preflight_passes_on_head_200(tmp_path):
+    """Host-download arm64 preflight HEADs the CDN and passes on 200."""
+    from spa.software import ga_download_url
+
+    software = _baseconfig_software(
+        tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")
+    )
+    (software / "splunk-software.yml").write_text(_PREFLIGHT_CATALOG, encoding="utf-8")
+    url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "arm64")
+    http = _FakeHttp({("HEAD", url): {"status": 200}})
+    state = check_controller_data(
+        _paths(tmp_path, _ARM64_HOST_DOWNLOAD, software=software, baseconfig=software),
+        http=http,
+    )
+    assert state.ok is True
+    assert [("HEAD", url)] == [(call[0], call[1]) for call in http.calls]
+
+
+def test_arm64_host_download_preflight_fails_on_head_404(tmp_path):
+    """Host-download arm64 preflight fails with the not-available sentence on HEAD 404."""
+    from spa.software import ga_download_url
+
+    software = _baseconfig_software(
+        tmp_path, ("org_s2_indexer_indexes", "org_cluster_manager_base")
+    )
+    (software / "splunk-software.yml").write_text(_PREFLIGHT_CATALOG, encoding="utf-8")
+    url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "arm64")
+    http = _FakeHttp({("HEAD", url): {"status": 404}})
+    state = check_controller_data(
+        _paths(tmp_path, _ARM64_HOST_DOWNLOAD, software=software, baseconfig=software),
+        http=http,
+    )
+    assert state.ok is False
+    assert "arm64" in state.reason
+    assert "not available to download" in state.reason
+    assert "spa config set splunk_defaults.splunk_download.splunk false" in state.reason
+    assert [("HEAD", url)] == [(call[0], call[1]) for call in http.calls]

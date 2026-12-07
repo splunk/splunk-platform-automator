@@ -118,6 +118,15 @@ class VirtualBoxSyncedFolder(BaseModel):
     target: str = Field(..., description="Path inside the guest where the controller folder is mounted. Required.")
 
 
+class VirtualBoxAdditionalDisk(BaseModel):
+    """Extra VirtualBox attached disk."""
+    size: int = Field(
+        ...,
+        ge=8,
+        description="Size of this extra disk in GB. Minimum 8. Required.",
+    )
+
+
 class CupConfig(BaseModel):
     """Optional cup enterprise login after deploy. Same model at root and per host."""
     model_config = ConfigDict(extra="forbid")
@@ -176,6 +185,16 @@ class VirtualBoxConfig(BaseModel):
     synced_folder: Optional[List[VirtualBoxSyncedFolder]] = Field(
         None,
         description="Folders mounted from the Ansible controller into the guest. Holds no value itself.",
+    )
+    root_disk_size: Optional[int] = Field(
+        None,
+        ge=8,
+        description="Root disk size in GB. Minimum 8. No default. Omit the key to keep the box disk size.",
+    )
+    additional_disks: Optional[List[VirtualBoxAdditionalDisk]] = Field(
+        None,
+        max_length=3,
+        description="Extra attached disks. Holds no value itself. Omit the key for no extra disks.",
     )
 
 

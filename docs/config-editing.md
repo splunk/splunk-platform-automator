@@ -423,7 +423,8 @@ top-level list such as hosts, clusters, environments, and apps. Identity keys
 (`plugin`, `schema_version`, `config_version`) are one section: a first-time
 write puts them on consecutive lines. `spa init` uses the same formatting when
 it writes a new file. Comments directly above an entry stay with it. Scalar
-lists such as `roles` and lists nested inside an entry stay compact.
+lists such as `roles`, lists nested inside an entry, and one-line mapping items
+such as `virtualbox.additional_disks` stay compact.
 
 Schema validation, `spa validate`, inventory, provision, and deploy do not
 read or require this spacing. A file with the blank lines removed, with extra
