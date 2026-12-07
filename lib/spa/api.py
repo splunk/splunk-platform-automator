@@ -2934,6 +2934,11 @@ class LocalSpaSession:
                 channel=channel,
                 source=source,
                 archive=archive,
+                config_path=(
+                    Path(self.paths.config_file)
+                    if getattr(self.paths, "config_file", None)
+                    else None
+                ),
             )
         except software_mod.SoftwareError as exc:
             return CommandResult(ok=False, error=str(exc), code=1)

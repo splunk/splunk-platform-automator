@@ -34,7 +34,7 @@ def _write_catalog(software):
 
 
 def test_catalog_parse_computes_ga_filename(tmp_path):
-    """GA catalog rows store version and build only; list computes the filename."""
+    """GA catalog rows store version, build, and architecture; list computes the filename."""
     software = tmp_path / "Software"
     _write_catalog(software)
     result = run_spa(
@@ -59,7 +59,13 @@ def test_catalog_parse_computes_ga_filename(tmp_path):
     ]
     catalog = body["data"]["catalog"]
     assert catalog["schema_version"] == 1
-    assert catalog["versions"] == [{"version": "10.6.2.5", "build": "b07ce3b48d58"}]
+    assert catalog["versions"] == [
+        {
+            "version": "10.6.2.5",
+            "build": "b07ce3b48d58",
+            "architecture": "amd64",
+        }
+    ]
     encoded = json.dumps(catalog)
     assert "filename" not in encoded
     assert "http" not in encoded
@@ -106,6 +112,109 @@ def test_software_list_reports_disk_status_and_prerelease(tmp_path):
     ]
     assert agent.stderr == ""
     assert "http" not in human.stdout + agent.stdout
+
+
+def test_list_architecture_arm64_empty_when_only_amd64_present(tmp_path):
+    """--architecture arm64 does not stamp linux-arm64 names or list amd64 prerelease files."""
+    software = tmp_path / "Software"
+    _write_catalog(software)
+    (software / _GA_ENTERPRISE).write_bytes(b"dummy")
+    prerelease = software / "prerelease"
+    prerelease.mkdir()
+    (prerelease / _PRERELEASE).write_bytes(b"dummy")
+    human = run_spa(
+        [
+            "--no-agent",
+            "software",
+            "list",
+            "--architecture",
+            "arm64",
+            "--software-dir",
+            str(software),
+        ]
+    )
+    agent = run_spa(
+        [
+            "--agent",
+            "software",
+            "list",
+            "--architecture",
+            "arm64",
+            "--software-dir",
+            str(software),
+        ]
+    )
+    assert human.returncode == 0, human.stderr
+    assert agent.returncode == 0, agent.stderr
+    assert "No software packages found." in human.stdout
+    assert "linux-arm64" not in human.stdout
+    assert "linux-amd64" not in human.stdout
+    assert "prerelease:" not in human.stdout
+    assert _PRERELEASE not in human.stdout
+    body = json.loads(agent.stdout)
+    assert body["ok"] is True
+    assert body["data"]["items"] == []
+
+
+def test_list_architecture_arm64_catalog_row_only_when_present(tmp_path):
+    """arm64 list shows a catalog identity recorded as arm64; missing when the tarball is absent."""
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(
+        "schema_version: 1\n"
+        'updated: "2026-12-03T18:00:00+01:00"\n'
+        "versions:\n"
+        '  - version: "10.6.2.5"\n'
+        "    build: b07ce3b48d58\n"
+        "    architecture: arm64\n",
+        encoding="utf-8",
+    )
+    arm = "splunk-10.6.2.5-b07ce3b48d58-linux-arm64.tgz"
+    missing = run_spa(
+        [
+            "--agent",
+            "software",
+            "list",
+            "--architecture",
+            "arm64",
+            "--software-dir",
+            str(software),
+            "--product",
+            "splunk",
+        ]
+    )
+    assert missing.returncode == 0, missing.stderr
+    missing_items = json.loads(missing.stdout)["data"]["items"]
+    assert missing_items[0]["filename"] == arm
+    assert missing_items[0]["status"] == "missing"
+    (software / arm).write_bytes(b"dummy")
+    agent = run_spa(
+        [
+            "--agent",
+            "software",
+            "list",
+            "--architecture",
+            "arm64",
+            "--software-dir",
+            str(software),
+            "--product",
+            "splunk",
+        ]
+    )
+    assert agent.returncode == 0, agent.stderr
+    items = json.loads(agent.stdout)["data"]["items"]
+    assert items == [
+        {
+            "kind": "ga",
+            "version": "10.6.2.5",
+            "build": "b07ce3b48d58",
+            "product": "splunk",
+            "architecture": "arm64",
+            "filename": arm,
+            "status": "present",
+        }
+    ]
+    assert not any(row.get("status") == "missing" for row in items)
 
 
 _MIN_CONFIG = """\
@@ -325,6 +434,7 @@ def test_software_register_in_window_upserts_catalog(tmp_path):
     catalog = (software / "splunk-software.yml").read_text(encoding="utf-8")
     assert "10.6.2.5" in catalog
     assert "b07ce3b48d58" in catalog
+    assert "architecture: amd64" in catalog
     assert "filename" not in catalog
     assert "http" not in catalog
     assert "url" not in catalog
@@ -923,11 +1033,28 @@ def test_validate_head_200_and_404():
     uf = ga_download_url("splunkforwarder", "10.6.2.5", "b07ce3b48d58", "amd64")
     assert "/products/universalforwarder/" in uf
     assert uf.endswith("splunkforwarder-10.6.2.5-b07ce3b48d58-linux-amd64.tgz")
-    arm = validate_ga_head("splunk", "10.6.2.5", "b07ce3b48d58", "arm64", http=FakeHttp({}))
+    arm_url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "arm64")
+    arm = validate_ga_head(
+        "splunk",
+        "10.6.2.5",
+        "b07ce3b48d58",
+        "arm64",
+        http=FakeHttp({("HEAD", arm_url): HeadResult(status=404, url=arm_url, headers={})}),
+    )
     assert arm is not None
     assert "arm64" in arm
     assert "not available to download" in arm
     assert "spa config set splunk_defaults.splunk_download.splunk false" in arm
+    arm_ok = validate_ga_head(
+        "splunk",
+        "10.6.2.5",
+        "b07ce3b48d58",
+        "arm64",
+        http=FakeHttp(
+            {("HEAD", arm_url): HeadResult(status=200, url=arm_url, headers={})}
+        ),
+    )
+    assert arm_ok is None
 
 
 def test_head_follows_redirects_and_range_fallback():
@@ -1207,6 +1334,7 @@ def test_download_ga_latest_uses_catalog_then_cdn(tmp_path, monkeypatch):
     http = FakeHttp(
         {
             lookup: {"status": 200, "body": artifact.encode()},
+            ("HEAD", cdn): {"status": 200, "body": b""},
             ("GET", cdn): {"status": 200, "body": payload},
             ("GET", artifact): {"status": 200, "body": b"must-not-get"},
         }
@@ -1432,6 +1560,51 @@ def test_refresh_pruning_keeps_referenced_and_skips_unreadable(tmp_path, monkeyp
     assert "7.3.0" in skipped_versions
     warning = " ".join(skipped.get("warnings") or [])
     assert "broken" in warning
+
+
+def test_refresh_catalog_stores_listed_architecture(tmp_path):
+    """refresh writes architecture from listed Enterprise data-filename rows."""
+    from spa.software import read_catalog, refresh_catalog
+
+    software = tmp_path / "Software"
+    software.mkdir()
+    refresh_catalog(software, http=_public_http())
+    rows = read_catalog(software)["versions"]
+    latest = next(row for row in rows if row["version"] == "10.6.2.5")
+    assert latest["build"] == "b07ce3b48d58"
+    assert latest["architecture"] == "amd64"
+    text = (software / "splunk-software.yml").read_text(encoding="utf-8")
+    assert "architecture: amd64" in text
+    encoded = json.dumps(read_catalog(software))
+    assert "filename" not in encoded
+    assert "http" not in encoded
+    assert "url" not in encoded
+
+
+def test_refresh_catalog_keeps_extra_architecture_for_listed_version(tmp_path):
+    """Refresh keeps an extra architecture for a version that is still on the public list."""
+    from spa.software import read_catalog, refresh_catalog
+
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(
+        "schema_version: 1\nversions:\n"
+        '  - version: "10.6.2.5"\n    build: b07ce3b48d58\n    architecture: arm64\n',
+        encoding="utf-8",
+    )
+    refresh_catalog(software, http=_public_http())
+    rows = read_catalog(software)["versions"]
+    latest = [row for row in rows if row["version"] == "10.6.2.5"]
+    assert {
+        "version": "10.6.2.5",
+        "build": "b07ce3b48d58",
+        "architecture": "amd64",
+    } in latest
+    assert {
+        "version": "10.6.2.5",
+        "build": "b07ce3b48d58",
+        "architecture": "arm64",
+    } in latest
 
 
 def test_refresh_catalog_keeps_window_ga_and_drops_unreleased(tmp_path, monkeypatch):
@@ -1827,13 +2000,21 @@ def test_download_archive_picks_ga_cdn_or_daily(tmp_path, monkeypatch):
     software.mkdir()
     (software / "splunk-software.yml").write_text(_CATALOG, encoding="utf-8")
     cdn = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
-    catalog_http = FakeHttp({("GET", cdn): {"status": 200, "body": b"from-catalog"}})
+    catalog_http = FakeHttp(
+        {
+            ("HEAD", cdn): {"status": 200, "body": b""},
+            ("GET", cdn): {"status": 200, "body": b"from-catalog"},
+        }
+    )
     catalog = download_software(software, archive=_GA_ENTERPRISE, http=catalog_http)
     assert (software / _GA_ENTERPRISE).read_bytes() == b"from-catalog"
     assert catalog["items"][0]["channel"] == "ga"
     assert catalog["items"][0]["product"] == "splunk"
     assert all("fetch_build" not in url for _method, url, *_rest in catalog_http.calls)
-    assert ("HEAD", cdn) not in [(call[0], call[1]) for call in catalog_http.calls]
+    methods = [(call[0], call[1]) for call in catalog_http.calls]
+    assert ("HEAD", cdn) in methods
+    assert ("GET", cdn) in methods
+    assert methods.index(("HEAD", cdn)) < methods.index(("GET", cdn))
 
     daily_name = package_filename(
         "splunk", "10.4.7", "b44d456358bf", "amd64", channel="daily"
@@ -1892,6 +2073,163 @@ def test_download_archive_picks_ga_cdn_or_daily(tmp_path, monkeypatch):
     assert FETCHER_NO_BUILD not in str(caught.value)
 
 
+def test_download_archive_catalog_arm64_heads_then_not_public_or_daily(
+    tmp_path, monkeypatch
+):
+    """ARCHIVE arm64 catalog identity HEADs the CDN; 404 is not-public or daily fallback, never GET."""
+    from spa.software import (
+        ARCHIVE_NOT_PUBLIC,
+        SoftwareError,
+        download_software,
+        ga_download_url,
+        package_filename,
+        _fetch_build_query,
+    )
+
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(_CATALOG, encoding="utf-8")
+    arm_name = package_filename("splunk", "10.6.2.5", "b07ce3b48d58", "arm64")
+    cdn = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "arm64")
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+    missing = FakeHttp({("HEAD", cdn): {"status": 404, "body": b""}})
+    with pytest.raises(SoftwareError) as caught:
+        download_software(software, archive=arm_name, http=missing)
+    assert str(caught.value) == ARCHIVE_NOT_PUBLIC % arm_name
+    assert [("HEAD", cdn)] == [(call[0], call[1]) for call in missing.calls]
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    artifact = "https://artifact.example.invalid/%s" % arm_name
+    lookup = "%s/fetch_build?%s" % (
+        _FETCHER_FAKE,
+        _fetch_build_query("splunk", "daily", "arm64", "10.6.2.5", "b07ce3b48d58"),
+    )
+    daily_http = FakeHttp(
+        {
+            ("HEAD", cdn): {"status": 404, "body": b""},
+            lookup: {"status": 200, "body": artifact.encode()},
+            ("GET", artifact): {"status": 200, "body": b"from-daily-arm"},
+        }
+    )
+    daily = download_software(software, archive=arm_name, http=daily_http)
+    dest = software / "prerelease" / arm_name
+    assert dest.is_file()
+    assert dest.read_bytes() == b"from-daily-arm"
+    assert daily["items"][0]["channel"] == "daily"
+    assert ("GET", cdn) not in [(call[0], call[1]) for call in daily_http.calls]
+
+
+@pytest.mark.parametrize(
+    "head_value",
+    [{"status": 503, "body": b""}, OSError("timed out")],
+)
+def test_download_archive_catalog_head_error_does_not_fallback(
+    tmp_path, monkeypatch, head_value
+):
+    """Catalog ARCHIVE HEAD 5xx or transport error surfaces; no fetcher and no GET."""
+    from spa.software import SoftwareError, download_software, ga_download_url
+
+    monkeypatch.setenv("SPA_FETCHER_URL", _FETCHER_FAKE)
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(_CATALOG, encoding="utf-8")
+    cdn = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    http = FakeHttp({("HEAD", cdn): head_value})
+    with pytest.raises(SoftwareError) as caught:
+        download_software(software, archive=_GA_ENTERPRISE, http=http)
+    message = str(caught.value)
+    if isinstance(head_value, dict):
+        assert "503" in message
+    else:
+        assert "timed out" in message
+    assert [(call[0], call[1]) for call in http.calls] == [("HEAD", cdn)]
+    assert not any("fetch_build" in (call[1] or "") for call in http.calls)
+
+
+def test_nameless_download_architecture_arm64_heads_404(tmp_path, monkeypatch):
+    """Nameless download --architecture arm64 HEADs the constructed CDN URL and does not GET."""
+    from spa.software import SoftwareError, download_software, ga_download_url
+
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(_CATALOG, encoding="utf-8")
+    cdn = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "arm64")
+    http = FakeHttp({("HEAD", cdn): {"status": 404, "body": b""}})
+    with pytest.raises(SoftwareError) as caught:
+        download_software(
+            software, product="splunk", architecture="arm64", http=http
+        )
+    assert "not available to download" in str(caught.value)
+    assert "arm64" in str(caught.value)
+    assert [(call[0], call[1]) for call in http.calls] == [("HEAD", cdn)]
+
+
+def test_nameless_download_omitted_architecture_uses_env(tmp_path, monkeypatch):
+    """Nameless download without --architecture HEADs the env splunk_architecture CDN URL."""
+    from spa.software import ga_download_url
+
+    monkeypatch.delenv("SPA_FETCHER_URL", raising=False)
+    dest, software, env = _software_env(tmp_path, _CATALOG)
+    (dest / "config" / "splunk_config.yml").write_text(
+        _MIN_CONFIG.replace("splunk_architecture: amd64", "splunk_architecture: arm64"),
+        encoding="utf-8",
+    )
+    arm_url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "arm64")
+    amd_url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
+    http = FakeHttp({("HEAD", arm_url): {"status": 404, "body": b""}})
+    monkeypatch.setattr("spa.software._UrllibHttp", lambda: http)
+    result = run_spa_inprocess(
+        [
+            "--agent",
+            "software",
+            "download",
+            "--product",
+            "splunk",
+            "--software-dir",
+            str(software),
+            "--yes",
+        ],
+        extra_env=env,
+    )
+    assert result.returncode == 1, result.stdout
+    error = json.loads(result.stdout)["error"]
+    assert "arm64" in error
+    assert "not available to download" in error
+    methods = [(call[0], call[1]) for call in http.calls]
+    assert ("HEAD", arm_url) in methods
+    assert ("HEAD", amd_url) not in methods
+    assert not any(call[0] == "GET" for call in http.calls)
+
+
+def test_register_catalog_identity_makes_no_http_call(tmp_path):
+    """register of a catalog identity not on disk makes no HTTP call and pins channel ga."""
+    from spa.software import register_software
+
+    dest, software, _env = _software_env(tmp_path, _CATALOG)
+    http = FakeHttp({}, default=OSError("register must not call the network"))
+    data = register_software(
+        software,
+        archive=_GA_ENTERPRISE,
+        config_path=dest / "config" / "splunk_config.yml",
+        spa_home=PROJECT_ROOT,
+        http=http,
+    )
+    assert http.calls == []
+    assert data["channel"] == "ga"
+    assert data["version"] == "10.6.2.5"
+    from spa.software import read_catalog
+
+    catalog_rows = read_catalog(software)["versions"]
+    assert catalog_rows == [
+        {
+            "version": "10.6.2.5",
+            "build": "b07ce3b48d58",
+            "architecture": "amd64",
+        }
+    ]
+
+
 def test_software_download_archive_command(tmp_path, monkeypatch):
     """download ARCHIVE --yes uses the search basename; spa picks public GA."""
     from spa.software import ga_download_url
@@ -1900,7 +2238,12 @@ def test_software_download_archive_command(tmp_path, monkeypatch):
     url = ga_download_url("splunk", "10.6.2.5", "b07ce3b48d58", "amd64")
     monkeypatch.setattr(
         "spa.software._UrllibHttp",
-        lambda: FakeHttp({("GET", url): {"status": 200, "body": b"cli-archive"}}),
+        lambda: FakeHttp(
+            {
+                ("HEAD", url): {"status": 200, "body": b""},
+                ("GET", url): {"status": 200, "body": b"cli-archive"},
+            }
+        ),
     )
     result = run_spa_inprocess(
         [
@@ -2051,6 +2394,69 @@ def test_search_unmatched_prefix_is_empty_success(tmp_path):
     notes = data.get("notes") or []
     assert notes
     assert any("historical" in str(note).lower() for note in notes)
+
+
+@pytest.mark.parametrize("version", [None, "10.6", "latest"])
+def test_search_architecture_arm64_public_ga_is_empty(tmp_path, version):
+    """Public GA search for arm64 is empty when the listing has only amd64 data-filename rows."""
+    from spa.software import search_software
+
+    software = tmp_path / "Software"
+    software.mkdir()
+    http = _public_http()
+    kwargs = {"product": "splunk", "architecture": "arm64", "http": http}
+    if version is not None:
+        kwargs["version"] = version
+    data = search_software(software, **kwargs)
+    assert data["items"] == []
+    assert "version" not in data
+    assert not any(
+        "linux-arm64" in str(row.get("filename") or "")
+        for row in data.get("items") or []
+    )
+    called = [url for _method, url, *_rest in http.calls]
+    assert _PUBLIC_ENTERPRISE in called
+    assert _PUBLIC_PREVIOUS in called
+    assert not any(url.endswith(".tgz") for url in called)
+
+
+def test_search_version_latest_architecture_arm64_returns_disk_row(tmp_path):
+    """latest + arm64 includes an on-disk tarball; catalog only when the catalog records arm64."""
+    from spa.software import search_software
+
+    catalog_build = "abcdef012345"
+    disk_name = "splunk-10.6.1.1-cccccccc0001-linux-arm64.tgz"
+    catalog_arm = "splunk-9.4.1-%s-linux-arm64.tgz" % catalog_build
+    software = tmp_path / "Software"
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(
+        'schema_version: 1\nversions:\n  - version: "9.4.1"\n    build: %s\n'
+        % catalog_build,
+        encoding="utf-8",
+    )
+    (software / disk_name).write_bytes(b"disk")
+    http = _public_http()
+    data = search_software(
+        software, product="splunk", version="latest", architecture="arm64", http=http
+    )
+    by_source = {row["source"]: row for row in data["items"]}
+    assert "remote" not in by_source
+    assert by_source["disk"]["filename"] == disk_name
+    assert "catalog" not in by_source
+
+    (software / "splunk-software.yml").write_text(
+        'schema_version: 1\nversions:\n  - version: "9.4.1"\n    build: %s\n    architecture: arm64\n'
+        % catalog_build,
+        encoding="utf-8",
+    )
+    (software / catalog_arm).write_bytes(b"catalog-arm")
+    with_catalog = search_software(
+        software, product="splunk", version="latest", architecture="arm64", http=http
+    )
+    sources = {row["source"]: row for row in with_catalog["items"]}
+    assert sources["catalog"]["filename"] == catalog_arm
+    assert sources["catalog"]["status"] == "present"
+    assert sources["disk"]["filename"] == disk_name
 
 
 def test_search_main_page_unreachable_falls_back_to_catalog(tmp_path):

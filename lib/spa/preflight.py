@@ -404,6 +404,7 @@ def software_archive_error(
     config: Dict[str, Any],
     architecture_override: Optional[str] = None,
     provider: Optional[str] = None,
+    http: Any = None,
 ) -> Optional[str]:
     """Missing identity/file or latest-version-alignment reason, or None when Software is ok."""
     from spa import software as software_mod
@@ -503,6 +504,7 @@ def software_archive_error(
                     identity["version"],
                     identity["build"],
                     suffix,
+                    http=http,
                 )
                 if error:
                     return error
@@ -528,6 +530,7 @@ def guest_mismatch_archive_reason(
     config: Dict[str, Any],
     rows: Sequence[dict],
     provider: Optional[str] = None,
+    http: Any = None,
 ) -> Optional[str]:
     """Missing-archive note for the live guest suffix after an architecture mismatch."""
     notes: List[str] = []
@@ -544,6 +547,7 @@ def guest_mismatch_archive_reason(
             config,
             architecture_override=suffix,
             provider=provider,
+            http=http,
         )
         if error:
             notes.append(error)
@@ -553,6 +557,7 @@ def guest_mismatch_archive_reason(
 def check_controller_data(
     paths: SpaPaths,
     config: Optional[Dict[str, Any]] = None,
+    http: Any = None,
 ) -> ControllerDataState:
     """Fail when Software, PS baseconfig apps, or local app sources are missing."""
     cfg = config if config is not None else load_config_mapping(Path(paths.config_file))
@@ -623,7 +628,9 @@ def check_controller_data(
     from spa.providers import provider_from_config
 
     provider = provider_from_config(cfg)
-    archive_error = software_archive_error(software_dir, cfg, provider=provider)
+    archive_error = software_archive_error(
+        software_dir, cfg, provider=provider, http=http
+    )
     if archive_error:
         return ControllerDataState(
             ok=False,
