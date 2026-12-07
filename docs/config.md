@@ -292,10 +292,12 @@ cup:
 | `splunk_defaults` | object | optional | Splunk settings applied to every host unless a host overrides them. Holds no value itself. |
 | `splunk_defaults.splunk_admin_password` | string | required | Password for the Splunk admin user. Required. A literal password or an env lookup. |
 | `splunk_defaults.splunk_architecture` | string | optional; default='amd64'; pattern=^(amd64\|x86_64\|arm64)$ | CPU suffix of the Splunk tarball: amd64, x86_64, or arm64. This is not the machine running spa. |
+| `splunk_defaults.splunk_build` | string | optional; pattern=^[0-9a-f]{12}$ | Twelve-character Splunk build id used with a dotted splunk_version. No default. Omit the key to resolve the build from the catalog or a matching tarball on disk. |
+| `splunk_defaults.splunk_channel` | enum | optional; default='ga'; allowed=ga\|beta\|daily | Installer channel: ga, beta, or daily. beta/daily host download is valid on CCM when SPA_FETCHER_URL is set; AWS, VirtualBox, and external upload from prerelease/. |
 | `splunk_defaults.splunk_conf` | map[string, map[string, any]] | optional | Extra Splunk conf stanzas: file name, then stanza, then key. No default. Omit the key to add none. |
 | `splunk_defaults.splunk_download` | object | optional | Whether the host downloads installers or the controller uploads them from Software. Holds no value itself. |
-| `splunk_defaults.splunk_download.splunk` | boolean | optional; default=False | When true, the host downloads the Splunk Enterprise tarball whose basename is already in Software. The build number cannot be guessed. When false, the controller uploads the archive from Software. |
-| `splunk_defaults.splunk_download.splunkforwarder` | boolean | optional; default=False | When true, the host downloads the universal forwarder tarball whose basename is already in Software. The build number cannot be guessed. When false, the controller uploads the archive from Software. |
+| `splunk_defaults.splunk_download.splunk` | boolean | optional; default=False | When true, the host downloads the Splunk Enterprise tarball from the public CDN. A matching file on the controller is not required. When false, the controller uploads the archive from Software. |
+| `splunk_defaults.splunk_download.splunkforwarder` | boolean | optional; default=False | When true, the host downloads the universal forwarder tarball from the public CDN. A matching file on the controller is not required. When false, the controller uploads the archive from Software. |
 | `splunk_defaults.splunk_env_name` | string | optional; default='splk' | Short name for this Splunk environment. |
 | `splunk_defaults.splunk_fips` | boolean | optional; default=False | When true, install Splunk in FIPS mode. |
 | `splunk_defaults.splunk_group` | string | optional; default='splunk' | Primary OS group for the Splunk account. |
@@ -344,6 +346,8 @@ cup:
 | `splunk_systemd` | SplunkSystemdConfig | optional | systemd unit limits: service name, then section, then directive. Default limits ship with SPA. Omit the block to keep those. |
 | `splunk_environments` | list[object] | optional | Named Splunk environments inside one config. Holds no value itself. |
 | `splunk_environments[].splunk_admin_password` | string | optional | Admin password for hosts in this environment. Overrides the global password. No default. Omit the key to inherit it. Use an env lookup when you set it. |
+| `splunk_environments[].splunk_build` | string | optional; pattern=^[0-9a-f]{12}$ | Build id for hosts in this environment. Overrides the global build. No default. Omit the key to inherit it. |
+| `splunk_environments[].splunk_channel` | enum | optional; allowed=ga\|beta\|daily | Installer channel for hosts in this environment. Overrides the global channel. No default. Omit the key to inherit it. |
 | `splunk_environments[].splunk_env_name` | string | required | Name of this environment inside the config. Required. |
 | `splunk_environments[].splunk_indexes` | map[string, any] | optional | Index map for this environment. Overrides the global indexes. No default. Omit the key to inherit them. |
 | `splunk_environments[].splunk_license_file` | string | optional | License file for this environment. Overrides the global license file. No default. Omit the key to inherit it. |
@@ -383,6 +387,28 @@ splunk_defaults:
   splunk_architecture: amd64
 ```
 
+#### Splunk installer build id
+
+`splunk_defaults.splunk_build`
+
+Pin a twelve-character build id with a dotted splunk_version for beta or daily. Omit the key for GA so spa resolves the build from the catalog or a matching tarball on disk. spa software register of a GA version unsets this key.
+
+```yaml
+splunk_defaults:
+  splunk_build: abcdef012345
+```
+
+#### Splunk installer channel
+
+`splunk_defaults.splunk_channel`
+
+ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL. CCM can host-download those channels when splunk_download is true. AWS, VirtualBox, and external must upload from Software/prerelease.
+
+```yaml
+splunk_defaults:
+  splunk_channel: ga
+```
+
 #### Extra Splunk .conf stanzas
 
 `splunk_defaults.splunk_conf`
@@ -401,7 +427,7 @@ splunk_defaults:
 
 `splunk_defaults.splunk_download`
 
-The host downloads the Enterprise or Universal Forwarder tarball whose basename is already in Software when splunk or splunkforwarder is true. The build number cannot be guessed. The controller uploads the archive from Software when that flag is false.
+The host downloads the Enterprise or Universal Forwarder tarball from the public CDN when splunk or splunkforwarder is true. A matching file on the controller is not required. The controller uploads the archive from Software when that flag is false. Mixed values are allowed.
 
 ```yaml
 splunk_defaults:
@@ -588,7 +614,7 @@ splunk_defaults:
 
 `splunk_defaults.splunk_version`
 
-Which installer tarball under Software to install. latest means the newest version number found there, not a download from splunk.com. Pin a dotted version such as 10.1.0 when several tarballs are present. Can override per host or per splunk_environments entry.
+Which installer to install. On upload, latest is the newest matching GA tarball on disk (the catalog is not required). On host download, latest is the newest catalog row. Pin a dotted version such as 10.1.0 when several versions are present. Can override per host or per splunk_environments entry.
 
 ```yaml
 splunk_defaults:
@@ -658,6 +684,8 @@ splunk_systemd: {}
 | `splunk_hosts[].site` | string | optional; pattern=^site\d+$ | Multisite label such as site1. Allowed only for indexer, search_head, or cluster_manager. No default. Omit the key for a single-site lab. |
 | `splunk_hosts[].splunk_admin_password` | string | optional | Per-host override of splunk_defaults.splunk_admin_password. No default. Omit the key to inherit the global password. Use an env lookup when you set it. |
 | `splunk_hosts[].splunk_architecture` | string | optional; pattern=^(amd64\|x86_64\|arm64)$ | Per-host override of splunk_defaults.splunk_architecture. Tarball CPU suffix for this host only. No default. Omit the key to inherit the global architecture. |
+| `splunk_hosts[].splunk_build` | string | optional; pattern=^[0-9a-f]{12}$ | Per-host override of splunk_defaults.splunk_build. Installer build for this host only. No default. Omit the key to inherit the global build. |
+| `splunk_hosts[].splunk_channel` | enum | optional; allowed=ga\|beta\|daily | Per-host override of splunk_defaults.splunk_channel. Installer channel for this host only. No default. Omit the key to inherit the global channel. |
 | `splunk_hosts[].splunk_conf` | map[string, map[string, any]] | optional | Per-host override of splunk_defaults.splunk_conf. Extra conf stanzas for this host only. No default. Omit the key to inherit the global stanzas. |
 | `splunk_hosts[].splunk_env` | string | optional | Environment name from splunk_environments. No default. Omit the key when the config has one environment. |
 | `splunk_hosts[].splunk_fips` | boolean | optional | Per-host override of splunk_defaults.splunk_fips. When true, install this host in FIPS mode. No default. Omit the key to inherit the global FIPS setting. |

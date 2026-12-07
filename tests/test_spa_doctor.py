@@ -762,8 +762,6 @@ SOFTWARE_IDS = ("software_binaries", "software_baseconfigs", "software_licenses"
 LICENSE_XML = "<license><payload>SECRET_LICENSE_XML_PAYLOAD</payload></license>\n"
 ENTERPRISE_TGZ = "splunk-9.4.0-linux-x86_64.tgz"
 FORWARDER_TGZ = "splunkforwarder-9.4.0-linux-x86_64.tgz"
-ENTERPRISE_URL = "https://www.splunk.com/en_us/download/splunk-enterprise.html"
-FORWARDER_URL = "https://www.splunk.com/en_us/download/universal-forwarder.html"
 
 
 def _isolate_dirs(tmp_path, monkeypatch, *, software=None, baseconfig=None):
@@ -837,8 +835,7 @@ def test_doctor_software_empty_dir_warns_all_three_buckets(tmp_path, monkeypatch
     assert result.ok is True
     assert result.code == 0
     binaries = rows["software_binaries"]
-    assert ENTERPRISE_URL in binaries["fix"]
-    assert FORWARDER_URL in binaries["fix"]
+    assert "spa software register --version V --build B --yes" in binaries["fix"]
     assert "SPA_HOME" in binaries["fix"]
     baseconfigs = rows["software_baseconfigs"]
     assert "go/baseconfigs" in baseconfigs["fix"]
@@ -904,8 +901,39 @@ def test_doctor_software_binaries_need_enterprise_and_forwarder(
     binaries = _software_rows(result)["software_binaries"]
     assert binaries["level"] == "warn"
     assert str(software) in binaries["message"]
-    assert ENTERPRISE_URL in binaries["fix"]
-    assert FORWARDER_URL in binaries["fix"]
+    assert "spa software register --version V --build B --yes" in binaries["fix"]
+
+
+def test_doctor_ga_host_download_identity_skips_tarball(tmp_path, monkeypatch):
+    spa_home, software, _baseconfig = _isolate_dirs(tmp_path, monkeypatch)
+    software.mkdir()
+    (software / "splunk-software.yml").write_text(
+        'schema_version: 1\nversions:\n  - version: "10.6.2.5"\n    build: b07ce3b48d58\n',
+        encoding="utf-8",
+    )
+    env = tmp_path / "env"
+    env.mkdir()
+    (env / "config").mkdir()
+    (env / "config" / "splunk_config.yml").write_text(
+        "plugin: splunk-platform-automator\n"
+        "schema_version: 1\n"
+        "external: {}\n"
+        "splunk_defaults:\n"
+        "  splunk_admin_password: x\n"
+        "  splunk_version: 10.6.2.5\n"
+        "  splunk_download:\n"
+        "    splunk: true\n"
+        "    splunkforwarder: true\n"
+        "splunk_hosts:\n"
+        "  - name: idx1\n"
+        "    roles: [indexer]\n"
+        "  - name: uf1\n"
+        "    roles: [universal_forwarder]\n",
+        encoding="utf-8",
+    )
+    result = _collect_software(spa_home, env_dir=str(env))
+    binaries = _software_rows(result)["software_binaries"]
+    assert binaries["level"] == "ok"
 
 
 def test_doctor_markers_only_under_software_dir_warn_baseconfigs(tmp_path, monkeypatch):
@@ -967,7 +995,7 @@ def test_doctor_software_warnings_do_not_fail_cli(tmp_path):
     assert str(software) in out
     assert str(baseconfig) in out
     assert "WARN" in out
-    assert ENTERPRISE_URL in out
+    assert "spa software register --version V --build B --yes" in out
     assert "go/baseconfigs" in out
     assert "--baseconfig-dir" in out
     assert "spa licenses add" in out

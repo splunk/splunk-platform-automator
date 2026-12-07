@@ -701,6 +701,11 @@ class InventoryModule(BaseInventoryPlugin):
                 arch_type = versions_values['arch_type']
                 splunk_version = versions_values['splunk_version']
                 splunk_architecture = versions_values['splunk_architecture']
+                if arch_type != 'windowsforwarder':
+                    download = (self.environments[splunk_env].get('splunk_defaults') or {}).get('splunk_download') or {}
+                    product_key = 'splunk' if arch_type == 'splunk' else 'splunkforwarder'
+                    if download.get(product_key):
+                        continue
                 self._check_splunk_archive(arch_type,splunk_architecture,splunk_version,directory)
 
         self._add_role_groups(roles)

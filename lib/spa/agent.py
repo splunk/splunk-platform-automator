@@ -1181,6 +1181,269 @@ COMMAND_SCHEMA = {
             "example": "spa --agent licenses add FILE --yes",
         },
         {
+            "name": "software",
+            "summary": "List, search, register, download, or check Splunk installer catalog. Bare spa software exits 2.",
+            "example": "spa --agent software list",
+        },
+        {
+            "name": "software list",
+            "summary": "List GA catalog rows (computed filename) and on-disk status, including prerelease files.",
+            "flags": [
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--architecture",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "takes_value": True,
+                    "choices": ["amd64", "x86_64", "arm64"],
+                },
+                {
+                    "long": "--product",
+                    "help": "Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to list both.",
+                    "takes_value": True,
+                    "choices": ["splunk", "splunkforwarder"],
+                },
+            ],
+            "example": "spa --agent software list",
+        },
+        {
+            "name": "software register",
+            "summary": (
+                "Record a linux tarball identity for install. ARCHIVE is a basename from "
+                "spa software search; spa infers version, build, channel, and architecture. "
+                "GA pins version and unsets splunk_build and splunk_channel "
+                "(architecture and channel only when those flags are set; "
+                "in-window GA also upserts the catalog). "
+                "Omit ARCHIVE for --version/--build. "
+                "--version latest sets splunk_version to latest and unsets splunk_build. "
+                "--yes confirms and accepts the Splunk General Terms."
+            ),
+            "requires_confirmation": True,
+            "positionals": [
+                {
+                    "name": "ARCHIVE",
+                    "required": False,
+                    "help": (
+                        "Linux tarball basename from spa software search; GA pins "
+                        "version and unsets splunk_build and splunk_channel; "
+                        "beta/daily also pin build, architecture, and channel"
+                    ),
+                },
+            ],
+            "flags": [
+                {
+                    "long": "--version",
+                    "help": "Dotted GA version from the official Splunk download page, or latest to pin splunk_version in config",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--build",
+                    "help": "Twelve-character build id from the official Splunk download page",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--architecture",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "takes_value": True,
+                    "choices": ["amd64", "x86_64", "arm64"],
+                },
+                {
+                    "long": "--product",
+                    "help": "Enterprise (splunk) or Universal Forwarder (splunkforwarder)",
+                    "takes_value": True,
+                    "choices": ["splunk", "splunkforwarder"],
+                },
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--channel",
+                    "help": "ga, beta, or daily. With --version latest, sets splunk_channel (present when SPA_FETCHER_URL is set)",
+                    "takes_value": True,
+                    "choices": ["ga", "beta", "daily"],
+                },
+                {
+                    "long": "--source",
+                    "help": "fetcher or splunk.com (present when SPA_FETCHER_URL is set; omit uses fetcher)",
+                    "takes_value": True,
+                    "choices": ["fetcher", "splunk.com"],
+                },
+                {
+                    "long": "--yes",
+                    "short": "-y",
+                    "help": (
+                        "Confirm this mutation and accept the Splunk General Terms "
+                        "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+                        "for the software being downloaded"
+                    ),
+                },
+            ],
+            "example": "spa --agent software register ARCHIVE --yes",
+        },
+        {
+            "name": "software download",
+            "summary": (
+                "Download a linux tarball into Software. ARCHIVE is a basename from "
+                "spa software search; spa uses public GA or daily without --channel. "
+                "Omit ARCHIVE to resolve --version/--build or catalog and disk. "
+                "--yes confirms and accepts the Splunk General Terms."
+            ),
+            "requires_confirmation": True,
+            "positionals": [
+                {
+                    "name": "ARCHIVE",
+                    "required": False,
+                    "help": (
+                        "Linux tarball basename from spa software search; spa picks "
+                        "public GA or daily"
+                    ),
+                },
+            ],
+            "flags": [
+                {
+                    "long": "--version",
+                    "help": "Dotted GA version or latest (default: resolve from catalog and disk)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--build",
+                    "help": "Twelve-character build id; omit to resolve from catalog or disk",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--architecture",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "takes_value": True,
+                    "choices": ["amd64", "x86_64", "arm64"],
+                },
+                {
+                    "long": "--product",
+                    "help": "Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to download both.",
+                    "takes_value": True,
+                    "choices": ["splunk", "splunkforwarder"],
+                },
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--channel",
+                    "help": "ga, beta, or daily (present when SPA_FETCHER_URL is set)",
+                    "takes_value": True,
+                    "choices": ["ga", "beta", "daily"],
+                },
+                {
+                    "long": "--source",
+                    "help": "fetcher or splunk.com (present when SPA_FETCHER_URL is set; omit uses fetcher)",
+                    "takes_value": True,
+                    "choices": ["fetcher", "splunk.com"],
+                },
+                {
+                    "long": "--yes",
+                    "short": "-y",
+                    "help": (
+                        "Confirm this mutation and accept the Splunk General Terms "
+                        "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+                        "for the software being downloaded"
+                    ),
+                },
+            ],
+            "example": "spa --agent software download ARCHIVE --yes",
+        },
+        {
+            "name": "software search",
+            "summary": "List public GA from splunk.com (filename, version, build) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.",
+            "flags": [
+                {
+                    "long": "--version",
+                    "help": "On ga: latest, a prefix (10.6 or 10.6.x), or an exact pin; omit to list the current and previous major. latest compares catalog, remote, and disk. On daily: latest is develop; 10.8 or 10.6.x is that series; 9.4.1 is an exact pin. Fetcher example: spa --agent software search --channel daily --version 10.8.",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--build",
+                    "help": "Twelve-character build id; omit to resolve",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--architecture",
+                    "help": "Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64)",
+                    "takes_value": True,
+                    "choices": ["amd64", "x86_64", "arm64"],
+                },
+                {
+                    "long": "--product",
+                    "help": "Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to search both.",
+                    "takes_value": True,
+                    "choices": ["splunk", "splunkforwarder"],
+                },
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--channel",
+                    "help": "ga (default), beta, or daily. On ga, --version 10.6 is a public 10.6.x prefix. On daily, it is the sustain/splunk-10.6 branch. beta/daily need SPA_FETCHER_URL unless --downloaded.",
+                    "takes_value": True,
+                    "choices": ["ga", "beta", "daily"],
+                },
+                {
+                    "long": "--source",
+                    "help": "fetcher or splunk.com (present when SPA_FETCHER_URL is set; omit uses fetcher)",
+                    "takes_value": True,
+                    "choices": ["fetcher", "splunk.com"],
+                },
+                {
+                    "long": "--downloaded",
+                    "help": "List installer tarballs already on the controller (GA under Software, beta/daily under prerelease/). No public GET.",
+                    "takes_value": False,
+                },
+            ],
+            "example": "spa --agent software search --version 10.6",
+        },
+        {
+            "name": "software refresh",
+            "summary": (
+                "Replace catalog GA rows for the current major and previous major from the "
+                "public splunk.com list (no fetcher) and prune older majors except versions "
+                "still referenced. --yes confirms and accepts the Splunk General Terms."
+            ),
+            "requires_confirmation": True,
+            "flags": [
+                {
+                    "long": "--software-dir",
+                    "help": "Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir)",
+                    "takes_value": True,
+                },
+                {
+                    "long": "--yes",
+                    "short": "-y",
+                    "help": (
+                        "Confirm this mutation and accept the Splunk General Terms "
+                        "(https://www.splunk.com/en_us/legal/splunk-general-terms.html) "
+                        "for the software being downloaded"
+                    ),
+                },
+            ],
+            "example": "spa --agent software refresh --yes",
+        },
+        {
+            "name": "software auth",
+            "summary": "Fetcher auth. Bare spa software auth exits 2.",
+            "example": "spa --agent software auth check",
+        },
+        {
+            "name": "software auth check",
+            "summary": "Report SPA_FETCHER_URL as set / not set and whether fetcher is reachable. Never prints the value.",
+            "example": "spa --agent software auth check",
+        },
+        {
             "name": "cup",
             "summary": "Cup enterprise profiles for selected Splunk hosts. Bare spa cup exits 2.",
             "example": "spa --agent cup list",
@@ -1487,7 +1750,16 @@ def _markdown_cell(text: str) -> str:
 
 def format_schema_markdown(schema: Optional[Dict[str, Any]] = None) -> str:
     """Render COMMAND_SCHEMA as the checked-in docs/commands.md catalog."""
-    src = schema if schema is not None else COMMAND_SCHEMA
+    if schema is None:
+        from spa.software import fetcher_live_schema
+
+        src = {
+            "name": COMMAND_SCHEMA.get("name"),
+            "schema_version": COMMAND_SCHEMA.get("schema_version"),
+            "commands": fetcher_live_schema(COMMAND_SCHEMA["commands"]),
+        }
+    else:
+        src = schema
     lines = [
         "<!-- Generated by spa agent schema --markdown. Do not edit by hand. -->",
         "",

@@ -46,6 +46,7 @@ HELP_CONTRACTS = [
             "shell",
             "provider",
             "licenses",
+            "software",
             "config",
             "apps",
             "agent",
@@ -607,6 +608,97 @@ HELP_CONTRACTS = [
         ],
     ),
     (
+        ["software", "--help"],
+        [
+            "usage: spa software",
+            "ACTION",
+            "list",
+            "search",
+            "register",
+            "download",
+            "refresh",
+            "auth",
+            "spa software needs an action",
+        ],
+    ),
+    (
+        ["software", "list", "--help"],
+        [
+            "usage: spa software list",
+            "--software-dir",
+            "--architecture",
+            "--product",
+        ],
+    ),
+    (
+        ["software", "register", "--help"],
+        [
+            "usage: spa software register",
+            "ARCHIVE",
+            "--version",
+            "--build",
+            "--architecture",
+            "--product",
+            "--software-dir",
+            "--yes",
+            "Splunk General Terms",
+            "https://www.splunk.com/en_us/legal/splunk-general-terms.html",
+        ],
+    ),
+    (
+        ["software", "download", "--help"],
+        [
+            "usage: spa software download",
+            "ARCHIVE",
+            "--version",
+            "--build",
+            "--architecture",
+            "--product",
+            "--software-dir",
+            "--yes",
+            "Splunk General Terms",
+            "https://www.splunk.com/en_us/legal/splunk-general-terms.html",
+        ],
+    ),
+    (
+        ["software", "search", "--help"],
+        [
+            "usage: spa software search",
+            "--version",
+            "--build",
+            "--architecture",
+            "--product",
+            "--software-dir",
+            "--channel",
+            "--downloaded",
+        ],
+    ),
+    (
+        ["software", "refresh", "--help"],
+        [
+            "usage: spa software refresh",
+            "--software-dir",
+            "--yes",
+            "Splunk General Terms",
+            "https://www.splunk.com/en_us/legal/splunk-general-terms.html",
+        ],
+    ),
+    (
+        ["software", "auth", "--help"],
+        [
+            "usage: spa software auth",
+            "check",
+            "spa software auth needs an action",
+        ],
+    ),
+    (
+        ["software", "auth", "check", "--help"],
+        [
+            "usage: spa software auth check",
+            "SPA_FETCHER_URL",
+        ],
+    ),
+    (
         ["agent", "--help"],
         [
             "usage: spa agent [schema]",
@@ -663,7 +755,7 @@ def test_complete_help_contract(argv, required):
 
 # Help rows look like "    validate (val)      Validate splunk_config.yml".
 _COMMAND_ROW = re.compile(r"^    ([a-z][a-z0-9_-]*)(?: \(([a-z0-9]+)\))?\s{2,}\S", re.MULTILINE)
-_ACTION_PARENTS = ("environment", "hosts", "apps", "licenses", "cup")
+_ACTION_PARENTS = ("environment", "hosts", "apps", "licenses", "software", "cup")
 
 
 def _command_rows(help_text: str):
@@ -1089,6 +1181,7 @@ def _help_action_names():
         "completion",
         "architecture",
         "licenses",
+        "software",
         "provider",
         "version",
         "self",
@@ -1144,6 +1237,15 @@ def _help_action_names():
                     names.add("provider aws %s" % nested_name)
                 continue
             if parent == "provider" and name == "ccm":
+                continue
+            if parent == "software" and name == "auth":
+                names.add("software auth")
+                nested = run_spa_inprocess(
+                    ["--no-agent", "software", "auth", "--help"]
+                )
+                assert nested.returncode == 0, nested.stderr
+                for nested_name, _nested_alias in _command_rows(nested.stdout):
+                    names.add("software auth %s" % nested_name)
                 continue
             names.add("%s %s" % (parent, name))
     catalogs = (
@@ -1235,6 +1337,80 @@ def test_agent_schema_is_complete_and_documented():
     assert "--customize" in {flag["long"] for flag in by_name["apps snippet"]["flags"]}
     search_flags = {flag["long"] for flag in by_name["apps search"]["flags"]}
     assert {"--limit", "--type", "--kind"} <= search_flags
+    assert by_name["software"]["example"] == "spa --agent software list"
+    assert "flags" not in by_name["software"]
+    software_flags = {flag["long"] for flag in by_name["software list"].get("flags") or []}
+    assert software_flags == {"--software-dir", "--architecture", "--product"}
+    assert by_name["software register"]["requires_confirmation"] is True
+    assert by_name["software register"]["example"] == (
+        "spa --agent software register ARCHIVE --yes"
+    )
+    register_pos = by_name["software register"].get("positionals") or []
+    assert register_pos[0]["name"] == "ARCHIVE"
+    assert register_pos[0]["required"] is False
+    register_flags = {flag["long"] for flag in by_name["software register"].get("flags") or []}
+    assert register_flags == {
+        "--version",
+        "--build",
+        "--architecture",
+        "--product",
+        "--software-dir",
+        "--yes",
+    }
+    register_yes = next(
+        flag for flag in by_name["software register"]["flags"] if flag["long"] == "--yes"
+    )
+    assert "Splunk General Terms" in register_yes["help"]
+    assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in register_yes["help"]
+    assert "confirm" in register_yes["help"].lower()
+    assert by_name["software download"]["requires_confirmation"] is True
+    assert by_name["software download"]["example"] == (
+        "spa --agent software download ARCHIVE --yes"
+    )
+    download_pos = by_name["software download"].get("positionals") or []
+    assert download_pos[0]["name"] == "ARCHIVE"
+    assert download_pos[0]["required"] is False
+    download_flags = {flag["long"] for flag in by_name["software download"].get("flags") or []}
+    assert download_flags == {
+        "--version",
+        "--build",
+        "--architecture",
+        "--product",
+        "--software-dir",
+        "--yes",
+    }
+    download_yes = next(
+        flag for flag in by_name["software download"]["flags"] if flag["long"] == "--yes"
+    )
+    assert "Splunk General Terms" in download_yes["help"]
+    assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in download_yes["help"]
+    assert "confirm" in download_yes["help"].lower()
+    assert "software search" in by_name
+    assert by_name["software search"]["example"] == (
+        "spa --agent software search --version 10.6"
+    )
+    search_flags = {flag["long"] for flag in by_name["software search"].get("flags") or []}
+    assert "--software-dir" in search_flags
+    assert "--channel" in search_flags
+    assert "--downloaded" in search_flags
+    assert "--source" not in search_flags
+    assert "software refresh" in by_name
+    assert by_name["software refresh"]["requires_confirmation"] is True
+    assert by_name["software refresh"]["example"] == (
+        "spa --agent software refresh --yes"
+    )
+    refresh_flags = {flag["long"] for flag in by_name["software refresh"].get("flags") or []}
+    assert refresh_flags == {"--software-dir", "--yes"}
+    refresh_yes = next(
+        flag for flag in by_name["software refresh"]["flags"] if flag["long"] == "--yes"
+    )
+    assert "Splunk General Terms" in refresh_yes["help"]
+    assert "https://www.splunk.com/en_us/legal/splunk-general-terms.html" in refresh_yes["help"]
+    assert "confirm" in refresh_yes["help"].lower()
+    assert "software auth check" in by_name
+    assert by_name["software auth check"]["example"] == (
+        "spa --agent software auth check"
+    )
     assert "--markdown" in {flag["long"] for flag in by_name["agent schema"]["flags"]}
     assert "features" not in by_name
     assert "--markdown" in {flag["long"] for flag in by_name["config schema"]["flags"]}
@@ -1245,6 +1421,7 @@ def test_agent_schema_is_complete_and_documented():
     for parent, banned in (
         ("config", ("--keys", "--command")),
         ("hosts", ("--status", "--hosts")),
+        ("software", ("--software-dir", "--architecture", "--product")),
         (
             "provider aws",
             (
@@ -1292,6 +1469,14 @@ def test_agent_schema_is_complete_and_documented():
         "run": ("spa run list", "spa run NAME --help", "spa run NAME"),
         "logs": ("spa logs list", "spa logs RUN_ID", "spa logs --last"),
         "licenses": ("spa licenses list", "spa licenses add FILE --yes"),
+        "software": (
+            "spa software list",
+            "spa software search",
+            "spa software register --version V --build B --yes",
+            "spa software download --yes",
+            "spa software refresh --yes",
+            "spa software auth check",
+        ),
         "cup": ("spa cup list", "spa cup connect --yes"),
         "provider aws": (
             "spa provider aws check-auth",
@@ -1440,9 +1625,11 @@ def test_licenses_list_is_the_catalog():
     assert add_payload["data"]["name"] == "licenses add"
 
 
-def test_cup_family_is_the_catalog():
+def test_cup_family_is_the_catalog(monkeypatch):
     """spa cup is a catalog parent. Schema always lists it; live help may hide it."""
     from spa.agent import COMMAND_SCHEMA
+
+    monkeypatch.setattr("spa.cup.cup_is_installed", lambda: False)
 
     needs_action = (
         "spa cup needs an action.\n"

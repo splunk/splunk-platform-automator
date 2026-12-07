@@ -1,0 +1,3 @@
+---
+# Public CDN used by guest get_url and spa validate HEAD. Same host as spa.software.DOWNLOAD_BASE_URL.
+splunk_download_base_url: "https://download.splunk.com"

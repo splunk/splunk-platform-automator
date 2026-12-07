@@ -488,14 +488,43 @@ features:
     title: Splunk version
     kind: setting
     when_to_use: >-
-      Which installer tarball under Software to install. latest means the newest version
-      number found there, not a download from splunk.com. Pin a dotted version such as
-      10.1.0 when several tarballs are present. Can override per host or per splunk_environments entry.
+      Which installer to install. On upload, latest is the newest matching GA tarball on
+      disk (the catalog is not required). On host download, latest is the newest catalog
+      row. Pin a dotted version such as 10.1.0 when several versions are present. Can
+      override per host or per splunk_environments entry.
     keys: [splunk_defaults.splunk_version, "splunk_hosts[].splunk_version", "splunk_environments[].splunk_version"]
-    related: ["setting.dirs", "setting.splunk_download"]
+    related: ["setting.dirs", "setting.splunk_download", "setting.splunk_build", "setting.splunk_channel"]
     snippet: |
       splunk_defaults:
         splunk_version: latest
+
+  - id: setting.splunk_build
+    selector: splunk_defaults.splunk_build
+    title: Splunk installer build id
+    kind: setting
+    when_to_use: >-
+      Pin a twelve-character build id with a dotted splunk_version for beta or daily.
+      Omit the key for GA so spa resolves the build from the catalog or a matching
+      tarball on disk. spa software register of a GA version unsets this key.
+    keys: [splunk_defaults.splunk_build, "splunk_hosts[].splunk_build", "splunk_environments[].splunk_build"]
+    related: ["#65", "setting.splunk_version"]
+    snippet: |
+      splunk_defaults:
+        splunk_build: abcdef012345
+
+  - id: setting.splunk_channel
+    selector: splunk_defaults.splunk_channel
+    title: Splunk installer channel
+    kind: setting
+    when_to_use: >-
+      ga, beta, or daily. Omit for ga. beta and daily need SPA_FETCHER_URL. CCM can
+      host-download those channels when splunk_download is true. AWS, VirtualBox, and
+      external must upload from Software/prerelease.
+    keys: [splunk_defaults.splunk_channel, "splunk_hosts[].splunk_channel", "splunk_environments[].splunk_channel"]
+    related: ["#65", "setting.splunk_version"]
+    snippet: |
+      splunk_defaults:
+        splunk_channel: ga
 
   - id: setting.splunk_architecture
     selector: splunk_defaults.splunk_architecture
@@ -527,10 +556,10 @@ features:
     title: Download Splunk archives from splunk.com
     kind: setting
     when_to_use: >-
-      The host downloads the Enterprise or Universal Forwarder tarball whose basename
-      is already in Software when splunk or splunkforwarder is true. The build number
-      cannot be guessed. The controller uploads the archive from Software when that
-      flag is false.
+      The host downloads the Enterprise or Universal Forwarder tarball from the public
+      CDN when splunk or splunkforwarder is true. A matching file on the controller is
+      not required. The controller uploads the archive from Software when that flag is
+      false. Mixed values are allowed.
     keys: [splunk_defaults.splunk_download, splunk_defaults.splunk_download.splunk, splunk_defaults.splunk_download.splunkforwarder]
     related: ["#65", "setting.dirs"]
     snippet: |

@@ -4180,6 +4180,92 @@ class TestSchemaOwnedTypes:
         result = validate_config(self._host(splunk_architecture="arm64"))
         assert result.splunk_hosts[0].splunk_architecture == "arm64"
 
+    def test_splunk_build_pattern_on_defaults_env_and_host(self):
+        """splunk_build is omit-safe and must be twelve lowercase hex characters."""
+        from spa.catalog import schema_key_details
+
+        schema = schema_key_details()
+        for path in (
+            "splunk_defaults.splunk_build",
+            "splunk_environments[].splunk_build",
+            "splunk_hosts[].splunk_build",
+        ):
+            assert schema[path]["constraints"]["pattern"] == r"^[0-9a-f]{12}$"
+            assert schema[path].get("required") is False
+
+        config = self._host()
+        config["splunk_defaults"] = {"splunk_build": "b07ce3b48d58"}
+        result = validate_config(config)
+        assert result.splunk_defaults.splunk_build == "b07ce3b48d58"
+
+        config["splunk_defaults"]["splunk_build"] = "B07CE3B48D58"
+        with pytest.raises(ConfigValidationError):
+            validate_config(config)
+        config["splunk_defaults"]["splunk_build"] = "short"
+        with pytest.raises(ConfigValidationError):
+            validate_config(config)
+
+        env_config = self._host()
+        env_config["splunk_environments"] = [
+            {"splunk_env_name": "lab", "splunk_build": "abcdef012345"}
+        ]
+        env_result = validate_config(env_config)
+        assert env_result.splunk_environments[0].splunk_build == "abcdef012345"
+
+        host_result = validate_config(self._host(splunk_build="aaaaaaaaaaaa"))
+        assert host_result.splunk_hosts[0].splunk_build == "aaaaaaaaaaaa"
+
+    def test_splunk_channel_omit_safe_ga_beta_daily(self):
+        """splunk_channel is ga|beta|daily, omit-safe, default ga."""
+        from spa.catalog import schema_key_details
+
+        schema = schema_key_details()
+        for path in (
+            "splunk_defaults.splunk_channel",
+            "splunk_environments[].splunk_channel",
+            "splunk_hosts[].splunk_channel",
+        ):
+            assert schema[path].get("required") is False
+            allowed = schema[path].get("allowed") or []
+            assert set(allowed) == {"ga", "beta", "daily"}
+
+        config = self._host()
+        result = validate_config(config)
+        assert getattr(result.splunk_defaults, "splunk_channel", None) in (None, "ga")
+
+        config["splunk_defaults"] = {"splunk_channel": "beta"}
+        beta = validate_config(config)
+        assert beta.splunk_defaults.splunk_channel == "beta"
+
+        config["splunk_defaults"]["splunk_channel"] = "nightly"
+        with pytest.raises(ConfigValidationError):
+            validate_config(config)
+
+        env_config = self._host()
+        env_config["splunk_environments"] = [
+            {"splunk_env_name": "lab", "splunk_channel": "daily"}
+        ]
+        env_result = validate_config(env_config)
+        assert env_result.splunk_environments[0].splunk_channel == "daily"
+
+        host_result = validate_config(self._host(splunk_channel="ga"))
+        assert host_result.splunk_hosts[0].splunk_channel == "ga"
+
+    def test_universal_forwarder_windows_still_validates_splunk_download(self):
+        """Windows UF still reads splunk_download; that key path remains valid."""
+        config = {
+            "plugin": "splunk-platform-automator",
+            "splunk_defaults": {
+                "splunk_download": {"splunk": False, "splunkforwarder": True},
+            },
+            "splunk_hosts": [
+                {"name": "ufwin1", "roles": ["universal_forwarder_windows"]},
+            ],
+        }
+        result = validate_config(config)
+        assert result.splunk_defaults.splunk_download.splunkforwarder is True
+        assert result.splunk_hosts[0].roles[0].value == "universal_forwarder_windows"
+
 
 class TestTerraformAwsUnknownKeys:
     """terraform.aws holds only known keys. A misspelled key such as ami must not pass silently."""

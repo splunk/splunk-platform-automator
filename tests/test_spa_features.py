@@ -45,8 +45,7 @@ def test_splunk_download_explain_says_host_downloads_or_controller_uploads():
     assert "controller uploads" in text
     assert "from software" in text
     assert "false" in text
-    assert "already in software" in text
-    assert "cannot be guessed" in text
+    assert "controller" in text
     assert "into software" not in text
 
 
@@ -65,8 +64,6 @@ def test_splunk_download_schema_says_host_or_controller():
         text = str(schema[path]["description"]).lower()
         assert "host downloads" in text
         assert "controller uploads" in text
-        assert "already in software" in text
-        assert "cannot be guessed" in text
         assert "into software" not in text
 
 

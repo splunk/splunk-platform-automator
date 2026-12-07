@@ -1,4 +1,46 @@
 ---
+- name: Capture run-scoped prerelease basename
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    spa_prerelease_basename: "{{ (spa_software_prerelease_basenames | default({}))[splunk_install_app] | default('') }}"
+    spa_prerelease_guest: "{{ ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length > 0 }}"
+
+- name: Find prerelease archive by exact basename
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.find:
+    path: "{{ splunk_software }}/prerelease"
+    pattern: "{{ spa_prerelease_basename }}"
+    file_type: file
+    recurse: false
+  register: splunk_prerelease_files
+  delegate_to: localhost
+  become: false
+  when: spa_prerelease_basename | length > 0
+
+- name: Use prerelease archive from extra-vars
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_prerelease_install: true
+    splunk_archive_basename: "{{ spa_prerelease_basename }}"
+    splunk_archive: "{{ splunk_prerelease_files.files | default([]) | map(attribute='path') | list }}"
+    splunk_target_version: "{{ spa_prerelease_basename | regex_replace('^[^-]+-([0-9.]+)-.*', '\\1') }}"
+    splunk_target_build: "{{ spa_prerelease_basename | regex_replace('^[^-]+-[0-9.]+-([0-9a-f]{12})-.*', '\\1') }}"
+  when: spa_prerelease_basename | length > 0
+
+- name: Fail if prerelease basename is missing on disk
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.fail:
+    msg: "Cannot find prerelease archive '{{ spa_prerelease_basename }}' in {{ splunk_software }}/prerelease"
+  when: spa_prerelease_basename | length > 0 and not (spa_prerelease_guest | default(false) | bool) and (splunk_archive is not defined or splunk_archive | length == 0)
+
 - name: Find splunk archive files
   tags:
     - splunk
@@ -11,30 +53,118 @@
   register: splunk_archive_files
   delegate_to: localhost
   become: false
+  when: spa_prerelease_basename | length == 0
 
-- name: Find latest splunk version
+- name: Load software catalog
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.slurp:
+    src: "{{ splunk_software }}/splunk-software.yml"
+  register: splunk_software_catalog_slurp
+  delegate_to: localhost
+  become: false
+  failed_when: false
+  when: spa_prerelease_basename | length == 0
+
+- name: Parse software catalog
   tags:
     - splunk
     - splunk_software
   ansible.builtin.set_fact:
-    splunk_target_version: "{{ splunk_archive_files.files | map(attribute='path') | map('basename') | map('regex_replace', '.*-([0-9]+\\.[0-9]+[\\.]*[0-9]*[\\.]*[0-9]*)-.*', '\\1') | community.general.version_sort | last }}"
-  when: splunk_version == 'latest' and splunk_archive_files.files|length > 0
+    splunk_software_catalog_data: "{{ (splunk_software_catalog_slurp.content | b64decode | from_yaml) if (splunk_software_catalog_slurp.content is defined and splunk_software_catalog_slurp.content) else {'versions': []} }}"
+  delegate_to: localhost
+  become: false
+  when: spa_prerelease_basename | length == 0
 
-- name: Fail if no splunk binaries are found for latest version
+- name: Collect catalog and disk versions
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_catalog_versions: "{{ splunk_software_catalog_data.versions | default([]) | map(attribute='version') | list }}"
+    splunk_disk_versions: "{{ splunk_archive_files.files | default([]) | map(attribute='path') | map('basename') | map('regex_replace', '.*-([0-9]+\\.[0-9]+[\\.]*[0-9]*[\\.]*[0-9]*)-.*', '\\1') | list }}"
+  delegate_to: localhost
+  become: false
+  when: spa_prerelease_basename | length == 0
+
+- name: Fail when splunk_build is set without a dotted version
   tags:
     - splunk
     - splunk_software
   ansible.builtin.fail:
-    msg: "Cannot find latest splunk binaries in directory {{splunk_software}}, check variables 'splunk_version' and 'splunk_architecture'"
-  when: splunk_version == 'latest' and splunk_target_version is not defined
+    msg: "splunk_build requires a dotted splunk_version (not latest)"
+  when: spa_prerelease_basename | length == 0 and splunk_build is defined and splunk_build | length > 0 and splunk_version == 'latest'
 
-- name: Set splunk_target_version
+- name: Use GA identity from extra-vars
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_target_version: "{{ spa_software_ga_identities[splunk_install_app][splunk_architecture | default('amd64')].version }}"
+    splunk_target_build: "{{ spa_software_ga_identities[splunk_install_app][splunk_architecture | default('amd64')].build }}"
+  when:
+    - spa_prerelease_basename | length == 0
+    - (splunk_version | default('latest')) == 'latest'
+    - splunk_install_app in (spa_software_ga_identities | default({}))
+    - (splunk_architecture | default('amd64')) in (spa_software_ga_identities[splunk_install_app] | default({}))
+
+- name: Set target from splunk_build pin
   tags:
     - splunk
     - splunk_software
   ansible.builtin.set_fact:
     splunk_target_version: "{{ splunk_version }}"
-  when: splunk_version != 'latest'
+    splunk_target_build: "{{ splunk_build }}"
+  when: spa_prerelease_basename | length == 0 and splunk_target_version is not defined and splunk_build is defined and splunk_build | length > 0
+
+- name: Find latest splunk version from catalog and disk
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_target_version: "{{ (splunk_catalog_versions + splunk_disk_versions) | unique | community.general.version_sort | last }}"
+  when: spa_prerelease_basename | length == 0 and splunk_target_version is not defined and splunk_version == 'latest' and (splunk_catalog_versions + splunk_disk_versions) | length > 0
+
+- name: Set splunk_target_version from pinned version
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_target_version: "{{ splunk_version }}"
+  when: spa_prerelease_basename | length == 0 and splunk_target_version is not defined and splunk_version != 'latest'
+
+- name: Resolve build from catalog
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_target_build: "{{ (splunk_software_catalog_data.versions | default([]) | selectattr('version', 'equalto', splunk_target_version) | list | first).build }}"
+  when: spa_prerelease_basename | length == 0 and splunk_target_build is not defined and splunk_target_version is defined and (splunk_software_catalog_data.versions | default([]) | selectattr('version', 'equalto', splunk_target_version) | list | length > 0)
+
+- name: Resolve build from disk filename
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_target_build: "{{ (splunk_archive_files.files | default([]) | map(attribute='path') | map('basename') | select('search', '-' + splunk_target_version + '-') | list | first | regex_replace('^' + splunk_install_app + '-' + splunk_target_version + '-([0-9a-f]{12})-.*', '\\1')) }}"
+  when: spa_prerelease_basename | length == 0 and splunk_target_build is not defined and splunk_target_version is defined and (splunk_archive_files.files | default([]) | map(attribute='path') | map('basename') | select('search', '-' + splunk_target_version + '-') | list | length > 0)
+
+- name: Fail if no GA identity is found
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.fail:
+    msg: "No GA identity for {{ splunk_install_app }} version {{ splunk_version }} architecture {{ splunk_architecture | default('amd64') }} in {{ splunk_software }}. spa software register --version V --build B --yes"
+  when: spa_prerelease_basename | length == 0 and (splunk_target_version is not defined or splunk_target_build is not defined or splunk_target_build | length == 0)
+
+- name: Set archive basename
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_archive_basename: "{{ splunk_install_app }}-{{ splunk_target_version }}-{{ splunk_target_build }}-linux-{{ splunk_architecture | default('amd64') }}.tgz"
+  when: spa_prerelease_basename | length == 0
 
 - name: Get splunk archive for given version
   tags:
@@ -42,7 +172,15 @@
     - splunk_software
   ansible.builtin.set_fact:
     splunk_archive: '{{splunk_archive_files.files|map(attribute="path")|list|select("match",".*-"+splunk_target_version+"-.*")|list}}'
-  when: splunk_archive_files.files is defined
+  when: spa_prerelease_basename | length == 0 and splunk_archive_files.files is defined
+
+- name: Use computed basename when host-download has no controller file
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_archive: "{{ [splunk_software + '/' + splunk_archive_basename] }}"
+  when: spa_prerelease_basename | length == 0 and (splunk_archive is not defined or splunk_archive | length == 0) and splunk_download is defined and ((splunk_install_app == 'splunk' and splunk_download.splunk | default(false)) or (splunk_install_app == 'splunkforwarder' and splunk_download.splunkforwarder | default(false)))
 
 - name: Fail if no splunk binaries are found for given version
   tags:
@@ -50,12 +188,35 @@
     - splunk_software
   ansible.builtin.fail:
     msg: "Cannot find splunk binary for version '{{ splunk_target_version }}' in directory {{ splunk_software }}"
-  when: splunk_archive is not defined or splunk_archive|length == 0
+  when: (splunk_archive is not defined or splunk_archive|length == 0) and not (spa_prerelease_guest | default(false) | bool)
 
-- name: List found splunk archive
+- name: Classify resolved splunk software source
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.set_fact:
+    splunk_archive_source: >-
+      {%- if spa_prerelease_guest | default(false) | bool -%}
+      guest-prerelease-download
+      {%- elif splunk_prerelease_install | default(false) -%}
+      controller-prerelease-file
+      {%- elif splunk_download is defined and ((splunk_install_app == 'splunk' and splunk_download.splunk | default(false)) or (splunk_install_app == 'splunkforwarder' and splunk_download.splunkforwarder | default(false))) -%}
+      guest-download-splunk-com
+      {%- else -%}
+      controller-local-file
+      {%- endif -%}
+  when: splunk_target_version is defined and splunk_target_build is defined
+
+- name: Report resolved splunk software source
   tags:
     - splunk
     - splunk_software
   ansible.builtin.debug:
-    msg: "Using Splunk archive: {{splunk_archive.0}}"
-  when: splunk_archive is defined
+    msg:
+      product: "{{ splunk_install_app }}"
+      version: "{{ splunk_target_version }}"
+      build: "{{ splunk_target_build }}"
+      source: "{{ splunk_archive_source }}"
+      artifact: "{{ splunk_archive_basename }}"
+      location: "{{ 'downloaded on guest' if splunk_archive_source in ['guest-download-splunk-com', 'guest-prerelease-download'] else splunk_archive.0 }}"
+  when: splunk_target_version is defined and splunk_target_build is defined and splunk_archive_source is defined

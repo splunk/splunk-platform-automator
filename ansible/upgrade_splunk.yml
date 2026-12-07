@@ -6,6 +6,7 @@
 #   category: upgrade
 #   risk: mutating
 #   requires_provisioned: true
+#   resolve_guest_urls: true
 #   examples:
 #     - spa run upgrade_splunk --hosts indexer
 # This playbook upgrades the splunk software

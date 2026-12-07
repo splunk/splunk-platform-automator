@@ -1364,6 +1364,139 @@ Example:
 spa --agent licenses add FILE --yes
 ```
 
+## `software`
+
+List, search, register, download, or check Splunk installer catalog. Bare spa software exits 2.
+
+Example:
+
+```bash
+spa --agent software list
+```
+
+## `software list`
+
+List GA catalog rows (computed filename) and on-disk status, including prerelease files.
+
+| Flag | Description |
+| --- | --- |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
+| `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to list both. |
+
+Example:
+
+```bash
+spa --agent software list
+```
+
+## `software register`
+
+Record a linux tarball identity for install. ARCHIVE is a basename from spa software search; spa infers version, build, channel, and architecture. GA pins version and unsets splunk_build and splunk_channel (architecture and channel only when those flags are set; in-window GA also upserts the catalog). Omit ARCHIVE for --version/--build. --version latest sets splunk_version to latest and unsets splunk_build. --yes confirms and accepts the Splunk General Terms.
+
+Requires confirmation: yes (`--yes`).
+
+| Flag | Description |
+| --- | --- |
+| `--version` | Dotted GA version from the official Splunk download page, or latest to pin splunk_version in config |
+| `--build` | Twelve-character build id from the official Splunk download page |
+| `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
+| `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder) |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `-y`, `--yes` | Confirm this mutation and accept the Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) for the software being downloaded |
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ARCHIVE` | no | Linux tarball basename from spa software search; GA pins version and unsets splunk_build and splunk_channel; beta/daily also pin build, architecture, and channel |
+
+Example:
+
+```bash
+spa --agent software register ARCHIVE --yes
+```
+
+## `software download`
+
+Download a linux tarball into Software. ARCHIVE is a basename from spa software search; spa uses public GA or daily without --channel. Omit ARCHIVE to resolve --version/--build or catalog and disk. --yes confirms and accepts the Splunk General Terms.
+
+Requires confirmation: yes (`--yes`).
+
+| Flag | Description |
+| --- | --- |
+| `--version` | Dotted GA version or latest (default: resolve from catalog and disk) |
+| `--build` | Twelve-character build id; omit to resolve from catalog or disk |
+| `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
+| `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to download both. |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `-y`, `--yes` | Confirm this mutation and accept the Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) for the software being downloaded |
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ARCHIVE` | no | Linux tarball basename from spa software search; spa picks public GA or daily |
+
+Example:
+
+```bash
+spa --agent software download ARCHIVE --yes
+```
+
+## `software search`
+
+List public GA from splunk.com (filename, version, build) without downloading. Default --channel ga. On ga, --version 10.6 is a public 10.6.x prefix; on daily it is the sustain/splunk-10.6 branch. On ga, --version latest compares catalog, remote, and disk (up to three rows per product). --downloaded lists controller tarballs with no public GET. Works with no fetcher. Fetcher daily: spa --agent software search --channel daily --version 10.8.
+
+| Flag | Description |
+| --- | --- |
+| `--version` | On ga: latest, a prefix (10.6 or 10.6.x), or an exact pin; omit to list the current and previous major. latest compares catalog, remote, and disk. On daily: latest is develop; 10.8 or 10.6.x is that series; 9.4.1 is an exact pin. Fetcher example: spa --agent software search --channel daily --version 10.8. |
+| `--build` | Twelve-character build id; omit to resolve |
+| `--architecture` | Tarball CPU suffix: amd64, x86_64, or arm64 (default amd64) |
+| `--product` | Enterprise (splunk) or Universal Forwarder (splunkforwarder). Omit to search both. |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `--channel` | ga (default), beta, or daily. On ga, --version 10.6 is a public 10.6.x prefix. On daily, it is the sustain/splunk-10.6 branch. beta/daily need SPA_FETCHER_URL unless --downloaded. |
+| `--downloaded` | List installer tarballs already on the controller (GA under Software, beta/daily under prerelease/). No public GET. |
+
+Example:
+
+```bash
+spa --agent software search --version 10.6
+```
+
+## `software refresh`
+
+Replace catalog GA rows for the current major and previous major from the public splunk.com list (no fetcher) and prune older majors except versions still referenced. --yes confirms and accepts the Splunk General Terms.
+
+Requires confirmation: yes (`--yes`).
+
+| Flag | Description |
+| --- | --- |
+| `--software-dir` | Software directory (default: ../Software from SPA_ENV_DIR, SPA splunk_software_dir) |
+| `-y`, `--yes` | Confirm this mutation and accept the Splunk General Terms (https://www.splunk.com/en_us/legal/splunk-general-terms.html) for the software being downloaded |
+
+Example:
+
+```bash
+spa --agent software refresh --yes
+```
+
+## `software auth`
+
+Fetcher auth. Bare spa software auth exits 2.
+
+Example:
+
+```bash
+spa --agent software auth check
+```
+
+## `software auth check`
+
+Report SPA_FETCHER_URL as set / not set and whether fetcher is reachable. Never prints the value.
+
+Example:
+
+```bash
+spa --agent software auth check
+```
+
 ## `cup`
 
 Cup enterprise profiles for selected Splunk hosts. Bare spa cup exits 2.

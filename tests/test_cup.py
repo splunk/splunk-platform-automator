@@ -811,7 +811,7 @@ def test_deploy_succeeds_without_cup_when_connect_not_true(tmp_path, monkeypatch
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_NO_CUP_CONFIG, monkeypatch)
     called = []
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         called.append((confirm, agent))
         return CommandResult(ok=True, data={"hosts": []})
 
@@ -852,7 +852,7 @@ def test_deploy_runs_cup_connect_after_site_when_hosts_selected(tmp_path, monkey
     )
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         order.append(("cup_connect", confirm, agent))
         return CommandResult(
             ok=True,
@@ -891,7 +891,7 @@ def test_deploy_skips_cup_connect_when_site_fails(tmp_path, monkeypatch):
     )
     called = []
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         called.append(True)
         return CommandResult(ok=True, data={"hosts": []})
 
@@ -910,7 +910,7 @@ def test_deploy_failed_cup_connect_is_not_ok_hosts_stay(tmp_path, monkeypatch):
     monkeypatch.setattr("spa.playbooks.run_playbook", lambda *a, **k: 0)
     paths, session = _cup_deploy_session(tmp_path, DEPLOY_CUP_CONFIG, monkeypatch)
 
-    def fake_connect(self, confirm=False, agent=False, limit_hosts=None):
+    def fake_connect(self, confirm=False, agent=False, limit_hosts=None, **_k):
         return CommandResult(
             ok=False,
             error="cup connect failed (idx1: mint failed)",
@@ -1077,12 +1077,27 @@ def test_deploy_hosts_limit_reaches_cup_connect(tmp_path, monkeypatch):
     def fake_run(self, name, extra=None, confirm=False, agent=False, **_k):
         seen["name"] = name
         seen["extra"] = extra
+        seen["kwargs"] = dict(_k)
         return CommandResult(ok=True, data={"custom_stats": {"cup_connect_hosts": []}})
 
     monkeypatch.setattr("spa.api.LocalSpaSession.run", fake_run)
-    result = session.deploy(hosts=["idx1"], confirm=True, agent=True)
+    result = session.deploy(
+        hosts=["idx1"],
+        confirm=True,
+        agent=True,
+        ansible_output=True,
+        native_output=True,
+        verbosity=2,
+        timestamps=True,
+        color=True,
+    )
     assert result.ok, result.error
     assert seen["name"] == "cup_connect"
     assert seen["extra"][0] == "-e"
     assert __import__("json").loads(seen["extra"][1]) == {"cup_limit_hosts": ["idx1"]}
     assert "--limit" not in seen["extra"]
+    assert seen["kwargs"]["ansible_output"] is True
+    assert seen["kwargs"]["native_output"] is True
+    assert seen["kwargs"]["verbosity"] == 2
+    assert seen["kwargs"]["timestamps"] is True
+    assert seen["kwargs"]["color"] is True

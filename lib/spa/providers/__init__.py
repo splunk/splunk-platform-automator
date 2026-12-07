@@ -264,12 +264,14 @@ def load_deployment_config(paths: SpaPaths) -> Dict[str, Any]:
     return config
 
 
-def detect_provider(paths: SpaPaths) -> ProviderSelection:
-    """Detect one infrastructure provider from splunk_config.yml."""
-    config = load_deployment_config(paths)
+def _provider_mapping(
+    config: Dict[str, Any], config_file: Any = None
+) -> Tuple[str, Dict[str, Any]]:
+    """One provider name and its mapping. Raises ProviderError on ambiguity or a miss."""
+    label = config_file if config_file is not None else "splunk_config.yml"
     terraform = config.get("terraform") or {}
     if not isinstance(terraform, dict):
-        raise ProviderError("terraform must be a mapping in %s" % paths.config_file)
+        raise ProviderError("terraform must be a mapping in %s" % label)
 
     configured = [
         name for name, value in terraform.items() if isinstance(value, dict)
@@ -291,7 +293,8 @@ def detect_provider(paths: SpaPaths) -> ProviderSelection:
                 "Deployment provider %r is recognized from terraform.%s but is not implemented."
                 % (name, name)
             )
-        return ProviderSelection(name=name, config=terraform[name])
+        selected = terraform[name]
+        return name, selected if isinstance(selected, dict) else {}
 
     if "ccm" in config and "virtualbox" in config:
         raise ProviderError(
@@ -300,24 +303,42 @@ def detect_provider(paths: SpaPaths) -> ProviderSelection:
     if "ccm" in config:
         ccm = config.get("ccm")
         if ccm is not None and not isinstance(ccm, dict):
-            raise ProviderError("ccm must be a mapping in %s" % paths.config_file)
-        return ProviderSelection(name="ccm", config=ccm or {})
+            raise ProviderError("ccm must be a mapping in %s" % label)
+        return "ccm", ccm or {}
     if "virtualbox" in config:
         vbox = config.get("virtualbox")
         if vbox is not None and not isinstance(vbox, dict):
-            raise ProviderError("virtualbox must be a mapping in %s" % paths.config_file)
-        return ProviderSelection(name="virtualbox", config=vbox or {})
+            raise ProviderError("virtualbox must be a mapping in %s" % label)
+        return "virtualbox", vbox or {}
     if "external" in config:
         external = config.get("external")
         if external is not None and not isinstance(external, dict):
-            raise ProviderError("external must be a mapping in %s" % paths.config_file)
-        return ProviderSelection(name="external", config=external or {})
+            raise ProviderError("external must be a mapping in %s" % label)
+        return "external", external or {}
     raise ProviderError(
         "No managed deployment provider found in %s "
         "(expected terraform.<provider>, virtualbox, or ccm; "
         "implemented: terraform.aws, virtualbox, ccm)."
-        % paths.config_file
+        % label
     )
+
+
+def provider_from_config(config: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Map a loaded config to aws | ccm | virtualbox | external. None on ProviderError."""
+    if not isinstance(config, dict):
+        return None
+    try:
+        name, _selected = _provider_mapping(config)
+    except ProviderError:
+        return None
+    return name
+
+
+def detect_provider(paths: SpaPaths) -> ProviderSelection:
+    """Detect one infrastructure provider from splunk_config.yml."""
+    config = load_deployment_config(paths)
+    name, selected = _provider_mapping(config, paths.config_file)
+    return ProviderSelection(name=name, config=selected)
 
 
 def provider_is_remote(provider_id: str) -> bool:

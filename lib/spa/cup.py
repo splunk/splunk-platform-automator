@@ -224,14 +224,16 @@ def prune_set(config: Any, existing: Iterable[str], env_name: str) -> Set[str]:
 def live_command_schema(commands: Iterable[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     """COMMAND_SCHEMA rows advertised in live help, completion, and agent --help."""
     rows = [dict(row) for row in commands]
-    if cup_is_installed():
-        return rows
-    return [
-        row
-        for row in rows
-        if row.get("name") not in CUP_COMMAND_NAMES
-        and not str(row.get("name") or "").startswith("cup ")
-    ]
+    if not cup_is_installed():
+        rows = [
+            row
+            for row in rows
+            if row.get("name") not in CUP_COMMAND_NAMES
+            and not str(row.get("name") or "").startswith("cup ")
+        ]
+    from spa.software import fetcher_live_schema
+
+    return fetcher_live_schema(rows)
 
 
 def cup_list_data(

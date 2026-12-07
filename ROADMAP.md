@@ -152,7 +152,7 @@ Modeled on [cup](https://github.com/splunk/cup) agent mode (detect agent env, JS
 - [ ] Make `spa deploy` idempotent after a successful run (second pass green/`ok`, no restart/reload without a real change) — [#87](https://github.com/splunk/splunk-platform-automator/issues/87)
 - [ ] Git for env configs and local apps; pluggable SCM/CI (GitHub first); promote along user-named stages — [#63](https://github.com/splunk/splunk-platform-automator/issues/63)
 - [ ] Baseconfig: render/generate locally or standalone (no env) + placement markdown/JSON; ship via app deployment when using SPA (replaces optional public baseconfig-substitute download) — [#64](https://github.com/splunk/splunk-platform-automator/issues/64)
-- [ ] Splunk binary/version management (download to Software or register remote; AWS stub/touch) — [#65](https://github.com/splunk/splunk-platform-automator/issues/65)
+- [x] Splunk binary/version management (`spa software` list/register/download/search/refresh; GA host download or controller upload; CCM host-download for beta/daily; AWS/VirtualBox/external upload beta/daily from `prerelease/`; live proving set) — [#65](https://github.com/splunk/splunk-platform-automator/issues/65)
 - [x] `spa licenses add` + canonical NFR symlink in Software — [#66](https://github.com/splunk/splunk-platform-automator/issues/66)
 
 ## Testing

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import subprocess
 
@@ -253,6 +253,7 @@ def _validate_metadata(data: Dict[str, Any], path: Path) -> Dict[str, Any]:
         "category": category,
         "risk": risk,
         "requires_provisioned": False,
+        "resolve_guest_urls": False,
     }
     provisioned = data.get("requires_provisioned")
     if provisioned is not None:
@@ -261,6 +262,13 @@ def _validate_metadata(data: Dict[str, Any], path: Path) -> Dict[str, Any]:
                 "%s: spa-run.requires_provisioned must be a boolean" % path
             )
         out["requires_provisioned"] = provisioned
+    resolve_guest_urls = data.get("resolve_guest_urls")
+    if resolve_guest_urls is not None:
+        if resolve_guest_urls not in (True, False):
+            raise MetadataError(
+                "%s: spa-run.resolve_guest_urls must be a boolean" % path
+            )
+        out["resolve_guest_urls"] = resolve_guest_urls
     requires = data.get("requires")
     if requires is not None:
         if not isinstance(requires, list) or not all(isinstance(item, str) for item in requires):
@@ -317,6 +325,7 @@ def _row_from_stem(stem: str, source: str, path: Path, require_meta: bool) -> Di
         row["missing"] = True
         row["requires_confirmation"] = True
         row["requires_provisioned"] = False
+        row["resolve_guest_urls"] = False
         if require_meta:
             raise MetadataError("Missing # spa-run: metadata in %s" % path)
         return row
@@ -329,6 +338,7 @@ def _row_from_stem(stem: str, source: str, path: Path, require_meta: bool) -> Di
         risk=meta["risk"], missing_metadata=False
     )
     row["requires_provisioned"] = bool(meta.get("requires_provisioned"))
+    row["resolve_guest_urls"] = bool(meta.get("resolve_guest_urls"))
     return row
 
 
@@ -453,6 +463,76 @@ def _resolve_path(name: str, paths: SpaPaths, extra_dir: Optional[str] = None) -
     raise PlaybookError("Unknown playbook: %s" % name)
 
 
+def _software_extra_vars_path(
+    paths: SpaPaths,
+    *,
+    resolve_guest_urls: bool = False,
+    hosts: Optional[Sequence[str]] = None,
+) -> Optional[str]:
+    """Write run-scoped identities and non-GA basenames under SPA_ENV_DIR.
+
+    CCM guest URLs are resolved for deploy and for playbooks with
+    spa-run.resolve_guest_urls: true.
+    GA identities are only for requested version latest, keyed by architecture.
+    """
+    from spa.preflight import load_config_mapping
+    from spa.providers import provider_from_config
+    from spa.software import (
+        SoftwareError,
+        install_identities,
+        prerelease_basenames_for_config,
+        prerelease_guest_urls_for_config,
+        write_run_extra_vars,
+    )
+
+    config_file = Path(paths.config_file)
+    if not config_file.is_file():
+        return None
+    try:
+        cfg = load_config_mapping(config_file)
+    except Exception:
+        return None
+    provider = provider_from_config(cfg)
+    names = prerelease_basenames_for_config(Path(paths.software_dir), cfg)
+    ga: Dict[str, Dict[str, Dict[str, str]]] = {}
+    try:
+        for row in install_identities(Path(paths.software_dir), cfg, provider=provider):
+            if (row.get("channel") or "ga") != "ga":
+                continue
+            if (row.get("requested_version") or "") != "latest":
+                continue
+            product = str(row.get("product") or "")
+            architecture = str(row.get("architecture") or "amd64")
+            version = str(row.get("version") or "")
+            build = str(row.get("build") or "")
+            if not product or not version or not build:
+                continue
+            ga.setdefault(product, {})[architecture] = {
+                "version": version,
+                "build": build,
+            }
+    except SoftwareError:
+        ga = {}
+    urls: Dict[str, Dict[str, str]] = {}
+    if resolve_guest_urls:
+        urls = prerelease_guest_urls_for_config(
+            Path(paths.software_dir), cfg, provider=provider, hosts=hosts
+        )
+    url_map = {product: row["url"] for product, row in urls.items() if row.get("url")}
+    for product, row in urls.items():
+        filename = row.get("filename")
+        if filename and product not in names:
+            names[product] = filename
+    if not names and not ga and not url_map:
+        return None
+    return write_run_extra_vars(
+        Path(paths.spa_env_dir),
+        names,
+        ga_identities=ga,
+        prerelease_urls=url_map or None,
+    )["path"]
+
+
 def run_playbook(
     playbook: Path,
     paths: SpaPaths,
@@ -466,100 +546,114 @@ def run_playbook(
     timestamps: bool = False,
     color: bool = False,
     run_log: Optional[Any] = None,
+    *,
+    resolve_guest_urls: bool = False,
+    hosts: Optional[Sequence[str]] = None,
 ) -> int:
     apply_paths_env(paths)
     from spa.runlog import CALLBACK_EVENT_PREFIX, RunLog, redact
+    from spa.software import cleanup_run_extra_vars
 
-    cmd = [tool_path(paths, "ansible-playbook"), str(playbook)]
-    if extra:
-        cmd.extend(extra)
-    if verbosity:
-        cmd.append("-" + ("v" * verbosity))
-    log = run_log or RunLog(
-        paths,
-        command=command,
-        playbook=str(playbook),
-        agent=agent,
-        ansible_output=ansible_output,
-        native_output=native_output,
-        verbosity=verbosity,
-        timestamps=timestamps,
-        color=color,
-    )
-    native = bool(ansible_output or native_output or verbosity) and not agent
-    # Only -v is the byte-for-byte debugging view; --ansible-output stays masked.
-    native_raw = bool(native_output or verbosity)
-    log.native_output = native
-    log.timestamps = bool(timestamps) and not agent
-    log.force_color = bool(color) and not agent
-    env = os.environ.copy()
-    # Keep structured events in the aggregate spa_jsonl callback.  The default
-    # stdout callback remains available for a human-requested native live view.
-    env["ANSIBLE_STDOUT_CALLBACK"] = "default"
-    # The callback writes to stderr while Ansible's native formatter writes to
-    # stdout. Both share one pipe below; disable Python buffering so pipe order
-    # reflects the order in which Ansible produced the two streams.
-    env["PYTHONUNBUFFERED"] = "1"
-    enabled_callbacks = [
-        item.strip()
-        for item in env.get("ANSIBLE_CALLBACKS_ENABLED", "").split(",")
-        if item.strip()
-    ]
-    if "spa_jsonl" not in enabled_callbacks:
-        enabled_callbacks.append("spa_jsonl")
-    env["ANSIBLE_CALLBACKS_ENABLED"] = ",".join(enabled_callbacks)
-    # Ansible writes into a pipe, so it only colors when told to. Keep its color for
-    # the native human stream and off when only JSONL/compact progress consume it.
-    env["ANSIBLE_FORCE_COLOR"] = (
-        "1" if native and getattr(log, "wants_color", False) else "0"
-    )
-    if not ansible_output:
-        env["ANSIBLE_DISPLAY_SKIPPED_HOSTS"] = "false"
-    callback_dir = str(paths.spa_home / "ansible" / "plugins" / "callback")
-    existing = env.get("ANSIBLE_CALLBACK_PLUGINS", "")
-    if callback_dir not in existing.split(os.pathsep):
-        env["ANSIBLE_CALLBACK_PLUGINS"] = (
-            callback_dir + (os.pathsep + existing if existing else "")
-        )
-    log.start_heartbeat()
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(paths.spa_home),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    assert proc.stdout is not None
+    extra_vars_path = None
     try:
-        for line in proc.stdout:
-            if line.startswith(CALLBACK_EVENT_PREFIX):
-                callback_line = line[len(CALLBACK_EVENT_PREFIX) :]
-                log.consume_callback_line(callback_line)
-                if on_progress:
-                    on_progress(
-                        {
-                            "type": "line",
-                            "stream": "stderr",
-                            "line": callback_line.rstrip("\n"),
-                        }
+        extra_vars_path = _software_extra_vars_path(
+            paths, resolve_guest_urls=resolve_guest_urls, hosts=hosts
+        )
+        extra_args = list(extra or [])
+        if extra_vars_path:
+            extra_args.extend(["-e", "@%s" % extra_vars_path])
+        cmd = [tool_path(paths, "ansible-playbook"), str(playbook)]
+        if extra_args:
+            cmd.extend(extra_args)
+        if verbosity:
+            cmd.append("-" + ("v" * verbosity))
+        log = run_log or RunLog(
+            paths,
+            command=command,
+            playbook=str(playbook),
+            agent=agent,
+            ansible_output=ansible_output,
+            native_output=native_output,
+            verbosity=verbosity,
+            timestamps=timestamps,
+            color=color,
+        )
+        native = bool(ansible_output or native_output or verbosity) and not agent
+        # Only -v is the byte-for-byte debugging view; --ansible-output stays masked.
+        native_raw = bool(native_output or verbosity)
+        log.native_output = native
+        log.timestamps = bool(timestamps) and not agent
+        log.force_color = bool(color) and not agent
+        env = os.environ.copy()
+        # Keep structured events in the aggregate spa_jsonl callback.  The default
+        # stdout callback remains available for a human-requested native live view.
+        env["ANSIBLE_STDOUT_CALLBACK"] = "default"
+        # The callback writes to stderr while Ansible's native formatter writes to
+        # stdout. Both share one pipe below; disable Python buffering so pipe order
+        # reflects the order in which Ansible produced the two streams.
+        env["PYTHONUNBUFFERED"] = "1"
+        enabled_callbacks = [
+            item.strip()
+            for item in env.get("ANSIBLE_CALLBACKS_ENABLED", "").split(",")
+            if item.strip()
+        ]
+        if "spa_jsonl" not in enabled_callbacks:
+            enabled_callbacks.append("spa_jsonl")
+        env["ANSIBLE_CALLBACKS_ENABLED"] = ",".join(enabled_callbacks)
+        # Ansible writes into a pipe, so it only colors when told to. Keep its color for
+        # the native human stream and off when only JSONL/compact progress consume it.
+        env["ANSIBLE_FORCE_COLOR"] = (
+            "1" if native and getattr(log, "wants_color", False) else "0"
+        )
+        if not ansible_output:
+            env["ANSIBLE_DISPLAY_SKIPPED_HOSTS"] = "false"
+        callback_dir = str(paths.spa_home / "ansible" / "plugins" / "callback")
+        existing = env.get("ANSIBLE_CALLBACK_PLUGINS", "")
+        if callback_dir not in existing.split(os.pathsep):
+            env["ANSIBLE_CALLBACK_PLUGINS"] = (
+                callback_dir + (os.pathsep + existing if existing else "")
+            )
+        log.start_heartbeat()
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(paths.spa_home),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+        )
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                if line.startswith(CALLBACK_EVENT_PREFIX):
+                    callback_line = line[len(CALLBACK_EVENT_PREFIX) :]
+                    log.consume_callback_line(callback_line)
+                    if on_progress:
+                        on_progress(
+                            {
+                                "type": "line",
+                                "stream": "stderr",
+                                "line": callback_line.rstrip("\n"),
+                            }
+                        )
+                    continue
+                stored = log.consume_ansible_output(line)
+                if native:
+                    log.emit_native_output(
+                        line if native_raw else redact(line),
+                        event_time=str(stored.get("time") or ""),
                     )
-                continue
-            stored = log.consume_ansible_output(line)
-            if native:
-                log.emit_native_output(
-                    line if native_raw else redact(line),
-                    event_time=str(stored.get("time") or ""),
-                )
-        rc = proc.wait()
-    except KeyboardInterrupt:
-        _reap_playbook_process(proc)
+            rc = proc.wait()
+        except KeyboardInterrupt:
+            _reap_playbook_process(proc)
+            if run_log is None:
+                log.finish(130)
+            return 130
         if run_log is None:
-            log.finish(130)
-        return 130
-    if run_log is None:
-        log.finish(rc)
-    return rc
+            log.finish(rc)
+        return rc
+    finally:
+        cleanup_run_extra_vars(extra_vars_path)
 
 
 def _reap_playbook_process(proc: subprocess.Popen) -> None:

@@ -216,17 +216,54 @@ def test_parse_metadata_requires_provisioned(tmp_path):
         parse_playbook_metadata(bad)
 
 
+def test_parse_metadata_resolve_guest_urls(tmp_path):
+    path = tmp_path / "upgrade.yml"
+    path.write_text(
+        "---\n"
+        "# spa-run:\n"
+        "#   schema: 1\n"
+        "#   summary: Upgrade.\n"
+        "#   description: Upgrade hosts.\n"
+        "#   category: upgrade\n"
+        "#   risk: mutating\n"
+        "#   resolve_guest_urls: true\n"
+        "- hosts: all\n"
+    )
+    assert parse_playbook_metadata(path)["resolve_guest_urls"] is True
+    bad = tmp_path / "badflag.yml"
+    bad.write_text(
+        "---\n"
+        "# spa-run:\n"
+        "#   schema: 1\n"
+        "#   summary: x\n"
+        "#   description: y\n"
+        "#   category: upgrade\n"
+        "#   risk: read-only\n"
+        "#   resolve_guest_urls: maybe\n"
+        "- hosts: localhost\n"
+    )
+    with pytest.raises(MetadataError, match="resolve_guest_urls"):
+        parse_playbook_metadata(bad)
+
+
 def test_first_party_catalog_has_valid_metadata():
     paths = resolve_spa_paths(start_dir=str(PROJECT_ROOT))
     rows = catalog(paths)
     first_party = [row for row in rows if row["source"] in {"ansible", "verification"}]
     assert first_party
+    resolves_guest_urls = {
+        "upgrade_splunk",
+        "upgrade_distributed",
+        "upgrade_shc_rolling",
+        "upgrade_idxc_rolling",
+    }
     for row in first_party:
         assert row.get("missing") is False, row["name"]
         assert row.get("summary"), row["name"]
         assert row["metadata"]["schema"] == 1
         want = row["risk"] != "read-only"
         assert row.get("requires_confirmation") is want, row["name"]
+        assert row.get("resolve_guest_urls") is (row["name"] in resolves_guest_urls), row["name"]
         controller_only = {"aws_provision", "aws_destroy", "create_linkpage"}
         assert row.get("requires_provisioned") is (row["name"] not in controller_only), row[
             "name"

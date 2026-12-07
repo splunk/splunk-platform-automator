@@ -118,6 +118,7 @@ def _assert_agent_json_only(result):
         ["--agent", "logs", "list"],
         ["--agent", "hosts", "list"],
         ["--agent", "licenses", "list"],
+        ["--agent", "software", "list"],
         ["--agent", "config", "templates", "list"],
         ["--agent", "validate"],
     ],

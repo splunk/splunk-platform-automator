@@ -51,6 +51,7 @@ class ControllerDataState:
     apps_dir: str = ""
     # apps_dir is only inspected when the config has source: local apps.
     apps_checked: bool = False
+    notes: Tuple[str, ...] = ()
 
 
 def _defaultish(configured: Any, env_var: str) -> bool:
@@ -252,27 +253,87 @@ def _host_architecture(host: Dict[str, Any], environment: Dict[str, Any], defaul
     return "amd64"
 
 
-def required_splunk_archives(config: Dict[str, Any]) -> Tuple[Tuple[str, str, str], ...]:
-    """One (arch_type, version, architecture) per distinct installer the config uses."""
+def _host_build(
+    host: Dict[str, Any], environment: Dict[str, Any], defaults: Dict[str, Any]
+) -> Optional[str]:
+    if host.get("splunk_build"):
+        return str(host["splunk_build"])
+    if environment.get("splunk_build"):
+        return str(environment["splunk_build"])
+    if defaults.get("splunk_build"):
+        return str(defaults["splunk_build"])
+    return None
+
+
+def _host_channel(
+    host: Dict[str, Any], environment: Dict[str, Any], defaults: Dict[str, Any]
+) -> str:
+    if host.get("splunk_channel"):
+        return str(host["splunk_channel"])
+    if environment.get("splunk_channel"):
+        return str(environment["splunk_channel"])
+    if defaults.get("splunk_channel"):
+        return str(defaults["splunk_channel"])
+    return "ga"
+
+
+def product_host_download(config: Dict[str, Any], product: str) -> bool:
     defaults = config.get("splunk_defaults") if isinstance(config.get("splunk_defaults"), dict) else {}
-    seen = []
+    download = defaults.get("splunk_download") if isinstance(defaults.get("splunk_download"), dict) else {}
+    return bool(download.get(product))
+
+
+def _config_host_inventory_names(host: Dict[str, Any]) -> List[str]:
+    """Inventory hostnames for one splunk_hosts entry (name / list / iter, same as resolve_hosts)."""
+    from spa.providers.classify import _expand_host
+
+    return _expand_host(host)
+
+
+def required_installer_specs(
+    config: Dict[str, Any], hosts: Optional[Sequence[str]] = None
+) -> Tuple[Dict[str, str], ...]:
+    """One installer spec per distinct product/version/architecture the config uses."""
+    defaults = config.get("splunk_defaults") if isinstance(config.get("splunk_defaults"), dict) else {}
+    wanted = None if hosts is None else set(hosts)
+    seen: List[Dict[str, str]] = []
     found = set()
     for host in config.get("splunk_hosts") or []:
         if not isinstance(host, dict):
             continue
+        if wanted is not None and not wanted.intersection(_config_host_inventory_names(host)):
+            continue
         environment = _named_environment(config, host)
         version = _host_version(host, environment, defaults)
         architecture = _host_architecture(host, environment, defaults)
+        build = _host_build(host, environment, defaults) or ""
+        channel = _host_channel(host, environment, defaults)
         for role in host.get("roles") or []:
             arch_type = _role_arch_type(str(role))
             if not arch_type:
                 continue
-            key = (arch_type, version, architecture)
+            key = (arch_type, version, architecture, build, channel)
             if key in found:
                 continue
             found.add(key)
-            seen.append(key)
+            spec = {
+                "arch_type": arch_type,
+                "version": version,
+                "architecture": architecture,
+                "channel": channel,
+            }
+            if build:
+                spec["build"] = build
+            seen.append(spec)
     return tuple(seen)
+
+
+def required_splunk_archives(config: Dict[str, Any]) -> Tuple[Tuple[str, str, str], ...]:
+    """One (arch_type, version, architecture) per distinct installer the config uses."""
+    return tuple(
+        (spec["arch_type"], spec["version"], spec["architecture"])
+        for spec in required_installer_specs(config)
+    )
 
 
 def _version_sort_key(text: str) -> Tuple[int, ...]:
@@ -296,25 +357,165 @@ def newest_archive_version(paths: Iterable[str]) -> Optional[str]:
     return max(versions, key=_version_sort_key)
 
 
+def _nonga_archive_error(
+    software_dir: Path,
+    spec: Dict[str, str],
+    architecture: str,
+) -> Optional[str]:
+    """Require a prerelease tarball for upload. Never refreshes the catalog."""
+    from spa import software as software_mod
+
+    channel = spec.get("channel") or "ga"
+    product = spec["arch_type"]
+    folder = Path(software_dir) / software_mod.PRERELEASE_DIRNAME
+    filename = _prerelease_filename(folder, spec, architecture)
+    if filename and (folder / filename).is_file():
+        return None
+    return software_mod.install_unavailable(
+        product,
+        spec.get("version") or "latest",
+        architecture,
+        cause=software_mod.INSTALL_CAUSE_NONGA_UPLOAD_MISSING,
+        channel=channel,
+        software_dir=software_dir,
+    )
+
+
+def _prerelease_filename(
+    folder: Path, spec: Dict[str, str], architecture: str
+) -> Optional[str]:
+    from spa import software as software_mod
+
+    product = spec["arch_type"]
+    channel = spec.get("channel") or "ga"
+    version = spec.get("version") or "latest"
+    build = spec.get("build") or ""
+    if build and version != "latest":
+        return software_mod.package_filename(
+            product, version, build, architecture, channel=channel
+        )
+    return software_mod.newest_prerelease_filename(
+        folder, product, channel, architecture, version=version
+    )
+
+
 def software_archive_error(
     software_dir: Path,
     config: Dict[str, Any],
     architecture_override: Optional[str] = None,
+    provider: Optional[str] = None,
 ) -> Optional[str]:
-    """Missing-file or latest-version-alignment reason, or None when Software is ok."""
-    specs = required_splunk_archives(config)
-    directory = str(software_dir)
+    """Missing identity/file or latest-version-alignment reason, or None when Software is ok."""
+    from spa import software as software_mod
+
+    specs = required_installer_specs(config)
+    directory = Path(software_dir)
+    try:
+        resolved_rows = software_mod.install_identities(
+            directory,
+            config,
+            provider=provider,
+            architecture_override=architecture_override,
+        )
+    except software_mod.SoftwareError as exc:
+        return str(exc)
+    by_key = {
+        (
+            row["product"],
+            row["architecture"],
+            row.get("channel") or "ga",
+            row.get("requested_version") or row["version"],
+            row.get("requested_build") or "",
+        ): row
+        for row in resolved_rows
+    }
     latest_resolved: List[Tuple[str, str]] = []
-    for arch_type, version, architecture in specs:
-        suffix = architecture_override or architecture
-        pattern = splunk_archive_glob(arch_type, version, suffix)
-        matches = glob.glob(os.path.join(directory, pattern))
-        if not matches:
-            return missing_archive_reason(arch_type, version, suffix, directory)
+    for spec in specs:
+        arch_type = spec["arch_type"]
+        version = spec["version"]
+        suffix = architecture_override or spec["architecture"]
+        channel = spec.get("channel") or "ga"
+        if arch_type == "windowsforwarder":
+            pattern = splunk_archive_glob(arch_type, version, suffix)
+            matches = glob.glob(os.path.join(str(directory), pattern))
+            if not matches:
+                return missing_archive_reason(arch_type, version, suffix, str(directory))
+            continue
+        if channel in ("beta", "daily"):
+            host_download = product_host_download(config, arch_type)
+            if host_download and provider != "ccm":
+                return software_mod.install_unavailable(
+                    arch_type,
+                    version,
+                    suffix,
+                    cause=software_mod.INSTALL_CAUSE_NONGA_NOT_CCM,
+                    channel=channel,
+                    provider=provider or "this provider",
+                )
+            if host_download and provider == "ccm":
+                if not software_mod.fetcher_is_configured() or not software_mod.fetcher_reachable():
+                    return software_mod.install_unavailable(
+                        arch_type,
+                        version,
+                        suffix,
+                        cause=software_mod.INSTALL_CAUSE_NONGA_FETCHER,
+                        channel=channel,
+                    )
+                continue
+            nonga = _nonga_archive_error(directory, spec, suffix)
+            if nonga:
+                return nonga
+            continue
+        identity = by_key.get(
+            (arch_type, suffix, "ga", version, spec.get("build") or "")
+        )
+        if identity is None:
+            if version == "latest":
+                if product_host_download(config, arch_type):
+                    return software_mod.install_unavailable(
+                        arch_type,
+                        version,
+                        suffix,
+                        cause=software_mod.INSTALL_CAUSE_LATEST_NO_CATALOG,
+                    )
+                return software_mod.install_unavailable(
+                    arch_type,
+                    version,
+                    suffix,
+                    cause=software_mod.INSTALL_CAUSE_LATEST_UPLOAD_MISSING,
+                    software_dir=directory,
+                )
+            return (
+                "No GA identity for %s version %s architecture %s in %s. %s"
+                % (arch_type, version, suffix, directory, software_mod.REGISTER_HINT)
+            )
         if version == "latest":
-            resolved = newest_archive_version(matches)
-            if resolved:
-                latest_resolved.append((arch_type, resolved))
+            latest_resolved.append((arch_type, identity["version"]))
+        expected = software_mod.package_filename(
+            arch_type, identity["version"], identity["build"], suffix
+        )
+        local_file = (directory / expected).is_file()
+        host_download = product_host_download(config, arch_type)
+        if host_download:
+            if suffix == "arm64" or not local_file:
+                error = software_mod.validate_ga_head(
+                    arch_type,
+                    identity["version"],
+                    identity["build"],
+                    suffix,
+                )
+                if error:
+                    return error
+            continue
+        if not local_file:
+            return software_mod.install_unavailable(
+                arch_type,
+                version,
+                suffix,
+                cause=software_mod.INSTALL_CAUSE_PIN_UPLOAD_MISSING,
+                software_dir=directory,
+                filename=expected,
+            )
     unique_latest = {resolved for _, resolved in latest_resolved}
     if len(latest_resolved) > 1 and len(unique_latest) > 1:
         parts = ", ".join("%s %s" % (arch_type, resolved) for arch_type, resolved in latest_resolved)
@@ -326,6 +527,7 @@ def guest_mismatch_archive_reason(
     software_dir: Path,
     config: Dict[str, Any],
     rows: Sequence[dict],
+    provider: Optional[str] = None,
 ) -> Optional[str]:
     """Missing-archive note for the live guest suffix after an architecture mismatch."""
     notes: List[str] = []
@@ -337,7 +539,12 @@ def guest_mismatch_archive_reason(
         if not suffix or suffix in seen:
             continue
         seen.add(suffix)
-        error = software_archive_error(software_dir, config, architecture_override=suffix)
+        error = software_archive_error(
+            software_dir,
+            config,
+            architecture_override=suffix,
+            provider=provider,
+        )
         if error:
             notes.append(error)
     return "\n".join(notes) if notes else None
@@ -412,7 +619,11 @@ def check_controller_data(
                 apps_dir=str(apps_dir),
             )
 
-    archive_error = software_archive_error(software_dir, cfg)
+    from spa import software as software_mod
+    from spa.providers import provider_from_config
+
+    provider = provider_from_config(cfg)
+    archive_error = software_archive_error(software_dir, cfg, provider=provider)
     if archive_error:
         return ControllerDataState(
             ok=False,
@@ -421,6 +632,14 @@ def check_controller_data(
             baseconfig_dir=str(baseconfig_dir),
             apps_dir=str(apps_dir),
         )
+    try:
+        notes = tuple(
+            software_mod.install_plan_notes(
+                software_mod.install_identities(software_dir, cfg, provider=provider)
+            )
+        )
+    except software_mod.SoftwareError:
+        notes = ()
 
     local_apps = _local_apps(cfg)
     if not local_apps:
@@ -429,6 +648,7 @@ def check_controller_data(
             software_dir=str(software_dir),
             baseconfig_dir=str(baseconfig_dir),
             apps_dir=str(apps_dir),
+            notes=notes,
         )
 
     if not apps_dir.is_dir():
@@ -472,6 +692,7 @@ def check_controller_data(
         baseconfig_dir=str(baseconfig_dir),
         apps_dir=str(apps_dir),
         apps_checked=True,
+        notes=notes,
     )
 
 

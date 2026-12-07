@@ -387,6 +387,8 @@ except ConfigValidationError as e:
             "message": controller_data_message(controller, playbook_dirs),
         }
     )
+    if controller.notes:
+        data["notes"] = list(controller.notes)
 
     _note(
         on_progress,

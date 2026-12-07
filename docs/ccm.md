@@ -37,6 +37,7 @@ spa deploy --yes
 ```
 
 `spa validate` rejects a missing `CCM_TOKEN`, `ttl_days` outside 1–30, host count over 50, a derived CCM deployment name that is not 5–100 letters/numbers/hyphens/underscores (set `ccm.name` when the env directory basename does not match), a missing local private key file, mixed `external:` hosts (CCM envs cannot mix external hosts in v1), and (when `CCM_TOKEN` is set) an unknown `key_name` or an account that would exceed 100 non-terminated instances. The cap counts this env's hosts once (it leaves the recorded `ccm/state.json` deployment out of the live total). `spa deploy` refuses the same mix and does not create a deployment. Provision creates one CCM EC2 deployment and writes `$SPA_ENV_DIR/ccm/state.json` as soon as CCM returns a deployment id (never the PAT), then polls until ready and writes inventory. `spa deploy` again while that id is live or pending is refused before confirmation (`already provisioned: ID`); run `spa destroy --yes` to replace the lab. The TTL warning uses controller-local time (same spelling as `spa hosts list --status`) and prints after a successful provision, including with `--yes`. An expired id uses the TTL hint: `spa destroy --yes` then `spa deploy --yes`. CCM terminates the **whole deployment** when TTL expires.
+Upgrade playbooks use the same prerelease host-download path as deploy; for `daily` or `beta`, follow the [pinning note in upgrade.md](upgrade.md#this-example-upgrades-80-to-later-versions-with-rolling-upgrades) before the first ordered `spa run upgrade_*`.
 
 ## Operate the environment
 

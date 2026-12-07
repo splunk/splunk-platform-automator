@@ -1,4 +1,57 @@
 ---
+- name: Download the prerelease archive onto the guest
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.get_url:
+    url: "{{ (spa_software_prerelease_urls | default({}))[splunk_install_app] }}"
+    dest: "/tmp/splunk.tar.gz"
+    timeout: 3600
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    force: true
+  no_log: true
+  when: ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length > 0
+
+- name: Extract prerelease archive downloaded onto the guest
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.unarchive:
+    src: "/tmp/splunk.tar.gz"
+    dest: "{{ splunk_home }}/"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    remote_src: true
+    extra_opts:
+      - "--dereference"
+      - "--strip-components=1"
+  when: ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length > 0
+
+- name: Remove guest prerelease install archive
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.file:
+    path: "/tmp/splunk.tar.gz"
+    state: absent
+  when: ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length > 0
+
+- name: Upload and unarchive prerelease archive into splunk_home
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.unarchive:
+    src: "{{ splunk_archive.0 }}"
+    dest: "{{ splunk_home }}/"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    extra_opts:
+      - "--dereference"
+      - "--strip-components=1"
+  when: splunk_prerelease_install | default(false) and
+    ((spa_software_prerelease_urls | default({}))[splunk_install_app] | default('')) | length == 0
+
 - name: Upload and unarchive splunk archive from ansible host
   tags:
     - splunk
@@ -10,17 +63,19 @@
     group: "{{ splunk_group }}"
     extra_opts:
       - "--dereference"
-  when: splunk_download is not defined or
+  when: not (splunk_prerelease_install | default(false)) and
+    (splunk_download is not defined or
     (splunk_install_app == "splunk" and not splunk_download.splunk|default(false)) or
-    (splunk_install_app == "splunkforwarder" and not splunk_download.splunkforwarder|default(false))
+    (splunk_install_app == "splunkforwarder" and not splunk_download.splunkforwarder|default(false)))
 
 - name: Define splunk archive download url
   tags:
     - splunk
     - splunk_software
   ansible.builtin.set_fact:
-    splunk_url: 'https://d7wz6hmoaavd0.cloudfront.net/products/{%- if splunk_install_app == "splunk" -%}splunk{%- else -%}universalforwarder{%- endif -%}/releases/{{splunk_target_version}}/linux/{{splunk_archive.0|basename}}'
-  when: splunk_download is defined and
+    splunk_url: '{{ splunk_download_base_url }}/products/{%- if splunk_install_app == "splunk" -%}splunk{%- else -%}universalforwarder{%- endif -%}/releases/{{splunk_target_version}}/linux/{{splunk_archive.0|basename}}'
+  when: not (splunk_prerelease_install | default(false)) and
+    splunk_download is defined and
     (splunk_install_app == "splunk" and splunk_download.splunk|default(false) or
     splunk_install_app == "splunkforwarder" and splunk_download.splunkforwarder|default(false))
 
@@ -31,11 +86,12 @@
   get_url:
     url: "{{ splunk_url }}"
     dest: "/tmp/splunk.tar.gz"
-    timeout: 60
+    timeout: 3600
     owner: "{{ splunk_user }}"
     group: "{{ splunk_group }}"
     force: true
-  when: splunk_download is defined and
+  when: not (splunk_prerelease_install | default(false)) and
+    splunk_download is defined and
     (splunk_install_app == "splunk" and splunk_download.splunk|default(false) or
     splunk_install_app == "splunkforwarder" and splunk_download.splunkforwarder|default(false))
 
@@ -51,7 +107,8 @@
     remote_src: true
     extra_opts:
       - "--dereference"
-  when: splunk_download is defined and
+  when: not (splunk_prerelease_install | default(false)) and
+    splunk_download is defined and
     (splunk_install_app == "splunk" and splunk_download.splunk|default(false) or
     splunk_install_app == "splunkforwarder" and splunk_download.splunkforwarder|default(false))
 
@@ -73,6 +130,7 @@
   ansible.builtin.file:
     path: "/tmp/splunk.tar.gz"
     state: absent
-  when: splunk_download is defined and
+  when: not (splunk_prerelease_install | default(false)) and
+    splunk_download is defined and
     (splunk_install_app == "splunk" and splunk_download.splunk|default(false) or
     splunk_install_app == "splunkforwarder" and splunk_download.splunkforwarder|default(false))

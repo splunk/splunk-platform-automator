@@ -9,13 +9,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from spa.api import CommandResult
 from spa.executil import SPA_VENV_MODULES, resolve_venv_dir, venv_has_requirements
 from spa.install_kind import installer_wrapper_targets
 from spa.paths import resolve_spa_paths
-from spa.preflight import ENTERPRISE_DOWNLOAD, FORWARDER_DOWNLOAD, _has_baseconfig_apps
+from spa.preflight import _has_baseconfig_apps
 
 
 VAGRANT_REQUIRED_PLUGINS = ("vagrant-vbguest",)
@@ -252,26 +252,66 @@ def _config_cup_connect(text: str) -> bool:
     return False
 
 
-def _has_enterprise_and_forwarder_tarballs(software: Path) -> bool:
+def _has_prefix_tarball(software: Path, prefix: str) -> bool:
     if not software.is_dir():
         return False
-    enterprise = False
-    forwarder = False
     try:
         entries = list(software.iterdir())
     except OSError:
         return False
     for entry in entries:
-        if not entry.is_file():
+        if not entry.is_file() or not entry.name.endswith(".tgz"):
             continue
-        name = entry.name
-        if name.startswith("splunkforwarder-") and name.endswith(".tgz"):
-            forwarder = True
-        elif name.startswith("splunk-") and name.endswith(".tgz"):
-            enterprise = True
-        if enterprise and forwarder:
+        if prefix == "splunk-":
+            if entry.name.startswith("splunk-") and not entry.name.startswith(
+                "splunkforwarder-"
+            ):
+                return True
+        elif entry.name.startswith(prefix):
             return True
     return False
+
+
+def _has_enterprise_and_forwarder_tarballs(software: Path) -> bool:
+    return _has_prefix_tarball(software, "splunk-") and _has_prefix_tarball(
+        software, "splunkforwarder-"
+    )
+
+
+def _binaries_ok_for_config(software: Path, config: Optional[Dict[str, Any]]) -> bool:
+    """True when each required Linux product has a tarball or GA host-download identity."""
+    if _has_enterprise_and_forwarder_tarballs(software):
+        return True
+    if not config:
+        return False
+    from spa import software as software_mod
+    from spa.preflight import product_host_download, required_installer_specs
+
+    specs = required_installer_specs(config)
+    if not specs:
+        return False
+    for spec in specs:
+        arch_type = spec["arch_type"]
+        if arch_type == "windowsforwarder":
+            continue
+        prefix = "splunkforwarder-" if arch_type == "splunkforwarder" else "splunk-"
+        if _has_prefix_tarball(software, prefix):
+            continue
+        identity = None
+        try:
+            identity = software_mod.resolve_ga(
+                software,
+                product=arch_type,
+                version=spec["version"],
+                architecture=spec["architecture"],
+                splunk_build=spec.get("build"),
+            )
+        except software_mod.SoftwareError:
+            identity = None
+        if product_host_download(config, arch_type) and identity:
+            continue
+        return False
+    return True
 
 
 def _has_top_level_license(software: Path) -> bool:
@@ -285,14 +325,66 @@ def _has_top_level_license(software: Path) -> bool:
     return any(entry.is_file() and entry.suffix.lower() == ".lic" for entry in entries)
 
 
-def _record_software_inventory(rec, software: Path, baseconfig: Path) -> None:
+def _software_binaries_fix(software: Path, config: Optional[Dict[str, Any]]) -> str:
+    """Name register when identity is missing; download when the upload tarball is missing."""
+    from spa import software as software_mod
+    from spa.preflight import product_host_download, required_installer_specs
+
+    path = str(software)
+    missing_identity = False
+    missing_upload = False
+    if config:
+        for spec in required_installer_specs(config):
+            arch_type = spec["arch_type"]
+            if arch_type == "windowsforwarder":
+                continue
+            identity = None
+            try:
+                identity = software_mod.resolve_ga(
+                    software,
+                    product=arch_type,
+                    version=spec["version"],
+                    architecture=spec["architecture"],
+                    splunk_build=spec.get("build"),
+                )
+            except software_mod.SoftwareError:
+                identity = None
+            if identity is None:
+                missing_identity = True
+                continue
+            filename = software_mod.package_filename(
+                arch_type,
+                identity["version"],
+                identity["build"],
+                identity["architecture"],
+            )
+            if not (software / filename).is_file() and not product_host_download(
+                config, arch_type
+            ):
+                missing_upload = True
+    hint = (
+        software_mod.REGISTER_HINT
+        if missing_identity or not missing_upload
+        else software_mod.DOWNLOAD_HINT
+    )
+    return "%s; put tarballs in %s when not using host download, not SPA_HOME" % (
+        hint,
+        path,
+    )
+
+
+def _record_software_inventory(
+    rec, software: Path, baseconfig: Path, config: Optional[Dict[str, Any]] = None
+) -> None:
     path = str(software)
     exists = software.is_dir()
-    if exists and _has_enterprise_and_forwarder_tarballs(software):
+    if exists and _binaries_ok_for_config(software, config):
         rec(
             "ok",
             "software_binaries",
-            "Enterprise and universal-forwarder tarballs in %s" % path,
+            "Enterprise and universal-forwarder tarballs in %s" % path
+            if _has_enterprise_and_forwarder_tarballs(software)
+            else "GA host-download identity resolved for Software in %s" % path,
         )
     else:
         rec(
@@ -301,10 +393,7 @@ def _record_software_inventory(rec, software: Path, baseconfig: Path) -> None:
             "no Splunk Enterprise and universal-forwarder tarballs in %s" % path,
             _MISSING_SOFTWARE_DIR_FIX
             if not exists
-            else (
-                "Download Enterprise from %s and UF from %s; put tarballs in %s, not SPA_HOME"
-                % (ENTERPRISE_DOWNLOAD, FORWARDER_DOWNLOAD, path)
-            ),
+            else _software_binaries_fix(software, config),
         )
 
     bc_path = str(baseconfig)
@@ -629,7 +718,22 @@ def collect_checks(
         baseconfig = resolved.baseconfig_dir
     except Exception:
         pass
-    _record_software_inventory(rec, software, baseconfig)
+    config_mapping = None
+    if cfg is not None:
+        try:
+            from spa.preflight import load_config_mapping
+
+            config_mapping = load_config_mapping(cfg)
+        except Exception:
+            config_mapping = None
+    _record_software_inventory(rec, software, baseconfig, config=config_mapping)
+    from spa.software import FETCHER_URL_ENV, fetcher_is_configured
+
+    rec(
+        "ok",
+        "spa_fetcher_url",
+        "%s: %s" % (FETCHER_URL_ENV, "set" if fetcher_is_configured() else "not set"),
+    )
 
     if require_vbox:
         has_vagrant = bool(shutil.which("vagrant"))
