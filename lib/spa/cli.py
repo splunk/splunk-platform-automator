@@ -309,6 +309,8 @@ def _schema_help(head: Sequence[str]) -> Optional[int]:
     from spa.agent import COMMAND_SCHEMA
     from spa.cup import live_command_schema
 
+    catalog_rows = COMMAND_SCHEMA["commands"]
+    live_rows = live_command_schema(catalog_rows)
     if not tokens:
         emit(
             True,
@@ -319,18 +321,17 @@ def _schema_help(head: Sequence[str]) -> Optional[int]:
                         "summary": row.get("summary") or "",
                         "help": "spa %s --help" % row["name"],
                     }
-                    for row in live_command_schema(COMMAND_SCHEMA["commands"])
+                    for row in live_rows
                 ]
             },
             as_agent=True,
         )
         return 0
-    by_name = {
-        row["name"]: row
-        for row in live_command_schema(COMMAND_SCHEMA["commands"])
-    }
+    by_name = {row["name"]: row for row in live_rows}
+    catalog = {row["name"]: row for row in catalog_rows}
     for length in range(len(tokens), 0, -1):
-        entry = by_name.get(" ".join(tokens[:length]))
+        name = " ".join(tokens[:length])
+        entry = by_name.get(name) or catalog.get(name)
         if entry is None:
             continue
         emit(True, data=dict(entry), as_agent=True)

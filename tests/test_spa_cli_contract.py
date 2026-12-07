@@ -1625,9 +1625,11 @@ def test_licenses_list_is_the_catalog():
     assert add_payload["data"]["name"] == "licenses add"
 
 
-def test_cup_family_is_the_catalog():
+def test_cup_family_is_the_catalog(monkeypatch):
     """spa cup is a catalog parent. Schema always lists it; live help may hide it."""
     from spa.agent import COMMAND_SCHEMA
+
+    monkeypatch.setattr("spa.cup.cup_is_installed", lambda: False)
 
     needs_action = (
         "spa cup needs an action.\n"
