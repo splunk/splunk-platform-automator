@@ -51,6 +51,46 @@ def test_no_roles_host_is_in_all_not_splunk_software_uf_is_in_both():
     assert "uf1" in plugin.inventory.groups["splunk_software"]
 
 
+def test_relative_auth_dir_is_published_as_env_auth(tmp_path):
+    env = tmp_path / "env"
+    home = tmp_path / "home"
+    env.mkdir()
+    home.mkdir()
+    inventory = _inventory_module()
+    plugin = inventory.__new__(inventory)
+    plugin.spa_paths = SimpleNamespace(spa_home=home, spa_env_dir=env)
+    plugin.groups = {
+        "all": {
+            "splunk_auth_dir": "../auth",
+            "splunk_secret_share": {"splunk": True, "splunkforwarder": False},
+        }
+    }
+    resolved = plugin._ensure_splunk_auth_dir(str(env))
+    assert resolved == str(env / "auth")
+    assert plugin.groups["all"]["splunk_auth_dir"] == resolved
+    assert (env / "auth").is_dir()
+    assert not (home / "auth").exists()
+
+
+def test_absolute_auth_dir_is_left_unchanged(tmp_path):
+    env = tmp_path / "env"
+    custom = tmp_path / "custom-auth"
+    env.mkdir()
+    custom.mkdir()
+    inventory = _inventory_module()
+    plugin = inventory.__new__(inventory)
+    plugin.spa_paths = SimpleNamespace(spa_home=tmp_path / "home", spa_env_dir=env)
+    plugin.groups = {
+        "all": {
+            "splunk_auth_dir": str(custom),
+            "splunk_secret_share": {"splunk": True, "splunkforwarder": False},
+        }
+    }
+    resolved = plugin._ensure_splunk_auth_dir(str(env))
+    assert resolved == str(custom)
+    assert plugin.groups["all"]["splunk_auth_dir"] == str(custom)
+
+
 def test_populate_defaults_skips_a_file_whose_stem_is_not_a_root_key(tmp_path):
     defaults = tmp_path / "defaults"
     defaults.mkdir()

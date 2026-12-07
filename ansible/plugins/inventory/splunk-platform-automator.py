@@ -249,6 +249,24 @@ class InventoryModule(BaseInventoryPlugin):
             return rel
         return os.path.normpath(os.path.join(base_dir, rel))
 
+    def _ensure_splunk_auth_dir(self, lab_dir):
+        '''Publish absolute env/auth. Relative ../auth is from lab/ansible, not SPA_HOME.'''
+        configured_auth_dir = self.groups['all']['splunk_auth_dir']
+        splunk_auth_dir = os.path.normpath(
+            os.path.join(lab_dir, "ansible", configured_auth_dir)
+        )
+        self.groups['all']['splunk_auth_dir'] = splunk_auth_dir
+        share = self.groups['all'].get('splunk_secret_share') or {}
+        share_splunk = share.get('splunk') == True
+        share_uf = share.get('splunkforwarder') == True
+        if share_splunk or share_uf:
+            if not os.path.isdir(splunk_auth_dir):
+                try:
+                    os.mkdir(splunk_auth_dir)
+                except Exception as e:
+                    raise AnsibleParserError('Cannot create auth directory. Error: {}'.format(e))
+        return splunk_auth_dir
+
     def _check_splunk_archive(self,arch_type,splunk_architecture,splunk_version,directory):
         '''Check if splunk version archive is available'''
         if splunk_archive_glob is None:
@@ -412,15 +430,7 @@ class InventoryModule(BaseInventoryPlugin):
             )
 
         # Create auth dir if not existing (lab/auth when ../auth; clone-equal unchanged)
-        splunk_auth_dir = os.path.normpath(
-            os.path.join(lab_dir, "ansible", self.groups['all']['splunk_auth_dir'])
-        )
-        if self.groups['all']['splunk_secret_share']['splunk'] == True or self.groups['all']['splunk_secret_share']['splunkforwarder'] == True:
-            if not os.path.isdir(splunk_auth_dir):
-                try:
-                    os.mkdir(splunk_auth_dir)
-                except Exception as e:
-                    raise AnsibleParserError('Cannot create auth directory. Error: {}'.format(e))
+        self._ensure_splunk_auth_dir(lab_dir)
 
         # Set timezone to my own one, if nothing is specified
         if 'time_zone' not in self.groups['all']:

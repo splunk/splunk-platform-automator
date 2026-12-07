@@ -17,6 +17,10 @@
 
   tasks:
 
+    - name: Set splunk_install_app from host roles
+      ansible.builtin.set_fact:
+        splunk_install_app: "{{ 'splunkforwarder' if (inventory_hostname in (groups['role_universal_forwarder'] | default([])) or inventory_hostname in (groups['role_universal_forwarder_windows'] | default([]))) else 'splunk' }}"
+
     - name: Call uninstall from role splunk_software
       ansible.builtin.include_role:
         name: splunk_software
