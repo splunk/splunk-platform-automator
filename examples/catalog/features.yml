@@ -193,9 +193,9 @@ features:
       virtualbox.root_disk_size: 50
     snippet: |
       virtualbox:
-        box: almalinux/8
-        memory: 512
-        cpus: 1
+        box: net9/ubuntu-24.04-arm64
+        memory: 1024
+        cpus: 2
         root_disk_size: 50
 
   - id: provider.ccm
