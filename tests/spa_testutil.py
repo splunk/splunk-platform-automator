@@ -79,7 +79,7 @@ LOCAL_JOB_MARKEXPRS = (
 
 
 def ensure_software_stubs(stub_dir: Path) -> None:
-    """Installer, license, and PS-marker filenames the inventory plugin requires in CI."""
+    """Installer, license, catalog, and PS-marker filenames validate and inventory need in CI."""
     stub = Path(stub_dir)
     (stub / "spa_ci_stub" / "org_s2_indexer_indexes").mkdir(parents=True, exist_ok=True)
     (stub / "spa_ci_stub" / "org_cluster_manager_base").mkdir(parents=True, exist_ok=True)
@@ -92,6 +92,16 @@ def ensure_software_stubs(stub_dir: Path) -> None:
         path = stub / name
         if not path.exists():
             path.write_text("# CI stub\n", encoding="utf-8")
+    catalog = stub / "splunk-software.yml"
+    if not catalog.exists():
+        catalog.write_text(
+            'schema_version: 1\n'
+            'updated: "2026-01-01T00:00:00+00:00"\n'
+            "versions:\n"
+            '  - version: "9.4.0"\n'
+            '    build: "000000000000"\n',
+            encoding="utf-8",
+        )
 
 
 def satisfy_env_lookups(monkeypatch, start_dir: Optional[Path] = None) -> None:
