@@ -193,7 +193,7 @@ features:
       virtualbox.root_disk_size: 50
     snippet: |
       virtualbox:
-        box: net9/ubuntu-24.04-arm64
+        box: bento/ubuntu-24.04
         memory: 1024
         cpus: 2
         root_disk_size: 50

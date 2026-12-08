@@ -3,7 +3,7 @@
 # Box, CPU, and memory defaults. OS packages and SSH users are catalog settings, not here.
 virtualbox:
   # start_ip: 192.168.60.100          # omit to keep 192.168.60.100
-  box: net9/ubuntu-24.04-arm64
+  box: bento/ubuntu-24.04
   memory: 1024
   cpus: 2
   # install_vbox_additions: false     # omit to keep false
