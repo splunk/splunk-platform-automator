@@ -4340,6 +4340,248 @@ class TestSchemaOwnedTypes:
         assert result.splunk_hosts[0].roles[0].value == "universal_forwarder_windows"
 
 
+def _aws_config(**aws):
+    return {
+        "plugin": "splunk-platform-automator",
+        "terraform": {"aws": aws},
+        "splunk_hosts": [{"name": "idx1", "roles": ["indexer"]}],
+    }
+
+
+_AWS_EXTRA_VOLUME = {
+    "device_name": "/dev/xvdb",
+    "volume_size": 100,
+    "mount": "/splunkdata/hot",
+}
+
+
+class TestTerraformAwsAdditionalVolumes:
+    """terraform.aws.additional_volumes: attach fields plus schema-only mount/filesystem."""
+
+    def test_additional_volumes_accepts_required_fields(self):
+        result = validate_config(_aws_config(additional_volumes=[_AWS_EXTRA_VOLUME]))
+        vols = result.terraform.aws.additional_volumes
+        assert len(vols) == 1
+        assert vols[0].device_name == "/dev/xvdb"
+        assert vols[0].volume_size == 100
+        assert vols[0].mount == "/splunkdata/hot"
+
+    def test_additional_volumes_omitted_filesystem_stays_none(self):
+        result = validate_config(_aws_config(additional_volumes=[_AWS_EXTRA_VOLUME]))
+        assert result.terraform.aws.additional_volumes[0].filesystem is None
+        assert result.terraform.aws.additional_volumes[0].volume_type is None
+        assert result.terraform.aws.additional_volumes[0].encrypted is None
+        assert result.terraform.aws.additional_volumes[0].delete_on_termination is None
+
+    def test_additional_volumes_accepts_optional_attach_fields(self):
+        result = validate_config(
+            _aws_config(
+                additional_volumes=[
+                    {
+                        **_AWS_EXTRA_VOLUME,
+                        "volume_type": "gp3",
+                        "encrypted": True,
+                        "delete_on_termination": False,
+                    }
+                ]
+            )
+        )
+        vol = result.terraform.aws.additional_volumes[0]
+        assert vol.volume_type == "gp3"
+        assert vol.encrypted is True
+        assert vol.delete_on_termination is False
+
+    def test_additional_volumes_per_host_override(self):
+        host_volume = {
+            "device_name": "/dev/xvdc",
+            "volume_size": 50,
+            "mount": "/splunkdata/cold",
+        }
+        config = {
+            "plugin": "splunk-platform-automator",
+            "terraform": {"aws": {"additional_volumes": [_AWS_EXTRA_VOLUME]}},
+            "splunk_hosts": [
+                {
+                    "name": "idx1",
+                    "roles": ["indexer"],
+                    "terraform": {"aws": {"additional_volumes": [host_volume]}},
+                }
+            ],
+        }
+        result = validate_config(config)
+        global_vols = result.terraform.aws.additional_volumes
+        host_vols = result.splunk_hosts[0].terraform.aws.additional_volumes
+        assert global_vols[0].mount == "/splunkdata/hot"
+        assert host_vols[0].device_name == "/dev/xvdc"
+        assert host_vols[0].volume_size == 50
+        assert host_vols[0].mount == "/splunkdata/cold"
+
+    def test_additional_volumes_item_rejects_missing_required_fields(self):
+        with pytest.raises(ConfigValidationError, match="device_name"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[{"volume_size": 100, "mount": "/splunkdata/hot"}]
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="volume_size"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[{"device_name": "/dev/xvdb", "mount": "/splunkdata/hot"}]
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[{"device_name": "/dev/xvdb", "volume_size": 100}]
+                )
+            )
+
+    def test_additional_volumes_rejects_volume_size_below_8(self):
+        with pytest.raises(ConfigValidationError, match="volume_size"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 7,
+                            "mount": "/splunkdata/hot",
+                        }
+                    ]
+                )
+            )
+
+    def test_additional_volumes_item_rejects_unknown_key(self):
+        with pytest.raises(ConfigValidationError, match="mountpoint"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 100,
+                            "mount": "/splunkdata/hot",
+                            "mountpoint": "/splunkdata/hot",
+                        }
+                    ]
+                )
+            )
+
+    def test_additional_volumes_rejects_relative_or_root_mount(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 100,
+                            "mount": "splunkdata/hot",
+                        }
+                    ]
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 100,
+                            "mount": "/",
+                        }
+                    ]
+                )
+            )
+
+    def test_additional_volumes_rejects_duplicate_mount_or_device_name(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 100,
+                            "mount": "/splunkdata/hot",
+                        },
+                        {
+                            "device_name": "/dev/xvdc",
+                            "volume_size": 50,
+                            "mount": "/splunkdata/hot",
+                        },
+                    ]
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="device_name"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 100,
+                            "mount": "/splunkdata/hot",
+                        },
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 50,
+                            "mount": "/splunkdata/cold",
+                        },
+                    ]
+                )
+            )
+
+    def test_additional_volumes_rejects_root_device_name(self):
+        with pytest.raises(ConfigValidationError, match="device_name"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/sda1",
+                            "volume_size": 100,
+                            "mount": "/splunkdata/hot",
+                        }
+                    ]
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="device_name"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvda",
+                            "volume_size": 100,
+                            "mount": "/splunkdata/hot",
+                        }
+                    ]
+                )
+            )
+
+    def test_additional_volumes_rejects_filesystem_outside_xfs_ext4(self):
+        with pytest.raises(ConfigValidationError, match="filesystem"):
+            validate_config(
+                _aws_config(
+                    additional_volumes=[
+                        {
+                            "device_name": "/dev/xvdb",
+                            "volume_size": 100,
+                            "mount": "/splunkdata/hot",
+                            "filesystem": "btrfs",
+                        }
+                    ]
+                )
+            )
+        result = validate_config(
+            _aws_config(
+                additional_volumes=[
+                    {
+                        "device_name": "/dev/xvdb",
+                        "volume_size": 100,
+                        "mount": "/splunkdata/hot",
+                        "filesystem": "ext4",
+                    }
+                ]
+            )
+        )
+        assert result.terraform.aws.additional_volumes[0].filesystem == "ext4"
+
+
 class TestTerraformAwsUnknownKeys:
     """terraform.aws holds only known keys. A misspelled key such as ami must not pass silently."""
 

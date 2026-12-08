@@ -306,6 +306,20 @@ def test_explain_list_and_integer_examples_stay_strict_json():
         ) in shown
 
 
+def test_explain_additional_volumes_mutation_command():
+    """Mutation command for the extra-volume list. Lists stay JSON tokens."""
+    data = explain_config("terraform.aws.additional_volumes")
+    shown = data.get("example") or data["command"]
+    assert shown == "spa config set terraform.aws.additional_volumes VALUE"
+    assert data["type"] == "list[object]"
+    names = {item["name"] for item in data.get("fields") or []}
+    assert {"device_name", "volume_size", "mount", "filesystem"} <= names
+    host = explain_config("splunk_hosts.terraform.aws.additional_volumes")
+    host_shown = host.get("example") or host["command"]
+    assert "spa config set" in host_shown
+    assert "additional_volumes" in host_shown
+
+
 def test_explain_does_not_borrow_another_feature_snippet():
     """CFG-CLI-007. Example comes from recommended or the selected feature, not the first catalog hit."""
     data = explain_config("terraform.aws.region")

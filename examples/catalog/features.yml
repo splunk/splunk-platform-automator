@@ -248,7 +248,9 @@ features:
     title: AWS Terraform provider
     kind: provider
     template: aws
-    when_to_use: EC2 via terraform.aws. Pick region, AMI, instance type, and related live values with spa provider aws survey, spa provider aws latest-ami, spa provider aws instance-types list, and spa provider aws validate; do not copy a hardcoded cloud catalog.
+    when_to_use: >-
+      EC2 via terraform.aws. Pick region, AMI, instance type, and related live values with spa provider aws survey, spa provider aws latest-ami, spa provider aws instance-types list, and spa provider aws validate; do not copy a hardcoded cloud catalog.
+      Set additional_volumes when the lab needs extra attached EBS volumes. Changing that list later replaces the instance.
     when_not_to_use: "Local VirtualBox."
     suggest: spa init --example TOPOLOGY --provider aws ENV
     discover:
@@ -270,6 +272,17 @@ features:
       - path: terraform.aws.tags
         note: Include SPADirName "{{ spa_env_dir | basename }}" so AWS tags name the env directory.
       - terraform.aws.subnet_id
+      - path: terraform.aws.additional_volumes
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "terraform.aws.additional_volumes[].device_name"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "terraform.aws.additional_volumes[].volume_size"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - terraform.aws.additional_volumes[].volume_type
+      - terraform.aws.additional_volumes[].encrypted
+      - terraform.aws.additional_volumes[].delete_on_termination
+      - terraform.aws.additional_volumes[].mount
+      - terraform.aws.additional_volumes[].filesystem
       - path: terraform.aws.ssh_username
         note: Login user must match the AMI (for example ec2-user, ubuntu, or admin). Pair with spa provider aws describe-ami.
       - "splunk_hosts[].terraform"
@@ -285,6 +298,17 @@ features:
         note: Lab often uses gp3. Not a closed SPA list.
       - "splunk_hosts[].terraform.aws.subnet_id"
       - "splunk_hosts[].terraform.aws.tags"
+      - path: "splunk_hosts[].terraform.aws.additional_volumes"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "splunk_hosts[].terraform.aws.additional_volumes[].device_name"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "splunk_hosts[].terraform.aws.additional_volumes[].volume_size"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - "splunk_hosts[].terraform.aws.additional_volumes[].volume_type"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].encrypted"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].delete_on_termination"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].mount"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].filesystem"
       - path: "splunk_hosts[].terraform.aws.ssh_username"
         note: Login user must match the AMI. Pair with spa provider aws describe-ami.
     recommended:

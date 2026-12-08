@@ -178,6 +178,59 @@ splunk_hosts:
         text = path.read_text(encoding="utf-8")
         assert "  additional_disks:\n  - size: 8\n  - size: 16\n" in text
 
+    def test_set_additional_volumes_stores_a_list_of_objects(self, tmp_path):
+        """CFG-PATH-001 CFG-LAYOUT-006. List of extra-volume objects; compact one-line items."""
+        path = _config(
+            tmp_path,
+            """\
+plugin: splunk-platform-automator
+splunk_defaults:
+  splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
+terraform:
+  aws:
+    region: eu-central-1
+splunk_hosts:
+  - name: sh
+    roles: [search_head]
+""",
+        )
+        result = config_set(
+            path,
+            PROJECT_ROOT,
+            "terraform.aws.additional_volumes",
+            (
+                '[{"device_name":"/dev/xvdb","volume_size":100,"mount":"/splunkdata/hot"},'
+                '{"device_name":"/dev/xvdc","volume_size":50,"mount":"/splunkdata/cold"}]'
+            ),
+        )
+        assert result["changed"] is True
+        stored = _load(path)["terraform"]["aws"]["additional_volumes"]
+        assert stored == [
+            {
+                "device_name": "/dev/xvdb",
+                "volume_size": 100,
+                "mount": "/splunkdata/hot",
+            },
+            {
+                "device_name": "/dev/xvdc",
+                "volume_size": 50,
+                "mount": "/splunkdata/cold",
+            },
+        ]
+        assert isinstance(stored, list)
+        assert isinstance(stored[0], dict)
+        text = path.read_text(encoding="utf-8")
+        assert "filesystem" not in text
+        assert (
+            "    additional_volumes:\n"
+            "    - device_name: /dev/xvdb\n"
+            "      volume_size: 100\n"
+            "      mount: /splunkdata/hot\n"
+            "    - device_name: /dev/xvdc\n"
+            "      volume_size: 50\n"
+            "      mount: /splunkdata/cold\n"
+        ) in text
+
     def test_selector_get_set_and_unset_use_stable_identity(self, tmp_path):
         """CFG-PATH-002 CFG-PATH-004 CFG-PATH-005."""
         path = _config(tmp_path)
