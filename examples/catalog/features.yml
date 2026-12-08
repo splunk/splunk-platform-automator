@@ -167,9 +167,12 @@ features:
       - path: virtualbox.root_disk_size
         note: A requested size smaller than the box is left unchanged. Later edits are not a live resize.
       - path: virtualbox.additional_disks
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. spa deploy formats and mounts them. Later edits are not a live reattach. Recreate the VM to add disks.
       - path: "virtualbox.additional_disks[].size"
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks.
+      - path: "virtualbox.additional_disks[].mount"
+        note: Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks.
+      - virtualbox.additional_disks[].filesystem
       - virtualbox.install_vbox_additions
       - virtualbox.synced_folder
       - "virtualbox.synced_folder[].source"
@@ -182,9 +185,12 @@ features:
       - path: "splunk_hosts[].virtualbox.root_disk_size"
         note: A requested size smaller than the box is left unchanged. Later edits are not a live resize.
       - path: "splunk_hosts[].virtualbox.additional_disks"
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. spa deploy formats and mounts them. Later edits are not a live reattach. Recreate the VM to add disks.
       - path: "splunk_hosts[].virtualbox.additional_disks[].size"
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks.
+      - path: "splunk_hosts[].virtualbox.additional_disks[].mount"
+        note: Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks.
+      - "splunk_hosts[].virtualbox.additional_disks[].filesystem"
       - "splunk_hosts[].virtualbox.install_vbox_additions"
       - "splunk_hosts[].virtualbox.synced_folder"
       - "splunk_hosts[].virtualbox.synced_folder[].source"
@@ -193,7 +199,7 @@ features:
       virtualbox.root_disk_size: 50
     snippet: |
       virtualbox:
-        box: net9/ubuntu-24.04-arm64
+        box: bento/ubuntu-24.04
         memory: 1024
         cpus: 2
         root_disk_size: 50
@@ -208,6 +214,8 @@ features:
       these knobs. operating_system and instance_type are live CCM catalog values,
       not AMI ids. disk_storage is the CCM root-disk catalog, not terraform.aws.root_volume_size.
       ssh_username is always splunker for every CCM OS flavor.
+      Set ebs_storage when the lab needs extra attached volumes. Set volumes to
+      format and mount them in count order; omit volumes for attach-only.
     when_not_to_use: >-
       Public aws, virtualbox, or external labs. Do not use a CCM Splunk install
       (type=splunk); SPA keeps topology and the Splunk install.
@@ -231,6 +239,10 @@ features:
       - ccm.ebs_storage
       - ccm.ebs_storage.ebs_count
       - ccm.ebs_storage.ebs_size
+      - ccm.ebs_storage.volumes
+      - path: ccm.ebs_storage.volumes[].mount
+        note: Extra volumes attach at provision from ebs_count and ebs_size. SPA does not PATCH extra disks after create. Recreate the CCM deployment to change the attached set. Missing disks fail guest format and mount.
+      - ccm.ebs_storage.volumes[].filesystem
     snippet: |
       ccm:
         instance_type: t3a.medium
@@ -248,7 +260,9 @@ features:
     title: AWS Terraform provider
     kind: provider
     template: aws
-    when_to_use: EC2 via terraform.aws. Pick region, AMI, instance type, and related live values with spa provider aws survey, spa provider aws latest-ami, spa provider aws instance-types list, and spa provider aws validate; do not copy a hardcoded cloud catalog.
+    when_to_use: >-
+      EC2 via terraform.aws. Pick region, AMI, instance type, and related live values with spa provider aws survey, spa provider aws latest-ami, spa provider aws instance-types list, and spa provider aws validate; do not copy a hardcoded cloud catalog.
+      Set additional_volumes when the lab needs extra attached EBS volumes. Changing that list later replaces the instance.
     when_not_to_use: "Local VirtualBox."
     suggest: spa init --example TOPOLOGY --provider aws ENV
     discover:
@@ -270,6 +284,17 @@ features:
       - path: terraform.aws.tags
         note: Include SPADirName "{{ spa_env_dir | basename }}" so AWS tags name the env directory.
       - terraform.aws.subnet_id
+      - path: terraform.aws.additional_volumes
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "terraform.aws.additional_volumes[].device_name"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "terraform.aws.additional_volumes[].volume_size"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - terraform.aws.additional_volumes[].volume_type
+      - terraform.aws.additional_volumes[].encrypted
+      - terraform.aws.additional_volumes[].delete_on_termination
+      - terraform.aws.additional_volumes[].mount
+      - terraform.aws.additional_volumes[].filesystem
       - path: terraform.aws.ssh_username
         note: Login user must match the AMI (for example ec2-user, ubuntu, or admin). Pair with spa provider aws describe-ami.
       - "splunk_hosts[].terraform"
@@ -285,6 +310,17 @@ features:
         note: Lab often uses gp3. Not a closed SPA list.
       - "splunk_hosts[].terraform.aws.subnet_id"
       - "splunk_hosts[].terraform.aws.tags"
+      - path: "splunk_hosts[].terraform.aws.additional_volumes"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "splunk_hosts[].terraform.aws.additional_volumes[].device_name"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - path: "splunk_hosts[].terraform.aws.additional_volumes[].volume_size"
+        note: Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default).
+      - "splunk_hosts[].terraform.aws.additional_volumes[].volume_type"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].encrypted"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].delete_on_termination"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].mount"
+      - "splunk_hosts[].terraform.aws.additional_volumes[].filesystem"
       - path: "splunk_hosts[].terraform.aws.ssh_username"
         note: Login user must match the AMI. Pair with spa provider aws describe-ami.
     recommended:

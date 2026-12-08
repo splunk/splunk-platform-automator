@@ -4,6 +4,12 @@ pytest_mark: aws
 topologies:
   - id: single_node_es
     os: rhel
+    ebs_storage:
+      ebs_count: 2
+      ebs_size: 50
+      volumes:
+        - {mount: /splunkdata/hot}
+        - {mount: /splunkdata/cold, filesystem: ext4}
   - id: cm_2idxc_3shc_ds_es_sh
     os: rhel
   - id: cm_2idxc_sh_3shc_es_ds
@@ -11,9 +17,27 @@ topologies:
   - id: required_packages_rhel
     topology: required_packages
     os: rhel
+    ebs_storage:
+      ebs_count: 2
+      ebs_size: 50
+      volumes:
+        - {mount: /splunkdata/hot}
+        - {mount: /splunkdata/cold, filesystem: ext4}
   - id: required_packages_ubuntu
     topology: required_packages
     os: ubuntu
+    ebs_storage:
+      ebs_count: 2
+      ebs_size: 50
+      volumes:
+        - {mount: /splunkdata/hot}
+        - {mount: /splunkdata/cold, filesystem: ext4}
   - id: required_packages_amazon_linux
     topology: required_packages
     os: amazon_linux
+    ebs_storage:
+      ebs_count: 2
+      ebs_size: 50
+      volumes:
+        - {mount: /splunkdata/hot}
+        - {mount: /splunkdata/cold, filesystem: ext4}

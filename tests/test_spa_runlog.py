@@ -1509,6 +1509,57 @@ def test_tf_plan_host_diffs_and_replay():
     assert "null_resource.readiness" in text
 
 
+@pytest.mark.parametrize(
+    "before_extra, after_extra",
+    [
+        ([], [{"device_name": "/dev/xvdb", "volume_size": 100}]),
+        ([{"device_name": "/dev/xvdb", "volume_size": 100}], []),
+        (
+            [{"device_name": "/dev/xvdb", "volume_size": 100}],
+            [{"device_name": "/dev/xvdb", "volume_size": 200}],
+        ),
+        (
+            [{"device_name": "/dev/xvdb", "volume_size": 100}],
+            [{"device_name": "/dev/xvdc", "volume_size": 100}],
+        ),
+    ],
+)
+def test_tf_plan_extra_volume_change_shows_instance_replace(before_extra, after_extra):
+    from spa.tfchanges import compact_tf_host_bits, format_tf_replay, summarize_tf_plan_document
+
+    root = [{"volume_size": 50, "volume_type": "gp3"}]
+    summary = summarize_tf_plan_document(
+        {
+            "resource_changes": [
+                {
+                    "address": 'aws_instance.splunk["idx1"]',
+                    "change": {
+                        "actions": ["delete", "create"],
+                        "before": {
+                            "instance_type": "t3.medium",
+                            "root_block_device": root,
+                            "ebs_block_device": before_extra,
+                        },
+                        "after": {
+                            "instance_type": "t3.medium",
+                            "root_block_device": root,
+                            "ebs_block_device": after_extra,
+                        },
+                    },
+                }
+            ]
+        }
+    )
+    host = summary["hosts"][0]
+    assert host["action"] == "replace"
+    assert "disk" in host["fields"]
+    bits = compact_tf_host_bits(summary)
+    assert "replace idx1" in bits
+    text = format_tf_replay(summary)
+    assert "replace" in text
+    assert "idx1" in text
+
+
 def test_runlog_folds_tf_changes_into_phase_line(tmp_path):
     extra = min_env_vars(tmp_path)
     paths = resolve_spa_paths(environ={**extra})

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import subprocess
@@ -69,6 +70,51 @@ def test_incremental_key_serial_second_topology_still_runs(tmp_path):
     assert "1 failed" in out, out
     assert "2 passed" in out, out
     assert "1 xfailed" in out, out
+
+
+def _class_scoped_instance_fixtures(path: Path) -> list[str]:
+    """Names of class-scoped pytest fixtures still defined as instance methods."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: list[str] = []
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        for item in node.body:
+            if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            is_class_fixture = False
+            is_classmethod = False
+            for dec in item.decorator_list:
+                if isinstance(dec, ast.Name) and dec.id == "classmethod":
+                    is_classmethod = True
+                    continue
+                call = dec if isinstance(dec, ast.Call) else None
+                if call is None:
+                    continue
+                func = call.func
+                is_fixture = (isinstance(func, ast.Name) and func.id == "fixture") or (
+                    isinstance(func, ast.Attribute) and func.attr == "fixture"
+                )
+                if not is_fixture:
+                    continue
+                for kw in call.keywords:
+                    if kw.arg == "scope" and isinstance(kw.value, ast.Constant) and kw.value.value == "class":
+                        is_class_fixture = True
+            if is_class_fixture and not is_classmethod:
+                found.append(f"{path.name}::{node.name}.{item.name}")
+    return found
+
+
+def test_class_scoped_fixtures_are_classmethods():
+    """pytest 9+ warns (pytest 10 removes) class-scoped fixtures as instance methods."""
+    tests_dir = PROJECT_ROOT / "tests"
+    bad: list[str] = []
+    for path in sorted(tests_dir.glob("test_*.py")):
+        bad.extend(_class_scoped_instance_fixtures(path))
+    assert bad == [], (
+        "Class-scoped fixtures must use @classmethod (pytest PytestRemovedIn10Warning): "
+        + ", ".join(bad)
+    )
 
 
 def _completed(argv, stdout="", stderr="", returncode=1):

@@ -32,10 +32,39 @@
     - ansible_facts['os_family']|lower != 'windows'
     - not (install_required_packages | default(true) | bool)
 
+- name: Detect extra-disk filesystems
+  ansible.builtin.set_fact:
+    spa_extra_disks_need_xfs: "{{ (spa_extra_disks | default([]) | selectattr('filesystem', 'defined') | selectattr('filesystem', 'equalto', 'ext4') | list | length) < (spa_extra_disks | default([]) | length) }}"
+    spa_extra_disks_need_ext4: "{{ (spa_extra_disks | default([]) | selectattr('filesystem', 'defined') | selectattr('filesystem', 'equalto', 'ext4') | list | length) > 0 }}"
+  when:
+    - spa_extra_disks | default([]) | length > 0
+    - ansible_facts['os_family']|lower != 'windows'
+
+- name: Union extra-disk packages when SPA installs required packages
+  ansible.builtin.set_fact:
+    packages: "{{ (packages + ['nvme-cli'] + (['xfsprogs'] if spa_extra_disks_need_xfs | default(false) | bool else []) + (['e2fsprogs'] if spa_extra_disks_need_ext4 | default(false) | bool else [])) | unique }}"
+  when:
+    - ansible_facts['os_family']|lower != 'windows'
+    - install_required_packages | default(true) | bool
+    - spa_extra_disks | default([]) | length > 0
+
 - name: Call Install packages
   ansible.builtin.include_tasks: packages.yml
   when:
     - packages|default([],true)|length > 0
+    - ansible_facts['os_family']|lower != 'windows'
+
+- name: Fail when extra-disk tools are missing and SPA does not install packages
+  ansible.builtin.include_tasks: extra_disks_packages_check.yml
+  when:
+    - spa_extra_disks | default([]) | length > 0
+    - not (install_required_packages | default(true) | bool)
+    - ansible_facts['os_family']|lower != 'windows'
+
+- name: Call Extra disks
+  ansible.builtin.include_tasks: extra_disks.yml
+  when:
+    - spa_extra_disks | default([]) | length > 0
     - ansible_facts['os_family']|lower != 'windows'
 
 - name: Call Check Ansible requirements

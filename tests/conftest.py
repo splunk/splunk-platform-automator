@@ -241,6 +241,8 @@ class WorkspaceManager:
         os.makedirs(os.path.join(self.env_dir, "inventory"))
         if self.suite_id == "aws":
             os.makedirs(os.path.join(self.env_dir, "terraform", "aws"))
+        elif self.suite_id == "virtualbox":
+            os.makedirs(os.path.join(self.env_dir, ".vagrant"))
         software_dir = _sibling_dir(self.project_root, "Software")
         baseconfig_dir = _sibling_dir(self.project_root, "Baseconfigs", "baseconfigs")
         spa_yml = {"spa_home": self.project_root}

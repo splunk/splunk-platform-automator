@@ -352,6 +352,34 @@ def test_ansible_ping_uses_the_venv_binary(tmp_path, monkeypatch):
     assert calls["cmd"][0] == "/venv/bin/ansible"
 
 
+def test_ansible_ping_reports_inventory_parse_as_problem(tmp_path, monkeypatch):
+    import subprocess
+
+    from spa import shell as shell_mod
+
+    paths, _session = _hosts_list_session(tmp_path)
+
+    def fake_tool_path(_paths, name, required=True):
+        return "/venv/bin/ansible"
+
+    def fake_run(cmd, **_kwargs):
+        return subprocess.CompletedProcess(
+            cmd,
+            1,
+            stdout="",
+            stderr=(
+                "[WARNING]: Failed to parse inventory with 'auto' plugin: "
+                "No archive found matching 'splunk-10.6.3.1-*-?inux-arm64.tgz'\n"
+            ),
+        )
+
+    monkeypatch.setattr("spa.executil.tool_path", fake_tool_path)
+    monkeypatch.setattr(shell_mod.subprocess, "run", fake_run)
+    rows, problem = shell_mod.ansible_ping(["shidx"], paths=paths)
+    assert rows == []
+    assert "No archive found matching" in problem
+
+
 def test_ansible_ping_reports_venv_repair_when_missing(tmp_path, monkeypatch, capsys):
     from spa import shell as shell_mod
     from spa.executil import ToolNotFound

@@ -120,11 +120,28 @@ class VirtualBoxSyncedFolder(BaseModel):
 
 class VirtualBoxAdditionalDisk(BaseModel):
     """Extra VirtualBox attached disk."""
+    model_config = ConfigDict(extra='forbid')
+
     size: int = Field(
         ...,
         ge=8,
         description="Size of this extra disk in GB. Minimum 8. Required.",
     )
+    mount: str = Field(
+        ...,
+        description="Absolute guest path where this disk is mounted. Not /. Required.",
+    )
+    filesystem: Optional[Literal["xfs", "ext4"]] = Field(
+        None,
+        description="Guest filesystem for this disk. Default xfs. Omit the key to keep that.",
+    )
+
+    @field_validator("mount")
+    @classmethod
+    def mount_must_be_absolute_and_not_root(cls, value: str) -> str:
+        if not value.startswith("/") or value == "/":
+            raise ValueError("mount must be an absolute path other than /")
+        return value
 
 
 class CupConfig(BaseModel):
@@ -197,6 +214,76 @@ class VirtualBoxConfig(BaseModel):
         description="Extra attached disks. Holds no value itself. Omit the key for no extra disks.",
     )
 
+    @model_validator(mode="after")
+    def additional_disks_must_be_unique(self) -> "VirtualBoxConfig":
+        disks = self.additional_disks or []
+        mounts: List[str] = []
+        for disk in disks:
+            if disk.mount in mounts:
+                raise ValueError("additional_disks mount paths must be unique")
+            mounts.append(disk.mount)
+        return self
+
+
+_AWS_ROOT_DEVICE_NAMES = frozenset({"/dev/sda1", "/dev/xvda"})
+
+
+class AwsAdditionalVolume(BaseModel):
+    """Extra AWS attached EBS volume."""
+    model_config = ConfigDict(extra='forbid')
+
+    device_name: str = Field(
+        ...,
+        description=(
+            "EC2 block-device mapping name Terraform sends so AWS can attach the volume. "
+            "Required. Use /dev/xvdb, /dev/xvdc, and later letters. Do not use the root mapping /dev/sda1 or /dev/xvda."
+        ),
+    )
+    volume_size: int = Field(
+        ...,
+        ge=8,
+        description="Size of this extra volume in GB. Minimum 8. Required.",
+    )
+    volume_type: Optional[str] = Field(
+        None,
+        description="EBS volume type for this extra volume. Default gp3. Omit the key to keep that.",
+    )
+    encrypted: Optional[bool] = Field(
+        None,
+        description="When true, encrypt this extra volume. Default true. Omit the key to keep that.",
+    )
+    delete_on_termination: Optional[bool] = Field(
+        None,
+        description=(
+            "When true, destroy this extra volume with the instance. Default true. "
+            "Omit the key to keep that."
+        ),
+    )
+    mount: str = Field(
+        ...,
+        description="Absolute guest path where this volume is mounted. Not /. Required.",
+    )
+    filesystem: Optional[Literal["xfs", "ext4"]] = Field(
+        None,
+        description="Guest filesystem for this volume. Default xfs. Omit the key to keep that.",
+    )
+
+    @field_validator("mount")
+    @classmethod
+    def mount_must_be_absolute_and_not_root(cls, value: str) -> str:
+        if not value.startswith("/") or value == "/":
+            raise ValueError("mount must be an absolute path other than /")
+        return value
+
+    @field_validator("device_name")
+    @classmethod
+    def device_name_must_not_be_root_mapping(cls, value: str) -> str:
+        if value in _AWS_ROOT_DEVICE_NAMES:
+            raise ValueError(
+                "device_name must not be a root mapping (/dev/sda1, /dev/xvda)"
+            )
+        return value
+
 
 class AwsTerraformConfig(BaseModel):
     """AWS configuration for Terraform provisioning."""
@@ -245,6 +332,24 @@ class AwsTerraformConfig(BaseModel):
         None,
         description="VPC subnet id. No default. Omit the key to use the default subnet in the region.",
     )
+    additional_volumes: Optional[List[AwsAdditionalVolume]] = Field(
+        None,
+        description="Extra attached EBS volumes Terraform attaches. Holds no value itself. Omit the key for no extra volumes.",
+    )
+
+    @model_validator(mode="after")
+    def additional_volumes_must_be_unique(self) -> "AwsTerraformConfig":
+        volumes = self.additional_volumes or []
+        mounts: List[str] = []
+        devices: List[str] = []
+        for volume in volumes:
+            if volume.mount in mounts:
+                raise ValueError("additional_volumes mount paths must be unique")
+            mounts.append(volume.mount)
+            if volume.device_name in devices:
+                raise ValueError("additional_volumes device_name values must be unique")
+            devices.append(volume.device_name)
+        return self
 
 
 class TerraformConfig(BaseModel):
@@ -258,6 +363,27 @@ class TerraformConfig(BaseModel):
 
 
 CCM_NAME_PATTERN = r"^[a-zA-Z0-9][\w-]*[a-zA-Z0-9]$"
+
+
+class CcmEbsVolume(BaseModel):
+    """Guest mount for one CCM extra attached volume, in ebs_count order."""
+    model_config = ConfigDict(extra='forbid')
+
+    mount: str = Field(
+        ...,
+        description="Absolute guest path where this CCM extra disk is mounted. Not /. Required.",
+    )
+    filesystem: Optional[Literal["xfs", "ext4"]] = Field(
+        None,
+        description="Guest filesystem for this CCM extra disk. Default xfs. Omit the key to keep that.",
+    )
+
+    @field_validator("mount")
+    @classmethod
+    def mount_must_be_absolute_and_not_root(cls, value: str) -> str:
+        if not value.startswith("/") or value == "/":
+            raise ValueError("mount must be an absolute path other than /")
+        return value
 
 
 class CcmEbsStorage(BaseModel):
@@ -274,6 +400,28 @@ class CcmEbsStorage(BaseModel):
         None,
         description="Size in GB of each extra volume. One of 50, 100, or 300. No default. Omit ebs_storage for no extra volumes.",
     )
+    volumes: Optional[List[CcmEbsVolume]] = Field(
+        None,
+        max_length=3,
+        description=(
+            "Guest mounts for extra attached volumes, in ebs_count order. Holds no value itself. "
+            "When set, length must equal ebs_count. Omit the key to attach extra volumes without formatting them."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def volumes_must_match_ebs_count_and_be_unique(self) -> "CcmEbsStorage":
+        volumes = self.volumes
+        if volumes is None:
+            return self
+        mounts: List[str] = []
+        for volume in volumes:
+            if volume.mount in mounts:
+                raise ValueError("volumes mount paths must be unique")
+            mounts.append(volume.mount)
+        if self.ebs_count is None or len(volumes) != self.ebs_count:
+            raise ValueError("volumes length must equal ebs_count")
+        return self
 
 
 class CcmConfig(BaseModel):
@@ -344,7 +492,7 @@ class CcmConfig(BaseModel):
     )
     ebs_storage: Optional[CcmEbsStorage] = Field(
         None,
-        description="Extra attached volumes. Holds no value itself. Omit the key for no extra volumes.",
+        description="Extra attached EBS disks. Holds no value itself. Omit the key for no extra disks.",
     )
 
 

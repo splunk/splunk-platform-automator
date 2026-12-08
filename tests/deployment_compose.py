@@ -122,4 +122,13 @@ def compose_deployment_config(
         os_resolver=os_resolver,
         instance_type=str(raw_instance_type) if raw_instance_type else None,
     )
+    if provider_id == "aws" and row.get("additional_volumes") is not None:
+        aws = composed.setdefault("terraform", {}).setdefault("aws", {})
+        aws["additional_volumes"] = copy.deepcopy(row["additional_volumes"])
+    if provider_id == "ccm" and row.get("ebs_storage") is not None:
+        ccm = composed.setdefault("ccm", {})
+        ccm["ebs_storage"] = copy.deepcopy(row["ebs_storage"])
+    if provider_id == "virtualbox" and row.get("additional_disks") is not None:
+        vbox = composed.setdefault("virtualbox", {})
+        vbox["additional_disks"] = copy.deepcopy(row["additional_disks"])
     return composed

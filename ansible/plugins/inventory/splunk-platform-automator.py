@@ -71,10 +71,10 @@ except ImportError:
     resolve_shared_data_dir = None
 
 try:
-    from spa.preflight import missing_archive_reason, splunk_archive_glob
+    from spa.preflight import missing_archive_reason, splunk_archive_paths
 except ImportError:
     missing_archive_reason = None
-    splunk_archive_glob = None
+    splunk_archive_paths = None
 
 try:
     from spa.cup import cup_env_name as resolve_cup_env_name
@@ -143,6 +143,37 @@ def _connection_address(host):
     return host.get("ip_addr")
 
 
+def resolve_spa_extra_disks(host, config=None):
+    """Host terraform.aws additional_volumes, else global AWS, else CCM volumes, else VirtualBox.
+
+    AWS host or global additional_volumes still wins. CCM publishes
+    ccm.ebs_storage.volumes in count order. VirtualBox publishes host
+    virtualbox.additional_disks, else the global list. Do not publish the
+    whole ccm or virtualbox block; per-host virtualbox stays in _HOST_VAR_SKIP.
+    """
+    host = host if isinstance(host, dict) else {}
+    config = config if isinstance(config, dict) else {}
+    host_aws = ((host.get("terraform") or {}) if isinstance(host.get("terraform"), dict) else {}).get("aws") or {}
+    if isinstance(host_aws, dict) and "additional_volumes" in host_aws:
+        volumes = host_aws.get("additional_volumes")
+        return list(volumes) if isinstance(volumes, list) else []
+    global_aws = ((config.get("terraform") or {}) if isinstance(config.get("terraform"), dict) else {}).get("aws") or {}
+    volumes = global_aws.get("additional_volumes") if isinstance(global_aws, dict) else None
+    if isinstance(volumes, list):
+        return list(volumes)
+    ebs = ((config.get("ccm") or {}) if isinstance(config.get("ccm"), dict) else {}).get("ebs_storage") or {}
+    ccm_volumes = ebs.get("volumes") if isinstance(ebs, dict) else None
+    if isinstance(ccm_volumes, list):
+        return list(ccm_volumes)
+    host_vbox = host.get("virtualbox") if isinstance(host.get("virtualbox"), dict) else {}
+    if isinstance(host_vbox, dict) and "additional_disks" in host_vbox:
+        disks = host_vbox.get("additional_disks")
+        return list(disks) if isinstance(disks, list) else []
+    global_vbox = config.get("virtualbox") if isinstance(config.get("virtualbox"), dict) else {}
+    disks = global_vbox.get("additional_disks") if isinstance(global_vbox, dict) else None
+    return list(disks) if isinstance(disks, list) else []
+
+
 def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=None, env_dir=None):
     """Publish connection and OS variables. First-class ansible_host wins."""
     all_vars = all_vars or {}
@@ -168,6 +199,7 @@ def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=Non
         env_name = resolve_cup_env_name(env_dir) if env_dir else None
         for key, value in resolve_cup_hostvars(config or {}, splunkhost, env_name).items():
             inventory.set_variable(hostname, key, value)
+    inventory.set_variable(hostname, "spa_extra_disks", resolve_spa_extra_disks(splunkhost, config))
 
 
 class InventoryModule(BaseInventoryPlugin):
@@ -269,10 +301,9 @@ class InventoryModule(BaseInventoryPlugin):
 
     def _check_splunk_archive(self,arch_type,splunk_architecture,splunk_version,directory):
         '''Check if splunk version archive is available'''
-        if splunk_archive_glob is None:
+        if splunk_archive_paths is None or missing_archive_reason is None:
             raise AnsibleParserError("Cannot import spa.preflight to check Splunk archives")
-        archive_pattern = splunk_archive_glob(arch_type, splunk_version, splunk_architecture)
-        check_arch = glob.glob(directory+"/"+archive_pattern)
+        check_arch = splunk_archive_paths(arch_type, splunk_version, splunk_architecture, directory)
         if len(check_arch) < 1:
             raise AnsibleParserError(
                 missing_archive_reason(arch_type, splunk_version, splunk_architecture, directory)

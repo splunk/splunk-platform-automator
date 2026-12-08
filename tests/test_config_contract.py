@@ -148,7 +148,7 @@ splunk_hosts:
         assert _load(path)["ccm"]["operation_hours"] == "business_hours"
 
     def test_set_additional_disks_stores_a_list_of_objects(self, tmp_path):
-        """CFG-PATH-001 CFG-LAYOUT-006. List of {size} objects; one-line items stay compact."""
+        """CFG-PATH-001 CFG-LAYOUT-006. List of {size, mount}; no blank line between items."""
         path = _config(
             tmp_path,
             """\
@@ -168,15 +168,121 @@ splunk_hosts:
             path,
             PROJECT_ROOT,
             "virtualbox.additional_disks",
-            '[{"size":8},{"size":16}]',
+            (
+                '[{"size":8,"mount":"/splunkdata/hot"},'
+                '{"size":16,"mount":"/splunkdata/cold"}]'
+            ),
         )
         assert result["changed"] is True
         stored = _load(path)["virtualbox"]["additional_disks"]
-        assert stored == [{"size": 8}, {"size": 16}]
+        assert stored == [
+            {"size": 8, "mount": "/splunkdata/hot"},
+            {"size": 16, "mount": "/splunkdata/cold"},
+        ]
         assert isinstance(stored, list)
         assert isinstance(stored[0], dict)
         text = path.read_text(encoding="utf-8")
-        assert "  additional_disks:\n  - size: 8\n  - size: 16\n" in text
+        assert "filesystem" not in text
+        assert (
+            "  additional_disks:\n"
+            "  - size: 8\n"
+            "    mount: /splunkdata/hot\n"
+            "  - size: 16\n"
+            "    mount: /splunkdata/cold\n"
+        ) in text
+
+    def test_set_additional_volumes_stores_a_list_of_objects(self, tmp_path):
+        """CFG-PATH-001 CFG-LAYOUT-006. List of extra-volume objects; compact one-line items."""
+        path = _config(
+            tmp_path,
+            """\
+plugin: splunk-platform-automator
+splunk_defaults:
+  splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
+terraform:
+  aws:
+    region: eu-central-1
+splunk_hosts:
+  - name: sh
+    roles: [search_head]
+""",
+        )
+        result = config_set(
+            path,
+            PROJECT_ROOT,
+            "terraform.aws.additional_volumes",
+            (
+                '[{"device_name":"/dev/xvdb","volume_size":100,"mount":"/splunkdata/hot"},'
+                '{"device_name":"/dev/xvdc","volume_size":50,"mount":"/splunkdata/cold"}]'
+            ),
+        )
+        assert result["changed"] is True
+        stored = _load(path)["terraform"]["aws"]["additional_volumes"]
+        assert stored == [
+            {
+                "device_name": "/dev/xvdb",
+                "volume_size": 100,
+                "mount": "/splunkdata/hot",
+            },
+            {
+                "device_name": "/dev/xvdc",
+                "volume_size": 50,
+                "mount": "/splunkdata/cold",
+            },
+        ]
+        assert isinstance(stored, list)
+        assert isinstance(stored[0], dict)
+        text = path.read_text(encoding="utf-8")
+        assert "filesystem" not in text
+        assert (
+            "    additional_volumes:\n"
+            "    - device_name: /dev/xvdb\n"
+            "      volume_size: 100\n"
+            "      mount: /splunkdata/hot\n"
+            "    - device_name: /dev/xvdc\n"
+            "      volume_size: 50\n"
+            "      mount: /splunkdata/cold\n"
+        ) in text
+
+    def test_set_ccm_volumes_stores_a_list_of_objects(self, tmp_path):
+        """CFG-PATH-001. CCM volumes list; omitted filesystem stays omitted."""
+        path = _config(
+            tmp_path,
+            """\
+plugin: splunk-platform-automator
+splunk_defaults:
+  splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
+ccm:
+  instance_type: t3a.medium
+  disk_storage: 100
+  operating_system: rhel_9
+  ebs_storage:
+    ebs_count: 2
+    ebs_size: 50
+splunk_hosts:
+  - name: sh
+    roles: [search_head]
+""",
+        )
+        result = config_set(
+            path,
+            PROJECT_ROOT,
+            "ccm.ebs_storage.volumes",
+            (
+                '[{"mount":"/splunkdata/hot"},'
+                '{"mount":"/splunkdata/cold","filesystem":"ext4"}]'
+            ),
+        )
+        assert result["changed"] is True
+        stored = _load(path)["ccm"]["ebs_storage"]["volumes"]
+        assert stored == [
+            {"mount": "/splunkdata/hot"},
+            {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+        ]
+        assert isinstance(stored, list)
+        assert isinstance(stored[0], dict)
+        text = path.read_text(encoding="utf-8")
+        assert text.count("filesystem") == 1
 
     def test_selector_get_set_and_unset_use_stable_identity(self, tmp_path):
         """CFG-PATH-002 CFG-PATH-004 CFG-PATH-005."""

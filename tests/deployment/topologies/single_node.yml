@@ -1,7 +1,7 @@
 ---
 # Provider-free live topology. SVA: S1. Combined search head + indexer.
-# Not in suites/aws.yml (S1 live coverage is single_node_itsi / single_node_es).
-# Kept for later opt-in (VirtualBox or an AWS smoke). Compose with
+# AWS suite smoke: extra EBS at /splunkdata/hot (xfs) and /splunkdata/cold (ext4)
+# used as splunk_indexer_volumes hot/cold. Compose with
 # tests/deployment/providers and a suite OS.
 
 os:
@@ -22,6 +22,16 @@ splunk_defaults:
       enable: true
     outputs:
       enable: true
+  splunk_indexer_volumes:
+    hot:
+      path: /splunkdata/hot
+      maxVolumeDataSizeMB: 4096
+    cold:
+      path: /splunkdata/cold
+  splunk_volume_defaults:
+    VolumeDataSize_Free_MB: 1024
+    homePath: hot
+    coldPath: cold
 
 splunk_hosts:
   - name: shidx

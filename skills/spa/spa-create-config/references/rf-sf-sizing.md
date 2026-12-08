@@ -147,7 +147,7 @@ Clustered ([cluster system requirements](https://help.splunk.com/en/splunk-enter
 - Total cluster storage scales with RF/SF but **not linearly** at full RF: non-searchable replicas are smaller than searchable copies.
 - Rule of thumb when RF=3 and SF=2: need **more than 2×, less than 3×** standalone storage **cluster-wide**; per-peer distribution is uneven (local ingest + replicas from peers).
 
-Use `splunk_defaults.splunk_volume_defaults` / per-host `terraform.aws.root_volume_size` — skill suggests **50 GB lab**, larger when user states retention × ingest. VirtualBox: lab **50 GB** `virtualbox.root_disk_size`; extra `virtualbox.additional_disks` are attach-only; a request smaller than the box is left unchanged.
+Use `splunk_defaults.splunk_volume_defaults` / per-host `terraform.aws.root_volume_size` — skill suggests **50 GB lab**, larger when user states retention × ingest. VirtualBox: lab **50 GB** `virtualbox.root_disk_size`; extra `virtualbox.additional_disks` attach at VM creation and `spa deploy` formats and mounts them at `mount`; a request smaller than the box is left unchanged.
 
 ## Skill workflow — when to calculate vs copy
 

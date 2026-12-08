@@ -719,7 +719,10 @@ def _add_commands(canonical: str, feature: Optional[Dict[str, Any]]) -> Tuple[Op
     usable = [name for name in identities if name != "list"]
     if not usable:
         command = feature_command(feature) if feature else None
-        return (command or {}).get("command"), None
+        if command and command.get("command"):
+            return command["command"], None
+        shown = user_path(canonical[:-2] if canonical.endswith("[]") else canonical)
+        return "spa config set %s VALUE" % _quote(shown), None
     field = "iter.prefix" if usable[0] == "iter" else usable[0]
     template = "spa config add %s JSON_OBJECT" % _quote("%s[%s=NAME]" % (".".join(names), field))
     example = template

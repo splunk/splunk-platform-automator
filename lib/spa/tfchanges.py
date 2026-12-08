@@ -151,11 +151,11 @@ def _extra_volume_sizes(obj: Dict[str, Any]) -> List[Any]:
     block = obj.get("ebs_block_device")
     if not isinstance(block, list):
         return []
-    sizes = []
+    items = []
     for item in block:
         if isinstance(item, dict):
-            sizes.append(item.get("volume_size"))
-    return sizes
+            items.append((item.get("device_name"), item.get("volume_size")))
+    return items
 
 
 def _create_hint(row: Dict[str, Any]) -> str:

@@ -8,6 +8,7 @@ Global `terraform.aws` block applies to all hosts unless overridden per host in 
 |---------|---------|-------|
 | `instance_type` | `t3.medium` | Config tests; not capacity proof |
 | `root_volume_size` | 50 | GB, `gp3` |
+| `additional_volumes` | omit | Extra EBS volumes. Each item needs `device_name`, `volume_size` (minimum 8), and `mount`. Omit `filesystem` to keep xfs. Changing the list replaces the instance. |
 | `region` | User/org choice | Discover via `spa provider aws` |
 | `security_group_names` | `Splunk_Basic` | If present in account |
 | `key_name` | User key in region | Must exist |
@@ -41,6 +42,10 @@ terraform:
     instance_type: "t3.medium"
     root_volume_size: 50
     root_volume_type: "gp3"
+    # additional_volumes:            # omit for no extra volumes
+    #   - device_name: /dev/xvdb
+    #     volume_size: 100
+    #     mount: /splunkdata/hot
     tags:
       Env: "Splunk Lab"
       SPADirName: "{{ spa_env_dir | basename }}"

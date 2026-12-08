@@ -66,6 +66,8 @@ spa run aws_wait_hosts --help
 
 `aws_wait_hosts` adds connectivity, Python, uptime, and cloud-init checks after AWS status checks. Provision can also perform a quick SSH verification via its documented extra vars.
 
+Terraform attaches `terraform.aws.additional_volumes`; `spa deploy` formats and mounts each volume at `mount`; indexer `splunk_defaults.splunk_indexer_volumes.<volume>.path` uses that path only after it already exists on the guest.
+
 ## Operate the environment
 
 | Job | Command |

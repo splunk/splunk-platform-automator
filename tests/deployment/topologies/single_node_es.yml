@@ -29,6 +29,16 @@ splunk_defaults:
     system/local/server.conf:
       diskUsage:
         minFreeSpace: 500
+  splunk_indexer_volumes:
+    hot:
+      path: /splunkdata/hot
+      maxVolumeDataSizeMB: 4096
+    cold:
+      path: /splunkdata/cold
+  splunk_volume_defaults:
+    VolumeDataSize_Free_MB: 1024
+    homePath: hot
+    coldPath: cold
 
 splunk_hosts:
   - name: shidx

@@ -164,6 +164,20 @@ def _ping_row(name, data, become):
     }
 
 
+def _ansible_stderr_problem(stderr):
+    """Inventory/controller failure from ansible stderr. Host SSH errors stay in --tree files."""
+    import re
+
+    text = re.sub(r"\x1b\[[0-9;]*m", "", stderr or "")
+    for raw in text.splitlines():
+        line = raw.strip()
+        if "Failed to parse inventory" in line or "No inventory was parsed" in line:
+            if "]: " in line:
+                line = line.split("]: ", 1)[1]
+            return line[:400]
+    return None
+
+
 def _ansible_tree(hosts, module, module_args=None, become=False, paths=None, run=None):
     """Run one ad-hoc module and return ``({name: result or None}, problem)``."""
     names = [str(host) for host in hosts or []]
@@ -189,11 +203,12 @@ def _ansible_tree(hosts, module, module_args=None, become=False, paths=None, run
         cmd.extend(["--tree", temp_dir])
         if become:
             cmd.extend(["-b", "--become-user", "root"])
+        result = None
         try:
             if run is not None:
                 run(cmd, temp_dir)
             else:
-                subprocess.run(cmd, capture_output=True, text=True, check=False)
+                result = subprocess.run(cmd, capture_output=True, text=True, check=False)
         except FileNotFoundError:
             return {}, "%s not found. Repair it: spa venv rebuild --shared --yes" % ansible_bin
         parsed = {}
@@ -207,6 +222,12 @@ def _ansible_tree(hosts, module, module_args=None, become=False, paths=None, run
                 except (json.JSONDecodeError, OSError):
                     data = None
             parsed[name] = data
+        if result is not None and not any(
+            isinstance(parsed.get(name), dict) for name in names
+        ):
+            problem = _ansible_stderr_problem(result.stderr or "")
+            if problem or result.returncode != 0:
+                return {}, problem or ("ansible exited %s" % result.returncode)
         return parsed, None
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)

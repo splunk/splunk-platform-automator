@@ -4,10 +4,12 @@
 # ==============================================================================
 # Runs suite files under tests/deployment/suites/. AWS always; CCM only when
 # CCM_TOKEN is set (so AWS-only local runs do not compose CCM configs).
+# VirtualBox only when SPA_DEPLOYMENT_VBOX=1.
 # Default: AWS and CCM overlap; each suite uses one xdist worker per topology.
 # Serial override: -n 1 (suites one after another, one topology at a time).
 # AWS-only: ./run_deployment_aws_tests.sh
 # CCM-only: ./run_deployment_ccm_tests.sh
+# VirtualBox-only: ./run_deployment_vbox_tests.sh
 #
 # Usage:
 #   ./run_deployment_tests.sh
@@ -34,6 +36,9 @@ fi
 if [[ -z "${CCM_TOKEN:-}" ]]; then
     echo -e "${YELLOW}WARNING: CCM_TOKEN is not set; skipping the ccm suite.${NC}"
 fi
+if [[ "${SPA_DEPLOYMENT_VBOX:-}" != "1" ]]; then
+    echo -e "${YELLOW}WARNING: SPA_DEPLOYMENT_VBOX is not 1; skipping the virtualbox suite.${NC}"
+fi
 
 source "$SCRIPT_DIR/run_deployment_common.sh"
 # Pass -- so pytest -k args are not inherited as pip package specs.
@@ -56,6 +61,10 @@ for suite_file in "${SUITE_FILES[@]}"; do
     suite_id="$(basename "$suite_file" .yml)"
     if [[ "$suite_id" == "ccm" && -z "${CCM_TOKEN:-}" ]]; then
         echo -e "${YELLOW}Skipping ccm suite: CCM_TOKEN is not set${NC}"
+        continue
+    fi
+    if [[ "$suite_id" == "virtualbox" && "${SPA_DEPLOYMENT_VBOX:-}" != "1" ]]; then
+        echo -e "${YELLOW}Skipping virtualbox suite: SPA_DEPLOYMENT_VBOX is not 1${NC}"
         continue
     fi
     ELIGIBLE_SUITES+=("$suite_id")

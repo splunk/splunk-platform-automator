@@ -35,6 +35,33 @@ MOCK_AMIS = {
     "debian": {"ami_id": "ami-0aa11bb22cc33dd04", "suggested_ssh_username": "admin"},
 }
 
+AWS_EXTRA_VOLUMES = [
+    {"device_name": "/dev/xvdb", "volume_size": 8, "mount": "/splunkdata/hot"},
+    {
+        "device_name": "/dev/xvdc",
+        "volume_size": 8,
+        "mount": "/splunkdata/cold",
+        "filesystem": "ext4",
+    },
+]
+CCM_EBS_STORAGE = {
+    "ebs_count": 2,
+    "ebs_size": 50,
+    "volumes": [
+        {"mount": "/splunkdata/hot"},
+        {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+    ],
+}
+INDEXER_VOLUMES = {
+    "hot": {"path": "/splunkdata/hot", "maxVolumeDataSizeMB": 4096},
+    "cold": {"path": "/splunkdata/cold"},
+}
+VOLUME_DEFAULTS = {
+    "VolumeDataSize_Free_MB": 1024,
+    "homePath": "hot",
+    "coldPath": "cold",
+}
+
 
 def _ami_resolver(os_key: str, region: str) -> dict:
     assert region == "eu-central-1"
@@ -273,6 +300,7 @@ def test_composed_aws_topologies_match_schema(tmp_path):
     for topology_id in (
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
         "required_packages",
@@ -325,7 +353,7 @@ def test_aws_single_node_itsi_compose_has_premium_app_and_java21():
     assert "java-21-openjdk" in packages
 
 
-def test_aws_suite_file_lists_five_topologies_and_os_map():
+def test_aws_suite_file_lists_six_topologies_and_os_map():
     suite = load_suite(DEPLOYMENT_ROOT, "aws")
     assert suite["provider"] == "aws"
     assert suite["pytest_mark"] == "aws"
@@ -333,6 +361,7 @@ def test_aws_suite_file_lists_five_topologies_and_os_map():
     assert ids == [
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
         "required_packages",
@@ -344,6 +373,8 @@ def test_aws_suite_file_lists_five_topologies_and_os_map():
         "uf-rhel": "rhel",
     }
     assert by_id["cm_2idxc_3shc_ds"]["os"] == "rhel"
+    assert by_id["single_node"]["os"] == "rhel"
+    assert by_id["single_node"]["additional_volumes"] == AWS_EXTRA_VOLUMES
     assert by_id["single_node_itsi"]["os"] == "rhel"
     assert by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]["os"] == "rhel"
     assert by_id["required_packages"]["os"] == "rhel"
@@ -353,9 +384,45 @@ def test_aws_suite_file_lists_five_topologies_and_os_map():
         "pkg-al": "amazon_linux",
         "pkg-debian": "debian",
     }
+    assert "extra_ufs" not in by_id["single_node"]
     assert "extra_ufs" not in by_id["single_node_itsi"]
     assert "extra_ufs" not in by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]
     assert (DEPLOYMENT_ROOT / "topologies" / "single_node.yml").is_file()
+
+
+def test_aws_required_packages_compose_includes_additional_volumes():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="aws",
+        topology_id="required_packages",
+        ami_resolver=_ami_resolver,
+    )
+    vols = ((composed.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
+    assert vols == AWS_EXTRA_VOLUMES
+    other = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="aws",
+        topology_id="single_node_itsi",
+        ami_resolver=_ami_resolver,
+    )
+    assert not ((other.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
+
+
+def test_aws_single_node_compose_includes_extra_disks_and_indexer_volumes():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="aws",
+        topology_id="single_node",
+        ami_resolver=_ami_resolver,
+    )
+    vols = ((composed.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
+    assert vols == AWS_EXTRA_VOLUMES
+    defaults = composed.get("splunk_defaults") or {}
+    assert defaults.get("splunk_indexer_volumes") == INDEXER_VOLUMES
+    assert defaults.get("splunk_volume_defaults") == VOLUME_DEFAULTS
+    hosts = composed.get("splunk_hosts") or []
+    assert len(hosts) == 1
+    assert set(hosts[0]["roles"]) == {"indexer", "search_head"}
 
 
 def test_live_topologies_are_provider_free_and_aws_provider_has_no_ami():
@@ -427,12 +494,14 @@ def test_aws_deployment_collection_parametrizes_suite_topology_ids():
     for topology_id in (
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
         "required_packages",
     ):
         assert topology_id in out
-    assert "[single_node]" not in out
+    assert "[single_node]" in out
+    assert "test_15_verify_extra_disks" in out
     assert "2site-idxc_shc_mc_ds_hf_uf" not in out
     assert "NO_CONFIGS_FOUND" not in out
 
@@ -484,6 +553,12 @@ def test_ccm_suite_file_lists_es_topologies():
         assert row["topology"] == "required_packages"
         assert "extra_ufs" not in row
         assert "instance_type" not in row
+        assert row["ebs_storage"] == CCM_EBS_STORAGE
+    assert by_id["single_node_es"]["ebs_storage"] == CCM_EBS_STORAGE
+    for topology_id in ES_TOPOLOGY_IDS:
+        if topology_id == "single_node_es":
+            continue
+        assert "ebs_storage" not in by_id[topology_id]
 
 
 def test_ccm_hook_is_registered_and_os_family_matches_survey_ids():
@@ -584,6 +659,30 @@ def test_composed_required_packages_ccm_one_host_per_os_family(tmp_path):
         staged = tmp_path / ("%s.yml" % topology_id)
         staged.write_text(yaml.safe_dump(composed, sort_keys=False), encoding="utf-8")
         validate_config_file(str(staged))
+
+
+def test_ccm_required_packages_rhel_compose_includes_ebs_storage():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="ccm",
+        topology_id="required_packages_rhel",
+        os_resolver=_os_resolver,
+    )
+    ebs = (composed.get("ccm") or {}).get("ebs_storage")
+    assert ebs == CCM_EBS_STORAGE
+
+
+def test_ccm_single_node_es_compose_includes_extra_disks_and_indexer_volumes():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="ccm",
+        topology_id="single_node_es",
+        os_resolver=_os_resolver,
+    )
+    assert (composed.get("ccm") or {}).get("ebs_storage") == CCM_EBS_STORAGE
+    defaults = composed.get("splunk_defaults") or {}
+    assert defaults.get("splunk_indexer_volumes") == INDEXER_VOLUMES
+    assert defaults.get("splunk_volume_defaults") == VOLUME_DEFAULTS
 
 
 def test_ccm_hook_never_writes_terraform_aws():
@@ -725,6 +824,7 @@ def test_ccm_deployment_collection_parametrizes_es_topology_ids():
     assert "test_12_wait_for_kvstore" in out
     assert "test_13_verify_itsi" in out
     assert "test_14_verify_es" in out
+    assert "test_15_verify_extra_disks" in out
 
 
 def test_ccm_runner_and_umbrella_skip_without_token():
@@ -737,22 +837,112 @@ def test_ccm_runner_and_umbrella_skip_without_token():
     ccm_script = (PROJECT_ROOT / "tests" / "run_deployment_ccm_tests.sh").read_text(
         encoding="utf-8"
     )
+    vbox_script = (PROJECT_ROOT / "tests" / "run_deployment_vbox_tests.sh").read_text(
+        encoding="utf-8"
+    )
     umbrella = (PROJECT_ROOT / "tests" / "run_deployment_tests.sh").read_text(
         encoding="utf-8"
     )
     assert "suite_topology_count" in helper
-    for script, name in ((aws_script, "aws"), (ccm_script, "ccm"), (umbrella, "umbrella")):
+    for script, name in (
+        (aws_script, "aws"),
+        (ccm_script, "ccm"),
+        (vbox_script, "virtualbox"),
+        (umbrella, "umbrella"),
+    ):
         assert 'source "$SCRIPT_DIR/run_deployment_common.sh"' in script, name
         assert "apply_suite_worker_defaults" in script, name
     assert "CCM_TOKEN" in ccm_script
     assert "--deployment-suite ccm" in ccm_script
+    assert "--deployment-suite virtualbox" in vbox_script
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in aws_script
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in ccm_script
+    assert 'source "$SCRIPT_DIR/run_venv.sh" --' in vbox_script
     assert umbrella.count('source "$SCRIPT_DIR/run_venv.sh"') == 1
     assert "CCM_TOKEN" in umbrella
+    assert "SPA_DEPLOYMENT_VBOX" in umbrella
     assert "skip" in umbrella.lower() or "Skipping" in umbrella
     assert "trap" in umbrella and "INT" in umbrella and "TERM" in umbrella
     assert 'wait "$' in umbrella
+
+
+def test_virtualbox_suite_file_lists_only_required_packages():
+    suite = load_suite(DEPLOYMENT_ROOT, "virtualbox")
+    assert suite["provider"] == "virtualbox"
+    assert suite["pytest_mark"] == "aws"
+    ids = [row["id"] for row in suite["topologies"]]
+    assert ids == ["required_packages"]
+    row = suite["topologies"][0]
+    assert row["os"] == "ubuntu"
+    assert "extra_ufs" not in row
+    assert "instance_type" not in row
+    assert row["additional_disks"] == [
+        {"size": 8, "mount": "/splunkdata/hot"},
+        {"size": 8, "mount": "/splunkdata/cold", "filesystem": "ext4"},
+    ]
+
+
+def test_virtualbox_required_packages_compose_includes_additional_disks():
+    from deployment_provider import controller_splunk_architecture
+
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="virtualbox",
+        topology_id="required_packages",
+    )
+    disks = ((composed.get("virtualbox") or {}).get("additional_disks"))
+    assert disks == [
+        {"size": 8, "mount": "/splunkdata/hot"},
+        {"size": 8, "mount": "/splunkdata/cold", "filesystem": "ext4"},
+    ]
+    assert composed["virtualbox"]["box"] == "bento/ubuntu-24.04"
+    assert "terraform" not in composed
+    assert "ccm" not in composed
+    defaults = (composed.get("splunk_defaults") or {})
+    assert defaults.get("splunk_architecture") == controller_splunk_architecture()
+    hosts = composed.get("splunk_hosts") or []
+    assert len(hosts) == 1
+    assert hosts[0]["name"] == "pkg"
+
+
+def test_virtualbox_provider_file_sets_bento_box_and_has_no_hosts():
+    provider = yaml.safe_load(
+        (DEPLOYMENT_ROOT / "providers" / "virtualbox.yml").read_text(encoding="utf-8")
+    )
+    assert "splunk_hosts" not in provider
+    assert provider["virtualbox"]["box"] == "bento/ubuntu-24.04"
+    assert "additional_disks" not in provider["virtualbox"]
+    shipped = yaml.safe_load(
+        (PROJECT_ROOT / "defaults" / "virtualbox.yml").read_text(encoding="utf-8")
+    )
+    assert shipped["virtualbox"]["box"] == "almalinux/8"
+
+
+def test_workspace_manager_virtualbox_uses_vagrant_state_not_aws_tags():
+    from conftest import WorkspaceManager
+
+    manager = WorkspaceManager(
+        "required_packages",
+        "master",
+        str(PROJECT_ROOT),
+        suite_id="virtualbox",
+    )
+    manager.setup()
+    try:
+        terraform_aws = os.path.join(manager.env_dir, "terraform", "aws")
+        assert not os.path.isdir(terraform_aws)
+        vagrant_dir = os.path.join(manager.env_dir, ".vagrant")
+        assert os.path.isdir(vagrant_dir)
+        assert "terraform" not in manager.config_data
+        tags = ((manager.config_data.get("terraform") or {}).get("aws") or {}).get("tags") or {}
+        assert "SplunkEnvID" not in tags
+        assert manager.config_data["virtualbox"]["box"] == "bento/ubuntu-24.04"
+        assert manager.config_data["virtualbox"]["additional_disks"][0]["mount"] == (
+            "/splunkdata/hot"
+        )
+        assert not manager.splunk_env_id.startswith("spa-test-es-")
+    finally:
+        manager.cleanup()
 
 
 

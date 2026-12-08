@@ -111,6 +111,14 @@ os:
 | --- | --- | --- | --- |
 | `terraform` | object | optional | Terraform provider settings. Holds no value itself. |
 | `terraform.aws` | object | optional | EC2 settings Terraform applies. Holds no value itself. |
+| `terraform.aws.additional_volumes` | list[object] | optional | Extra attached EBS volumes Terraform attaches. Holds no value itself. Omit the key for no extra volumes. |
+| `terraform.aws.additional_volumes[].delete_on_termination` | boolean | optional; default=True | When true, destroy this extra volume with the instance. |
+| `terraform.aws.additional_volumes[].device_name` | string | required | EC2 block-device mapping name Terraform sends so AWS can attach the volume. Required. Use /dev/xvdb, /dev/xvdc, and later letters. Do not use the root mapping /dev/sda1 or /dev/xvda. Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default). |
+| `terraform.aws.additional_volumes[].encrypted` | boolean | optional; default=True | When true, encrypt this extra volume. |
+| `terraform.aws.additional_volumes[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Guest filesystem for this volume. |
+| `terraform.aws.additional_volumes[].mount` | string | required | Absolute guest path where this volume is mounted. Not /. Required. |
+| `terraform.aws.additional_volumes[].volume_size` | integer | required; ge=8 | Size of this extra volume in GB. Minimum 8. Required. Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default). |
+| `terraform.aws.additional_volumes[].volume_type` | string | optional; default='gp3' | EBS volume type for this extra volume. |
 | `terraform.aws.ami_id` | string | optional; pattern=^ami-[0-9a-fA-F]+$ | EC2 AMI id. Default is the id shipped in defaults/aws.yml. Omit the key to keep that. spa config set writes an end-of-line comment with the image name and description when AWS can describe the id. Find a current Red Hat image with spa provider aws latest-ami --region eu-central-1 --os rhel, or list matches with spa provider aws amis list --region eu-central-1 --os rhel. ubuntu, amazon_linux, and debian use the same --os form. |
 | `terraform.aws.instance_type` | string | optional; default='t2.micro' | EC2 instance type. |
 | `terraform.aws.key_name` | string | optional; default='aws_key' | EC2 key pair name. |
@@ -124,7 +132,9 @@ os:
 | `terraform.aws.tags` | map[string, string] | optional | Map of AWS tag name to tag value. No default. Omit the key to set no tags. Include SPADirName "{{ spa_env_dir \| basename }}" so AWS tags name the env directory. |
 | `virtualbox` | object | optional | VirtualBox guest size and network for Vagrant. Holds no value itself. |
 | `virtualbox.additional_disks` | list[object] | optional; max_length=3 | Extra attached disks. Holds no value itself. Omit the key for no extra disks. |
-| `virtualbox.additional_disks[].size` | integer | required; ge=8 | Size of this extra disk in GB. Minimum 8. Required. Extra disks are optional raw devices. Later edits are not a live reattach. |
+| `virtualbox.additional_disks[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Guest filesystem for this disk. |
+| `virtualbox.additional_disks[].mount` | string | required | Absolute guest path where this disk is mounted. Not /. Required. Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks. |
+| `virtualbox.additional_disks[].size` | integer | required; ge=8 | Size of this extra disk in GB. Minimum 8. Required. Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks. |
 | `virtualbox.box` | string | optional; default='almalinux/8' | Vagrant box name. |
 | `virtualbox.cpus` | integer | optional; default=1; ge=1 | Guest virtual CPU count. Minimum 1. |
 | `virtualbox.install_vbox_additions` | boolean | optional; default=False | When true, install VirtualBox guest additions. |
@@ -138,9 +148,12 @@ os:
 | `ccm.business_description` | string | optional | Free-text description next to business_purpose. No default. Omit the key to set no description. |
 | `ccm.business_purpose` | enum | optional; default='DeveloperInstance'; allowed=DeveloperInstance\|SalesOpportunity\|SupportCase | Reason shown in the CCM GUI. |
 | `ccm.disk_storage` | enum | optional; default=50; allowed=50\|100\|200\|250\|500\|1024\|2048 | CCM instance root disk size in GB. One of 50, 100, 200, 250, 500, 1024, or 2048. |
-| `ccm.ebs_storage` | object | optional | Extra attached volumes. Holds no value itself. Omit the key for no extra volumes. |
+| `ccm.ebs_storage` | object | optional | Extra attached EBS disks. Holds no value itself. Omit the key for no extra disks. |
 | `ccm.ebs_storage.ebs_count` | integer | optional; ge=1; le=3 | Number of extra attached volumes. Minimum 1, maximum 3. No default. Omit ebs_storage for no extra volumes. |
 | `ccm.ebs_storage.ebs_size` | enum | optional; allowed=50\|100\|300 | Size in GB of each extra volume. One of 50, 100, or 300. No default. Omit ebs_storage for no extra volumes. |
+| `ccm.ebs_storage.volumes` | list[object] | optional; max_length=3 | Guest mounts for extra attached volumes, in ebs_count order. Holds no value itself. When set, length must equal ebs_count. Omit the key to attach extra volumes without formatting them. |
+| `ccm.ebs_storage.volumes[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Guest filesystem for this CCM extra disk. |
+| `ccm.ebs_storage.volumes[].mount` | string | required | Absolute guest path where this CCM extra disk is mounted. Not /. Required. Extra volumes attach at provision from ebs_count and ebs_size. SPA does not PATCH extra disks after create. Recreate the CCM deployment to change the attached set. Missing disks fail guest format and mount. |
 | `ccm.instance_type` | string | optional | CCM instance type for every host. A live CCM catalog value, not an AWS AMI id. CCM has no per-host instance type. No default. Omit the key to set none. |
 | `ccm.key_name` | string | optional | CCM SSH key name (ssh_key_name on create). No default. Omit the key to set none. |
 | `ccm.name` | string | optional; min_length=5; max_length=100; pattern=^[a-zA-Z0-9][\w-]*[a-zA-Z0-9]$ | CCM deployment name. Default is the env directory basename when it matches CCM's 5-100 character pattern. Omit the key to keep that. |
@@ -698,6 +711,14 @@ splunk_systemd: {}
 | `splunk_hosts[].splunk_version` | string | optional; pattern=^(latest\|\d+(\.\d+)*)$ | Per-host override of splunk_defaults.splunk_version. Installer version for this host only. No default. Omit the key to inherit the global version. |
 | `splunk_hosts[].terraform` | object | optional | Per-host override of `terraform`: Terraform settings for this host only. Holds no value itself. |
 | `splunk_hosts[].terraform.aws` | object | optional | Per-host override of `terraform.aws`: EC2 settings Terraform applies. Holds no value itself. |
+| `splunk_hosts[].terraform.aws.additional_volumes` | list[object] | optional | Per-host override of `terraform.aws.additional_volumes`: Extra attached EBS volumes Terraform attaches. Holds no value itself. Omit the key for no extra volumes. |
+| `splunk_hosts[].terraform.aws.additional_volumes[].delete_on_termination` | boolean | optional; default=True | Per-host override of `terraform.aws.additional_volumes[].delete_on_termination`: When true, destroy this extra volume with the instance. |
+| `splunk_hosts[].terraform.aws.additional_volumes[].device_name` | string | required | Per-host override of `terraform.aws.additional_volumes[].device_name`: EC2 block-device mapping name Terraform sends so AWS can attach the volume. Required. Use /dev/xvdb, /dev/xvdc, and later letters. Do not use the root mapping /dev/sda1 or /dev/xvda. Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default). |
+| `splunk_hosts[].terraform.aws.additional_volumes[].encrypted` | boolean | optional; default=True | Per-host override of `terraform.aws.additional_volumes[].encrypted`: When true, encrypt this extra volume. |
+| `splunk_hosts[].terraform.aws.additional_volumes[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Per-host override of `terraform.aws.additional_volumes[].filesystem`: Guest filesystem for this volume. |
+| `splunk_hosts[].terraform.aws.additional_volumes[].mount` | string | required | Per-host override of `terraform.aws.additional_volumes[].mount`: Absolute guest path where this volume is mounted. Not /. Required. |
+| `splunk_hosts[].terraform.aws.additional_volumes[].volume_size` | integer | required; ge=8 | Per-host override of `terraform.aws.additional_volumes[].volume_size`: Size of this extra volume in GB. Minimum 8. Required. Any change to this list replaces the instance. That destroys the root disk and every extra disk with delete_on_termination true (the default). |
+| `splunk_hosts[].terraform.aws.additional_volumes[].volume_type` | string | optional; default='gp3' | Per-host override of `terraform.aws.additional_volumes[].volume_type`: EBS volume type for this extra volume. |
 | `splunk_hosts[].terraform.aws.ami_id` | string | optional; pattern=^ami-[0-9a-fA-F]+$ | Per-host override of `terraform.aws.ami_id`: EC2 AMI id. Default is the id shipped in defaults/aws.yml. Omit the key to keep that. spa config set writes an end-of-line comment with the image name and description when AWS can describe the id. Find a current Red Hat image with spa provider aws latest-ami --region eu-central-1 --os rhel, or list matches with spa provider aws amis list --region eu-central-1 --os rhel. ubuntu, amazon_linux, and debian use the same --os form. |
 | `splunk_hosts[].terraform.aws.instance_type` | string | optional; default='t2.micro' | Per-host override of `terraform.aws.instance_type`: EC2 instance type. |
 | `splunk_hosts[].terraform.aws.key_name` | string | optional; default='aws_key' | Per-host override of `terraform.aws.key_name`: EC2 key pair name. |
@@ -711,7 +732,9 @@ splunk_systemd: {}
 | `splunk_hosts[].terraform.aws.tags` | map[string, string] | optional | Per-host override of `terraform.aws.tags`: Map of AWS tag name to tag value. No default. Omit the key to set no tags. |
 | `splunk_hosts[].virtualbox` | object | optional | Per-host override of `virtualbox`: VirtualBox settings for this host only. Holds no value itself. |
 | `splunk_hosts[].virtualbox.additional_disks` | list[object] | optional; max_length=3 | Per-host override of `virtualbox.additional_disks`: Extra attached disks. Holds no value itself. Omit the key for no extra disks. |
-| `splunk_hosts[].virtualbox.additional_disks[].size` | integer | required; ge=8 | Per-host override of `virtualbox.additional_disks[].size`: Size of this extra disk in GB. Minimum 8. Required. Extra disks are optional raw devices. Later edits are not a live reattach. |
+| `splunk_hosts[].virtualbox.additional_disks[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Per-host override of `virtualbox.additional_disks[].filesystem`: Guest filesystem for this disk. |
+| `splunk_hosts[].virtualbox.additional_disks[].mount` | string | required | Per-host override of `virtualbox.additional_disks[].mount`: Absolute guest path where this disk is mounted. Not /. Required. Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks. |
+| `splunk_hosts[].virtualbox.additional_disks[].size` | integer | required; ge=8 | Per-host override of `virtualbox.additional_disks[].size`: Size of this extra disk in GB. Minimum 8. Required. Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks. |
 | `splunk_hosts[].virtualbox.box` | string | optional; default='almalinux/8' | Per-host override of `virtualbox.box`: Vagrant box name. |
 | `splunk_hosts[].virtualbox.cpus` | integer | optional; default=1; ge=1 | Per-host override of `virtualbox.cpus`: Guest virtual CPU count. Minimum 1. |
 | `splunk_hosts[].virtualbox.install_vbox_additions` | boolean | optional; default=False | Per-host override of `virtualbox.install_vbox_additions`: When true, install VirtualBox guest additions. |

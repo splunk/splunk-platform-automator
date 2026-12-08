@@ -10,6 +10,7 @@ from spa.preflight import (
     local_app_source_path,
     required_splunk_archives,
     splunk_archive_glob,
+    splunk_archive_paths,
 )
 from spa_testutil import PROJECT_ROOT, seed_baseconfig_dir, seed_software_dir
 
@@ -538,6 +539,22 @@ splunk_hosts:
     roles: [universal_forwarder]
 """
     assert check_controller_data(_paths(tmp_path, config, software=software, baseconfig=software)).ok is True
+
+
+def test_inventory_archive_check_finds_prerelease_tarball(tmp_path):
+    import importlib.util
+
+    plugin_path = PROJECT_ROOT / "ansible" / "plugins" / "inventory" / "splunk-platform-automator.py"
+    spec = importlib.util.spec_from_file_location("spa_inventory_plugin_prerelease", plugin_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    plugin = module.InventoryModule.__new__(module.InventoryModule)
+    software = tmp_path / "Software"
+    folder = software / "prerelease"
+    folder.mkdir(parents=True)
+    (folder / "splunk-10.6.3.1-d3b2833da19a-linux-arm64.tgz").write_bytes(b"dummy")
+    plugin._check_splunk_archive("splunk", "arm64", "10.6.3.1", str(software))
+    assert splunk_archive_paths("splunk", "10.6.3.1", "arm64", str(software))
 
 
 def test_inventory_archive_check_uses_shared_missing_reason(tmp_path):
