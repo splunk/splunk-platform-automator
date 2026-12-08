@@ -1201,6 +1201,19 @@ def _order_app_deployment(document):
 
 _LAYOUT_KEY = re.compile(r"""^(?P<dash>-\s+)?(?P<key>"[^"]*"|'[^']*'|[^\s#'"\[{][^:#]*?):(?P<rest>\s.*)?$""")
 _LAYOUT_BLOCK_SCALAR = re.compile(r"(?:^-|:)\s*[|>][-+0-9]*\s*(?:#.*)?$")
+# Blank lines between mapping items apply to identity lists (hosts, clusters,
+# apps). Nested compact lists such as virtualbox.additional_disks stay tight
+# even when an item spans multiple fields.
+_LAYOUT_ITEM_GAP_KEYS = frozenset(
+    {
+        "splunk_hosts",
+        "splunk_idxclusters",
+        "splunk_shclusters",
+        "splunk_environments",
+        "splunk_hec",
+        "apps",
+    }
+)
 
 
 def format_config_text(text: str) -> str:
@@ -1270,10 +1283,19 @@ def format_config_text(text: str) -> str:
                     and not inside_item
                     and len(stack) <= 2
                     and not prev_compact
+                    and parent.get("key") in _LAYOUT_ITEM_GAP_KEYS
                 )
-            stack.append({"col": column, "item": True, "items": 0})
+            stack.append({"col": column, "item": True, "items": 0, "key": ""})
             if match is not None and not (match.group("rest") or "").split("#", 1)[0].strip():
-                stack.append({"col": column + len(match.group("dash")), "item": False, "items": 0})
+                nested_key = match.group("key").strip().strip("\"'")
+                stack.append(
+                    {
+                        "col": column + len(match.group("dash")),
+                        "item": False,
+                        "items": 0,
+                        "key": nested_key,
+                    }
+                )
         else:
             while stack and stack[-1]["col"] >= column:
                 stack.pop()
@@ -1282,7 +1304,8 @@ def format_config_text(text: str) -> str:
                 key_name = match.group("key").strip().strip("\"'")
                 gap = top_level_keys > 1 and key_name not in _IDENTITY_ROOTS[1:]
             if match is not None and not (match.group("rest") or "").split("#", 1)[0].strip():
-                stack.append({"col": column, "item": False, "items": 0})
+                key_name = match.group("key").strip().strip("\"'")
+                stack.append({"col": column, "item": False, "items": 0, "key": key_name})
         if gap:
             ensure_gap(column, comment_column)
         out.append(line)

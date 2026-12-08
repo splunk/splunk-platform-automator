@@ -37,11 +37,15 @@ tests/
 │   │   ├── 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps.yml
 │   │   └── required_packages.yml
 │   ├── providers/             # Cloud/lab knobs; no hosts. No committed ami_id.
-│   │   └── aws.yml
+│   │   ├── aws.yml
+│   │   ├── ccm.yml
+│   │   └── virtualbox.yml     # box bento/ubuntu-24.04 (SPA omit-default stays almalinux/8)
 │   └── suites/
-│       └── aws.yml            # which topologies, OS, extra UFs
+│       ├── aws.yml            # which topologies, OS, extra UFs
+│       ├── ccm.yml
+│       └── virtualbox.yml     # required_packages only
 ├── deployment_compose.py      # Merge provider then topology, then the suite hook
-├── deployment_provider.py     # AWS latest-ami hook and CCM survey OS hook
+├── deployment_provider.py     # AWS latest-ami, CCM survey OS, VirtualBox architecture hooks
 ├── configs/                   # Local fixtures only (not live AWS)
 │   ├── app_deployment/        # Extra-vars fixtures for app deployment tests
 │   └── app_scope/             # App scope scenario configs (no SSH)
@@ -50,9 +54,10 @@ tests/
 ├── test_deployment.py         # spa validate / deploy / verification / destroy
 ├── test_deployment_composer.py
 ├── test_verification.py       # spa run verification against an existing env (--local)
-├── run_deployment_tests.sh    # Umbrella: AWS always; CCM only if CCM_TOKEN is set
+├── run_deployment_tests.sh    # Umbrella: AWS always; CCM if CCM_TOKEN; VirtualBox if SPA_DEPLOYMENT_VBOX=1
 ├── run_deployment_aws_tests.sh
 ├── run_deployment_ccm_tests.sh
+├── run_deployment_vbox_tests.sh
 ├── run_deployment_common.sh   # Shared topology-count and -n parsing
 ├── show_deployment_failure.sh # Latest tests/.deployment_failures summary by mtime
 ├── run_verification_tests.sh
@@ -110,7 +115,13 @@ CCM suite topologies (ES live path plus guest-package UFs; 20 hosts when run tog
 | `required_packages_ubuntu` | Same topology YAML; one CCM stack per OS family; same extra EBS volumes | Ubuntu |
 | `required_packages_amazon_linux` | Same topology YAML; CCM catalog has no Debian; same extra EBS volumes | Amazon Linux |
 
-One guest family for every Enterprise host in a composed config (including HF). Only extra **UF** hosts from the AWS suite may differ. CCM rejects `extra_ufs` (use a suite `topology:` alias and one stack per OS family instead). Debian is AWS-only: the live CCM catalog has no Debian image.
+VirtualBox suite topologies (one UF; opt in with `SPA_DEPLOYMENT_VBOX=1` or `./tests/run_deployment_vbox_tests.sh`). Provider file sets `virtualbox.box: bento/ubuntu-24.04`; SPA omit-default `virtualbox.box` stays `almalinux/8`. Guest UF tarball architecture matches the controller (`arm64` on Apple Silicon):
+
+| id | Notes | Suite OS |
+|----|--------|----------|
+| `required_packages` | UF-only guest-package proof; shares `required_packages.yml`; two extra VDIs (`/splunkdata/hot` xfs, `/splunkdata/cold` ext4) | Ubuntu |
+
+One guest family for every Enterprise host in a composed config (including HF). Only extra **UF** hosts from the AWS suite may differ. CCM and VirtualBox reject `extra_ufs` (use a suite `topology:` alias and one stack per OS family instead). Debian is AWS-only: the live CCM catalog has no Debian image.
 
 ### Legacy: Standalone Verification (`test_verification.py`)
 
@@ -273,14 +284,16 @@ pytest -m aws tests/          # deployment / verification only
 
 ### Run All Deployment Tests
 
-The umbrella runs suite files under `tests/deployment/suites/`. **AWS always runs.** The **CCM suite is skipped when `CCM_TOKEN` is not set**, so existing AWS-only local runs do not compose CCM configs. Default is **parallel**: each suite uses one xdist worker per topology, and AWS + CCM overlap when `CCM_TOKEN` is set. Pass **`-n 1`** for a fully serial run (suites one after another, one topology at a time). `-n N` with N>1 still overlaps suites and forwards that worker count to each. AWS-only is `run_deployment_aws_tests.sh`. CCM-only is `run_deployment_ccm_tests.sh` (warns when `CCM_TOKEN` is not set).
+The umbrella runs suite files under `tests/deployment/suites/`. **AWS always runs.** The **CCM suite is skipped when `CCM_TOKEN` is not set**, so existing AWS-only local runs do not compose CCM configs. The **VirtualBox suite is skipped unless `SPA_DEPLOYMENT_VBOX=1`**. Default is **parallel**: each suite uses one xdist worker per topology, and AWS + CCM overlap when `CCM_TOKEN` is set. Pass **`-n 1`** for a fully serial run (suites one after another, one topology at a time). `-n N` with N>1 still overlaps suites and forwards that worker count to each. AWS-only is `run_deployment_aws_tests.sh`. CCM-only is `run_deployment_ccm_tests.sh` (warns when `CCM_TOKEN` is not set). VirtualBox-only is `run_deployment_vbox_tests.sh`.
 
-Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<timestamp>.log` (gitignored) and prefix terminal lines with `[aws]` / `[ccm]`. A suite that exits 0 deletes its log; a leftover log means that suite still failed or was not rerun.
+Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<timestamp>.log` (gitignored) and prefix terminal lines with `[aws]` / `[ccm]` / `[virtualbox]`. A suite that exits 0 deletes its log; a leftover log means that suite still failed or was not rerun.
 
 ```bash
 ./tests/run_deployment_tests.sh
 ./tests/run_deployment_aws_tests.sh
 ./tests/run_deployment_ccm_tests.sh
+./tests/run_deployment_vbox_tests.sh
+SPA_DEPLOYMENT_VBOX=1 ./tests/run_deployment_tests.sh -k required_packages
 ```
 
 ### Run Specific Topology Only
@@ -289,6 +302,7 @@ Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<tim
 ./tests/run_deployment_tests.sh -k required_packages
 ./tests/run_deployment_aws_tests.sh -k required_packages
 ./tests/run_deployment_ccm_tests.sh -k required_packages
+./tests/run_deployment_vbox_tests.sh -k required_packages
 ```
 
 ### Run serial (one topology at a time)
@@ -374,12 +388,11 @@ The AWS hook runs `spa --agent provider aws latest-ami --region REGION --os KEY`
 
 The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offline tests) and matches the suite `os` family to a catalog id (`rhel` → `rhel_9`). It writes `ccm.operating_system` and `ccm.ssh_username: splunker`. It does not write `os.packages`. `WorkspaceManager` sets `ccm.name` to `spa-test-es-<timestamp>-<hex>` (CCM name pattern, 5–100 chars) and does not create `terraform/aws` or AWS tags. CCM instance type is `c5a.4xlarge` (16 vCPU / 32 GiB) in `providers/ccm.yml`.
 
-### Adding a VirtualBox suite later
+The VirtualBox hook writes `splunk_defaults.splunk_architecture` from the controller (`arm64` on Apple Silicon). It does not search or download a Vagrant box. `WorkspaceManager` creates `$SPA_ENV_DIR/.vagrant` (Vagrant state) and does not create `terraform/aws` or AWS tags. The provider file sets `virtualbox.box: bento/ubuntu-24.04`; SPA omit-default stays `almalinux/8`. The umbrella skips `virtualbox` unless `SPA_DEPLOYMENT_VBOX=1`. Dedicated runner: `./tests/run_deployment_vbox_tests.sh`.
 
-1. Add `tests/deployment/providers/virtualbox.yml` (no hosts).
-2. Add `tests/deployment/suites/virtualbox.yml` listing a subset of topology `id`s (VirtualBox can list only `single_node`).
-3. Register a hook in `tests/deployment_provider.py` (`compose_identity`).
-4. Optionally add `run_deployment_vbox_tests.sh`. The umbrella picks up new suite files automatically; skip a suite when its credentials are unset, the same way CCM is skipped without `CCM_TOKEN`.
+### VirtualBox suite
+
+`tests/deployment/providers/virtualbox.yml` (no hosts) plus `tests/deployment/suites/virtualbox.yml` listing only `required_packages`. The hook is `VirtualBoxProviderHook` in `tests/deployment_provider.py`. Extra topologies can be added to that suite file the same way as AWS/CCM.
 
 Do not put extra UFs on the topology YAML; they belong on the suite so CCM/VBox do not inherit three forwarder AMIs. CCM rejects `extra_ufs`. Several CCM ids may share one topology YAML with `topology: STEM`.
 
@@ -394,7 +407,7 @@ Do not put extra UFs on the topology YAML; they belong on the suite so CCM/VBox 
 Each live topology gets:
 - **Isolated `SPA_ENV_DIR`** in a temp directory (inventory + provider state + `splunk_config.yml`)
 - **This checkout as `SPA_HOME`** (no per-test framework clone or venv)
-- **AWS:** `terraform/aws` plus unique SplunkEnvID tags. **CCM:** `ccm.name` prefixed `spa-test-es-` (no Terraform dir)
+- **AWS:** `terraform/aws` plus unique SplunkEnvID tags. **CCM:** `ccm.name` prefixed `spa-test-es-` (no Terraform dir). **VirtualBox:** `$SPA_ENV_DIR/.vagrant` (no Terraform dir, no AWS tags)
 
 Teardown runs `spa destroy --yes` and then removes the temp env dir.
 

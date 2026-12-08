@@ -16,7 +16,11 @@ CCM unused-EBS NVMe order: sort by NVMe Identify Controller vendor mapping
 name when present (CCM attaches EBS; Nitro VS field is the same AWS field).
 Fall back to NVMe node order, skipping root, when mapping names are absent.
 Live CCM guests have not confirmed the VS field in this slice.
-VirtualBox /dev/disk/by-path attach order is slice 4.
+VirtualBox unused extra disks are ordered by /dev/disk/by-path (controller
+port), not by sdX letter. Skip the whole disk that backs / (UUID/by-path
+resolved, partition stripped). Skip any disk whose lsblk SERIAL matches the
+root disk when serial is non-empty (same VDI as NVMe and SCSI). Skip any
+whole disk that has a mounted partition. Re-run identity still uses fstab UUID.
 """
 import json
 import os
@@ -124,12 +128,76 @@ def _disk_by_path(state, path):
     return None
 
 
+def _whole_disk_from_path(path):
+    """Kernel or /dev path to the whole disk (sda2→sda, nvme0n1p1→nvme0n1)."""
+    base = _base_name(path)
+    if not base:
+        return ""
+    if base.startswith("nvme"):
+        return "/dev/" + re.sub(r"p\d+$", "", base)
+    if base.startswith("mmcblk"):
+        return "/dev/" + re.sub(r"p\d+$", "", base)
+    if base.startswith("sd") or base.startswith("xvd") or base.startswith("vd"):
+        return "/dev/" + base.rstrip("0123456789")
+    return _dev_path(path)
+
+
+def _resolve_to_whole_disk(path, realpath=None):
+    """Realpath a mount source (UUID/by-path/mapper), then strip the partition."""
+    text = str(path or "").strip()
+    if not text:
+        return ""
+    resolve = realpath or os.path.realpath
+    try:
+        resolved = resolve(text) or text
+    except (OSError, AttributeError, TypeError, ValueError):
+        resolved = text
+    return _whole_disk_from_path(resolved)
+
+
+def _disk_serial(disk):
+    if not isinstance(disk, dict):
+        return ""
+    return (disk.get("serial") or "").strip()
+
+
+def _root_disk_serial(state):
+    root = state.get("root_disk") or ""
+    if not root:
+        return ""
+    whole = _dev_path(_resolve_to_whole_disk(root))
+    found = _disk_by_path(state, whole) if whole else None
+    if found is None:
+        found = _disk_by_path(state, _dev_path(root))
+    return _disk_serial(found)
+
+
 def _is_root_disk(disk, state):
     path = disk.get("path") if isinstance(disk, dict) else disk
     root = state.get("root_disk")
-    if not path or not root:
+    if path and root:
+        if _base_name(_resolve_to_whole_disk(path)) == _base_name(
+            _resolve_to_whole_disk(root)
+        ):
+            return True
+    serial = _disk_serial(disk)
+    if not serial:
         return False
-    return _base_name(path) == _base_name(root)
+    root_serial = _root_disk_serial(state)
+    return bool(root_serial) and serial == root_serial
+
+
+def _mounted_whole_disks(state):
+    """Whole-disk paths that appear as a /proc/mounts source (incl. partitions)."""
+    found = set()
+    for row in state.get("mounts") or []:
+        src = row.get("src") or ""
+        if not src:
+            continue
+        whole = _dev_path(_resolve_to_whole_disk(src))
+        if whole:
+            found.add(whole)
+    return found
 
 
 def _fstab_for_mount(state, mount):
@@ -231,6 +299,7 @@ def unused_ebs_nvme_disks(state, used=None):
     order. Do not rank disks by size.
     """
     used = set(used or [])
+    mounted = _mounted_whole_disks(state)
     maps = state.get("nvme_maps") or {}
     candidates = []
     for disk in state.get("disks") or []:
@@ -238,6 +307,8 @@ def unused_ebs_nvme_disks(state, used=None):
         if not path.startswith("/dev/nvme"):
             continue
         if _is_root_disk(disk, state):
+            continue
+        if _dev_path(path) in mounted:
             continue
         if _dev_path(path) in used:
             continue
@@ -255,6 +326,41 @@ def unused_ebs_nvme_disks(state, used=None):
     else:
         candidates.sort(key=lambda disk: _nvme_node_key(disk.get("path") or ""))
     return candidates
+
+
+def unused_vbox_disks(state, used=None):
+    """Unused VirtualBox whole disks in /dev/disk/by-path attach order.
+
+    Sort by the by-path name (controller port), never by sdX letter. Skip
+    the whole disk that backs / (UUID/by-path/mapper resolved, partition
+    stripped), any disk whose SERIAL matches the root disk when serial is
+    non-empty, and any whole disk that has a mounted partition. Disks
+    without a by-path entry sort last.
+    """
+    used = set(used or [])
+    mounted = _mounted_whole_disks(state)
+    by_path = state.get("by_path") or {}
+    names_for = {}
+    for link, target in by_path.items():
+        if "-part" in str(link):
+            continue
+        names_for.setdefault(_dev_path(target), []).append(str(link))
+    candidates = []
+    for disk in state.get("disks") or []:
+        path = _dev_path(disk.get("path") or "")
+        if not path:
+            continue
+        if _is_root_disk(disk, state):
+            continue
+        if path in mounted:
+            continue
+        if path in used:
+            continue
+        names = names_for.get(path) or []
+        sort_key = min(names) if names else "\xff" + path
+        candidates.append((sort_key, disk))
+    candidates.sort(key=lambda item: item[0])
+    return [disk for _key, disk in candidates]
 
 
 def _item_filesystem(item):
@@ -282,12 +388,14 @@ def assign_disks(items, state, hostname=""):
     Jinja treats dict.items as the items() method, not a JSON field.
 
     An item whose mount is already in fstab by UUID and currently mounted is
-    done. Unmatched items with device_name match AWS identity. Items without
-    device_name (CCM volumes in count order) take unused EBS NVMe disks in
-    mapping-name order, or NVMe node order when mapping names are absent.
-    Disks that already have a filesystem are assigned without reformatting.
-    If fewer candidate disks remain than unmatched items, fail naming the
-    host and missing mounts.
+    done. Unmatched items with device_name match AWS identity. Items with
+    size and no device_name (VirtualBox additional_disks) take unused disks
+    in /dev/disk/by-path attach order. Remaining items without device_name
+    (CCM volumes in count order) take unused EBS NVMe disks in mapping-name
+    order, or NVMe node order when mapping names are absent. Disks that
+    already have a filesystem are assigned without reformatting. If fewer
+    candidate disks remain than unmatched items, fail naming the host and
+    missing mounts.
     """
     items = list(items or [])
     state = state or {}
@@ -324,6 +432,8 @@ def assign_disks(items, state, hostname=""):
 
     missing = []
     ccm_queue = None
+    vbox_queue = None
+    mounted = _mounted_whole_disks(state)
     for item in unmatched:
         device_name = item.get("device_name")
         path = match_aws_device(device_name, state) if device_name else None
@@ -333,13 +443,21 @@ def assign_disks(items, state, hostname=""):
                 missing.append(item.get("mount") or device_name or "?")
                 continue
         else:
-            if ccm_queue is None:
-                ccm_queue = unused_ebs_nvme_disks(state, used)
+            if "size" in item:
+                if vbox_queue is None:
+                    vbox_queue = unused_vbox_disks(state, used)
+                queue = vbox_queue
+            else:
+                if ccm_queue is None:
+                    ccm_queue = unused_ebs_nvme_disks(state, used)
+                queue = ccm_queue
             disk = None
-            while ccm_queue:
-                cand = ccm_queue.pop(0)
+            path = None
+            while queue:
+                cand = queue.pop(0)
                 cand_path = cand.get("path") or ""
-                if _dev_path(cand_path) in used or _is_root_disk(cand, state):
+                cand_dev = _dev_path(cand_path)
+                if cand_dev in used or _is_root_disk(cand, state) or cand_dev in mounted:
                     continue
                 disk = cand
                 path = cand_path
@@ -376,6 +494,7 @@ def collect_guest_state(run=None):
         "disks": [],
         "nvme_maps": {},
         "udev_links": {},
+        "by_path": {},
         "fstab": [],
         "mounts": [],
         "hostname": os.uname()[1] if hasattr(os, "uname") else "",
@@ -385,6 +504,7 @@ def collect_guest_state(run=None):
     state["root_disk"] = _root_disk_from_mounts(state["mounts"])
     state["disks"] = _list_disks(runner)
     state["udev_links"] = _udev_mapping_links()
+    state["by_path"] = _disk_by_path_links()
     state["nvme_maps"] = _collect_nvme_maps(state["disks"], runner, state["udev_links"])
     return state
 
@@ -446,7 +566,8 @@ def _read_fstab():
     return rows
 
 
-def _root_disk_from_mounts(mounts):
+def _root_disk_from_mounts(mounts, realpath=None):
+    """Whole disk that backs /. Resolve UUID/by-path/mapper, then strip partition."""
     src = ""
     for row in mounts:
         if row.get("mount") == "/":
@@ -454,13 +575,7 @@ def _root_disk_from_mounts(mounts):
             break
     if not src:
         return ""
-    base = _base_name(src)
-    if base.startswith("nvme") and "p" in base:
-        return "/dev/" + base.split("p")[0]
-    if base.startswith("xvd") or base.startswith("sd"):
-        stripped = base.rstrip("0123456789")
-        return "/dev/" + stripped
-    return _dev_path(src)
+    return _resolve_to_whole_disk(src, realpath=realpath)
 
 
 def _list_disks(run):
@@ -509,6 +624,25 @@ def _list_disks(run):
         if parsed:
             return parsed
     return disks
+
+
+def _disk_by_path_links():
+    """Map /dev/disk/by-path names to whole-disk nodes. Skip -partN links."""
+    links = {}
+    try:
+        names = os.listdir("/dev/disk/by-path")
+    except OSError:
+        return links
+    for name in names:
+        if "-part" in name:
+            continue
+        path = "/dev/disk/by-path/" + name
+        try:
+            if os.path.islink(path):
+                links[path] = os.path.realpath(path)
+        except OSError:
+            continue
+    return links
 
 
 def _udev_mapping_links():

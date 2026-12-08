@@ -132,7 +132,9 @@ os:
 | `terraform.aws.tags` | map[string, string] | optional | Map of AWS tag name to tag value. No default. Omit the key to set no tags. Include SPADirName "{{ spa_env_dir \| basename }}" so AWS tags name the env directory. |
 | `virtualbox` | object | optional | VirtualBox guest size and network for Vagrant. Holds no value itself. |
 | `virtualbox.additional_disks` | list[object] | optional; max_length=3 | Extra attached disks. Holds no value itself. Omit the key for no extra disks. |
-| `virtualbox.additional_disks[].size` | integer | required; ge=8 | Size of this extra disk in GB. Minimum 8. Required. Extra disks are optional raw devices. Later edits are not a live reattach. |
+| `virtualbox.additional_disks[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Guest filesystem for this disk. |
+| `virtualbox.additional_disks[].mount` | string | required | Absolute guest path where this disk is mounted. Not /. Required. Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks. |
+| `virtualbox.additional_disks[].size` | integer | required; ge=8 | Size of this extra disk in GB. Minimum 8. Required. Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks. |
 | `virtualbox.box` | string | optional; default='almalinux/8' | Vagrant box name. |
 | `virtualbox.cpus` | integer | optional; default=1; ge=1 | Guest virtual CPU count. Minimum 1. |
 | `virtualbox.install_vbox_additions` | boolean | optional; default=False | When true, install VirtualBox guest additions. |
@@ -730,7 +732,9 @@ splunk_systemd: {}
 | `splunk_hosts[].terraform.aws.tags` | map[string, string] | optional | Per-host override of `terraform.aws.tags`: Map of AWS tag name to tag value. No default. Omit the key to set no tags. |
 | `splunk_hosts[].virtualbox` | object | optional | Per-host override of `virtualbox`: VirtualBox settings for this host only. Holds no value itself. |
 | `splunk_hosts[].virtualbox.additional_disks` | list[object] | optional; max_length=3 | Per-host override of `virtualbox.additional_disks`: Extra attached disks. Holds no value itself. Omit the key for no extra disks. |
-| `splunk_hosts[].virtualbox.additional_disks[].size` | integer | required; ge=8 | Per-host override of `virtualbox.additional_disks[].size`: Size of this extra disk in GB. Minimum 8. Required. Extra disks are optional raw devices. Later edits are not a live reattach. |
+| `splunk_hosts[].virtualbox.additional_disks[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Per-host override of `virtualbox.additional_disks[].filesystem`: Guest filesystem for this disk. |
+| `splunk_hosts[].virtualbox.additional_disks[].mount` | string | required | Per-host override of `virtualbox.additional_disks[].mount`: Absolute guest path where this disk is mounted. Not /. Required. Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks. |
+| `splunk_hosts[].virtualbox.additional_disks[].size` | integer | required; ge=8 | Per-host override of `virtualbox.additional_disks[].size`: Size of this extra disk in GB. Minimum 8. Required. Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks. |
 | `splunk_hosts[].virtualbox.box` | string | optional; default='almalinux/8' | Per-host override of `virtualbox.box`: Vagrant box name. |
 | `splunk_hosts[].virtualbox.cpus` | integer | optional; default=1; ge=1 | Per-host override of `virtualbox.cpus`: Guest virtual CPU count. Minimum 1. |
 | `splunk_hosts[].virtualbox.install_vbox_additions` | boolean | optional; default=False | Per-host override of `virtualbox.install_vbox_additions`: When true, install VirtualBox guest additions. |

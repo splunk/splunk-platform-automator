@@ -120,11 +120,28 @@ class VirtualBoxSyncedFolder(BaseModel):
 
 class VirtualBoxAdditionalDisk(BaseModel):
     """Extra VirtualBox attached disk."""
+    model_config = ConfigDict(extra='forbid')
+
     size: int = Field(
         ...,
         ge=8,
         description="Size of this extra disk in GB. Minimum 8. Required.",
     )
+    mount: str = Field(
+        ...,
+        description="Absolute guest path where this disk is mounted. Not /. Required.",
+    )
+    filesystem: Optional[Literal["xfs", "ext4"]] = Field(
+        None,
+        description="Guest filesystem for this disk. Default xfs. Omit the key to keep that.",
+    )
+
+    @field_validator("mount")
+    @classmethod
+    def mount_must_be_absolute_and_not_root(cls, value: str) -> str:
+        if not value.startswith("/") or value == "/":
+            raise ValueError("mount must be an absolute path other than /")
+        return value
 
 
 class CupConfig(BaseModel):
@@ -196,6 +213,16 @@ class VirtualBoxConfig(BaseModel):
         max_length=3,
         description="Extra attached disks. Holds no value itself. Omit the key for no extra disks.",
     )
+
+    @model_validator(mode="after")
+    def additional_disks_must_be_unique(self) -> "VirtualBoxConfig":
+        disks = self.additional_disks or []
+        mounts: List[str] = []
+        for disk in disks:
+            if disk.mount in mounts:
+                raise ValueError("additional_disks mount paths must be unique")
+            mounts.append(disk.mount)
+        return self
 
 
 _AWS_ROOT_DEVICE_NAMES = frozenset({"/dev/sda1", "/dev/xvda"})

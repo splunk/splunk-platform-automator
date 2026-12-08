@@ -1,0 +1,6 @@
+---
+# VirtualBox knobs only. No hosts. Box is explicit for this suite; SPA omit-default stays almalinux/8.
+virtualbox:
+  box: bento/ubuntu-24.04
+  memory: 1024
+  cpus: 2

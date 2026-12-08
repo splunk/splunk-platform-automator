@@ -800,22 +800,112 @@ def test_ccm_runner_and_umbrella_skip_without_token():
     ccm_script = (PROJECT_ROOT / "tests" / "run_deployment_ccm_tests.sh").read_text(
         encoding="utf-8"
     )
+    vbox_script = (PROJECT_ROOT / "tests" / "run_deployment_vbox_tests.sh").read_text(
+        encoding="utf-8"
+    )
     umbrella = (PROJECT_ROOT / "tests" / "run_deployment_tests.sh").read_text(
         encoding="utf-8"
     )
     assert "suite_topology_count" in helper
-    for script, name in ((aws_script, "aws"), (ccm_script, "ccm"), (umbrella, "umbrella")):
+    for script, name in (
+        (aws_script, "aws"),
+        (ccm_script, "ccm"),
+        (vbox_script, "virtualbox"),
+        (umbrella, "umbrella"),
+    ):
         assert 'source "$SCRIPT_DIR/run_deployment_common.sh"' in script, name
         assert "apply_suite_worker_defaults" in script, name
     assert "CCM_TOKEN" in ccm_script
     assert "--deployment-suite ccm" in ccm_script
+    assert "--deployment-suite virtualbox" in vbox_script
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in aws_script
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in ccm_script
+    assert 'source "$SCRIPT_DIR/run_venv.sh" --' in vbox_script
     assert umbrella.count('source "$SCRIPT_DIR/run_venv.sh"') == 1
     assert "CCM_TOKEN" in umbrella
+    assert "SPA_DEPLOYMENT_VBOX" in umbrella
     assert "skip" in umbrella.lower() or "Skipping" in umbrella
     assert "trap" in umbrella and "INT" in umbrella and "TERM" in umbrella
     assert 'wait "$' in umbrella
+
+
+def test_virtualbox_suite_file_lists_only_required_packages():
+    suite = load_suite(DEPLOYMENT_ROOT, "virtualbox")
+    assert suite["provider"] == "virtualbox"
+    assert suite["pytest_mark"] == "aws"
+    ids = [row["id"] for row in suite["topologies"]]
+    assert ids == ["required_packages"]
+    row = suite["topologies"][0]
+    assert row["os"] == "ubuntu"
+    assert "extra_ufs" not in row
+    assert "instance_type" not in row
+    assert row["additional_disks"] == [
+        {"size": 8, "mount": "/splunkdata/hot"},
+        {"size": 8, "mount": "/splunkdata/cold", "filesystem": "ext4"},
+    ]
+
+
+def test_virtualbox_required_packages_compose_includes_additional_disks():
+    from deployment_provider import controller_splunk_architecture
+
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="virtualbox",
+        topology_id="required_packages",
+    )
+    disks = ((composed.get("virtualbox") or {}).get("additional_disks"))
+    assert disks == [
+        {"size": 8, "mount": "/splunkdata/hot"},
+        {"size": 8, "mount": "/splunkdata/cold", "filesystem": "ext4"},
+    ]
+    assert composed["virtualbox"]["box"] == "bento/ubuntu-24.04"
+    assert "terraform" not in composed
+    assert "ccm" not in composed
+    defaults = (composed.get("splunk_defaults") or {})
+    assert defaults.get("splunk_architecture") == controller_splunk_architecture()
+    hosts = composed.get("splunk_hosts") or []
+    assert len(hosts) == 1
+    assert hosts[0]["name"] == "pkg"
+
+
+def test_virtualbox_provider_file_sets_bento_box_and_has_no_hosts():
+    provider = yaml.safe_load(
+        (DEPLOYMENT_ROOT / "providers" / "virtualbox.yml").read_text(encoding="utf-8")
+    )
+    assert "splunk_hosts" not in provider
+    assert provider["virtualbox"]["box"] == "bento/ubuntu-24.04"
+    assert "additional_disks" not in provider["virtualbox"]
+    shipped = yaml.safe_load(
+        (PROJECT_ROOT / "defaults" / "virtualbox.yml").read_text(encoding="utf-8")
+    )
+    assert shipped["virtualbox"]["box"] == "almalinux/8"
+
+
+def test_workspace_manager_virtualbox_uses_vagrant_state_not_aws_tags():
+    from conftest import WorkspaceManager
+
+    manager = WorkspaceManager(
+        "required_packages",
+        "master",
+        str(PROJECT_ROOT),
+        suite_id="virtualbox",
+    )
+    manager.setup()
+    try:
+        terraform_aws = os.path.join(manager.env_dir, "terraform", "aws")
+        assert not os.path.isdir(terraform_aws)
+        vagrant_dir = os.path.join(manager.env_dir, ".vagrant")
+        assert os.path.isdir(vagrant_dir)
+        assert "terraform" not in manager.config_data
+        tags = ((manager.config_data.get("terraform") or {}).get("aws") or {}).get("tags") or {}
+        assert "SplunkEnvID" not in tags
+        assert manager.config_data["virtualbox"]["box"] == "bento/ubuntu-24.04"
+        assert manager.config_data["virtualbox"]["additional_disks"][0]["mount"] == (
+            "/splunkdata/hot"
+        )
+        assert not manager.splunk_env_id.startswith("spa-test-es-")
+    finally:
+        manager.cleanup()
 
 
 

@@ -1,7 +1,8 @@
 ---
 # Provider-free live topology. UF-only proof for guest required packages.
 # One UF here; extra OS UFs come from the AWS suite. CCM reuses this file
-# once per OS family (suite topology: alias). AWS suite: RHEL, t3.small.
+# once per OS family (suite topology: alias). VirtualBox reuses it with
+# bento/ubuntu-24.04. AWS suite: RHEL, t3.small.
 # No clusters, apps, or licenses. Deploy fails if acl or PolicyKit is missing.
 
 os:

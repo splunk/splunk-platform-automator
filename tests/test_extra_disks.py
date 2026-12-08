@@ -136,6 +136,51 @@ def test_inventory_ccm_omit_volumes_is_empty():
     assert inventory.hosts["pkg"]["spa_extra_disks"] == []
 
 
+_VBOX_DISKS = [
+    {"size": 8, "mount": "/splunkdata/hot"},
+    {"size": 8, "mount": "/splunkdata/cold", "filesystem": "ext4"},
+]
+
+
+def test_inventory_publishes_host_additional_disks_else_global():
+    module = _inventory_module()
+    inventory = _Inventory()
+    global_disks = [_VBOX_DISKS[0]]
+    host_disks = [_VBOX_DISKS[1]]
+    config = {
+        "virtualbox": {"additional_disks": global_disks},
+        "splunk_hosts": [
+            {"name": "idx1", "roles": ["indexer"]},
+            {
+                "name": "idx2",
+                "roles": ["indexer"],
+                "virtualbox": {"additional_disks": host_disks},
+            },
+            {
+                "name": "uf1",
+                "roles": ["universal_forwarder"],
+                "virtualbox": {"memory": 1024},
+            },
+        ],
+    }
+    for host in config["splunk_hosts"]:
+        module.publish_host_vars(inventory, host["name"], host, config=config)
+    assert inventory.hosts["idx1"]["spa_extra_disks"] == global_disks
+    assert inventory.hosts["idx2"]["spa_extra_disks"] == host_disks
+    assert inventory.hosts["uf1"]["spa_extra_disks"] == global_disks
+    for name in ("idx1", "idx2", "uf1"):
+        assert "virtualbox" not in inventory.hosts[name]
+
+
+def test_inventory_spa_extra_disks_empty_without_additional_disks():
+    module = _inventory_module()
+    inventory = _Inventory()
+    host = {"name": "idx1", "roles": ["indexer"]}
+    module.publish_host_vars(inventory, "idx1", host, config={"virtualbox": {"box": "almalinux/8"}})
+    assert inventory.hosts["idx1"]["spa_extra_disks"] == []
+    assert "virtualbox" not in inventory.hosts["idx1"]
+
+
 def _helper():
     spec = importlib.util.spec_from_file_location("spa_discover_extra_disks", _HELPER)
     module = importlib.util.module_from_spec(spec)
@@ -433,6 +478,190 @@ def test_helper_ccm_skips_root_and_fails_when_fewer_disks():
     assert "/splunkdata/cold" in result["error"]
     for row in result["disks"]:
         assert row.get("device") != "/dev/nvme0n1"
+
+
+def _vbox_state(**kwargs):
+    """VirtualBox guest: letter order is not attach order (sdc before sdb by port)."""
+    state = {
+        "root_disk": "/dev/sda",
+        "disks": [
+            {"path": "/dev/sda", "fstype": "xfs", "uuid": "root-uuid", "serial": ""},
+            {"path": "/dev/sdb", "fstype": "", "uuid": "", "serial": ""},
+            {"path": "/dev/sdc", "fstype": "", "uuid": "", "serial": ""},
+        ],
+        "nvme_maps": {},
+        "udev_links": {},
+        "by_path": {
+            "/dev/disk/by-path/pci-0000:00:0d.0-ata-1.0": "/dev/sda",
+            "/dev/disk/by-path/pci-0000:00:0d.0-ata-2.0": "/dev/sdc",
+            "/dev/disk/by-path/pci-0000:00:0d.0-ata-3.0": "/dev/sdb",
+        },
+        "fstab": [],
+        "mounts": [{"src": "/dev/sda1", "mount": "/", "fstype": "xfs"}],
+    }
+    state.update(kwargs)
+    return state
+
+
+def test_helper_vbox_orders_unused_disks_by_path_not_sdx_letter():
+    helper = _helper()
+    result = helper.assign_disks(_VBOX_DISKS, _vbox_state(), hostname="pkg-vbox")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/sdc"
+    assert by_mount["/splunkdata/hot"]["filesystem"] == "xfs"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/sdb"
+    assert by_mount["/splunkdata/cold"]["filesystem"] == "ext4"
+
+
+_VBOX_UUID_SRC = "/dev/disk/by-uuid/11111111-2222-3333-4444-555555555555"
+
+
+def test_helper_vbox_skips_root_when_slash_is_uuid_symlink():
+    """/ on a UUID symlink (Ubuntu 24.04) resolves to the whole root disk."""
+    helper = _helper()
+    mounts = [{"src": _VBOX_UUID_SRC, "mount": "/", "fstype": "ext4"}]
+
+    def fake_realpath(path):
+        if path == _VBOX_UUID_SRC:
+            return "/dev/sda2"
+        return path
+
+    root = helper._root_disk_from_mounts(mounts, realpath=fake_realpath)
+    assert root == "/dev/sda"
+    state = _vbox_state(root_disk=root, mounts=mounts)
+    unused = [disk["path"] for disk in helper.unused_vbox_disks(state)]
+    assert "/dev/sda" not in unused
+    result = helper.assign_disks(_VBOX_DISKS, state, hostname="pkg-ubuntu2404")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/sdc"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/sdb"
+    for row in result["disks"]:
+        assert row.get("device") != "/dev/sda"
+
+
+def test_helper_vbox_skips_root_when_slash_is_partition():
+    """/ on /dev/sda2 skips the whole /dev/sda disk, not only the partition."""
+    helper = _helper()
+    mounts = [{"src": "/dev/sda2", "mount": "/", "fstype": "ext4"}]
+    root = helper._root_disk_from_mounts(mounts)
+    assert root == "/dev/sda"
+    state = _vbox_state(root_disk=root, mounts=mounts)
+    unused = [disk["path"] for disk in helper.unused_vbox_disks(state)]
+    assert "/dev/sda" not in unused
+    # Skip-root also treats a leftover partition node as the whole disk.
+    leftover = _vbox_state(root_disk="/dev/sda2", mounts=mounts)
+    leftover_unused = [disk["path"] for disk in helper.unused_vbox_disks(leftover)]
+    assert "/dev/sda" not in leftover_unused
+    result = helper.assign_disks(_VBOX_DISKS, state, hostname="pkg-ubuntu2404")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/sdc"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/sdb"
+    for row in result["disks"]:
+        assert row.get("device") != "/dev/sda"
+
+
+def test_helper_vbox_skips_scsi_alias_with_same_serial_as_root_nvme():
+    """Root VDI as NVMe + SCSI (same serial) is not an extra disk; remaining by-path order holds."""
+    helper = _helper()
+    state = _vbox_state(
+        root_disk="/dev/nvme0n1",
+        disks=[
+            {
+                "path": "/dev/nvme0n1",
+                "fstype": "ext4",
+                "uuid": "root-uuid",
+                "serial": "rootser",
+            },
+            {"path": "/dev/sda", "fstype": "", "uuid": "", "serial": "rootser"},
+            {"path": "/dev/sdb", "fstype": "", "uuid": "", "serial": "extraserb"},
+            {"path": "/dev/sdc", "fstype": "", "uuid": "", "serial": "extraserc"},
+        ],
+        mounts=[{"src": "/dev/nvme0n1p1", "mount": "/", "fstype": "ext4"}],
+    )
+    unused = [disk["path"] for disk in helper.unused_vbox_disks(state)]
+    assert "/dev/sda" not in unused
+    assert "/dev/nvme0n1" not in unused
+    assert unused == ["/dev/sdc", "/dev/sdb"]
+    result = helper.assign_disks(_VBOX_DISKS, state, hostname="pkg-ubuntu-arm")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/sdc"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/sdb"
+    for row in result["disks"]:
+        assert row.get("device") not in ("/dev/sda", "/dev/nvme0n1")
+
+
+def test_helper_vbox_skips_disk_with_mounted_partition():
+    """A disk with a mounted partition is not a candidate even if serials are empty."""
+    helper = _helper()
+    state = _vbox_state(
+        mounts=[
+            {"src": "/dev/sda1", "mount": "/", "fstype": "xfs"},
+            {"src": "/dev/sdc1", "mount": "/mnt/other", "fstype": "ext4"},
+        ]
+    )
+    unused = [disk["path"] for disk in helper.unused_vbox_disks(state)]
+    assert "/dev/sdc" not in unused
+    assert "/dev/sda" not in unused
+    assert unused == ["/dev/sdb"]
+    result = helper.assign_disks([_VBOX_DISKS[0]], state, hostname="pkg-vbox")
+    assert result["ok"] is True
+    assert result["disks"][0]["device"] == "/dev/sdb"
+    assert result["disks"][0]["device"] != "/dev/sdc"
+
+
+def test_helper_vbox_skips_root_and_fails_when_fewer_disks():
+    helper = _helper()
+    state = _vbox_state()
+    state["disks"] = [
+        {"path": "/dev/sda", "fstype": "xfs", "uuid": "root-uuid", "serial": ""},
+        {"path": "/dev/sdc", "fstype": "", "uuid": "", "serial": ""},
+    ]
+    state["by_path"] = {
+        "/dev/disk/by-path/pci-0000:00:0d.0-ata-1.0": "/dev/sda",
+        "/dev/disk/by-path/pci-0000:00:0d.0-ata-2.0": "/dev/sdc",
+    }
+    result = helper.assign_disks(_VBOX_DISKS, state, hostname="pkg-vbox")
+    assert result["ok"] is False
+    assert "pkg-vbox" in result["error"]
+    assert "/splunkdata/cold" in result["error"]
+    for row in result["disks"]:
+        assert row.get("device") != "/dev/sda"
+
+
+def test_helper_vbox_rerun_keeps_mounted_items_when_by_path_order_changes():
+    helper = _helper()
+    state = _vbox_state(
+        fstab=[
+            {
+                "src": "UUID=hot-uuid",
+                "mount": "/splunkdata/hot",
+                "fstype": "xfs",
+                "opts": "defaults,nofail",
+            },
+            {
+                "src": "UUID=cold-uuid",
+                "mount": "/splunkdata/cold",
+                "fstype": "ext4",
+                "opts": "defaults,nofail",
+            },
+        ],
+        mounts=[
+            {"src": "/dev/sda1", "mount": "/", "fstype": "xfs"},
+            {"src": "/dev/sdb", "mount": "/splunkdata/hot", "fstype": "xfs"},
+            {"src": "/dev/sdc", "mount": "/splunkdata/cold", "fstype": "ext4"},
+        ],
+    )
+    result = helper.assign_disks(_VBOX_DISKS, state, hostname="pkg-vbox")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["status"] == "mounted"
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/sdb"
+    assert by_mount["/splunkdata/cold"]["status"] == "mounted"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/sdc"
 
 
 def test_helper_result_uses_disks_key_not_items():

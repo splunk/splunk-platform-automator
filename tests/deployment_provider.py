@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
@@ -165,6 +166,14 @@ def fetch_ccm_os_catalog() -> list[str]:
     return names
 
 
+def controller_splunk_architecture() -> str:
+    """Guest tarball suffix for the controller CPU (arm64 on Apple Silicon)."""
+    machine = (platform.machine() or "").lower()
+    if machine in ("arm64", "aarch64"):
+        return "arm64"
+    return "amd64"
+
+
 class AwsProviderHook:
     id = "aws"
 
@@ -254,7 +263,35 @@ class CcmProviderHook:
         return config
 
 
+class VirtualBoxProviderHook:
+    id = "virtualbox"
+
+    def compose_identity(
+        self,
+        config: Dict[str, Any],
+        *,
+        os_key: str,
+        extra_ufs: Optional[Mapping[str, str]] = None,
+        region: str = "",
+        ami_resolver: Optional[AmiResolver] = None,
+        os_resolver: Optional[OsResolver] = None,
+        instance_type: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        del region, ami_resolver, os_resolver
+        extra_ufs = dict(extra_ufs or {})
+        if instance_type:
+            raise ProviderHookError("VirtualBox suite does not support instance_type")
+        if extra_ufs:
+            raise ProviderHookError("VirtualBox suite does not support extra_ufs")
+        if os_key not in KNOWN_OS_KEYS:
+            raise ProviderHookError("unknown os key(s): %s" % os_key)
+        defaults = config.setdefault("splunk_defaults", {})
+        defaults["splunk_architecture"] = controller_splunk_architecture()
+        return config
+
+
 PROVIDERS = {
     "aws": AwsProviderHook(),
     "ccm": CcmProviderHook(),
+    "virtualbox": VirtualBoxProviderHook(),
 }

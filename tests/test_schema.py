@@ -1041,28 +1041,94 @@ class TestVirtualBoxDiskSize:
 
     def test_additional_disks_item_rejects_missing_size_or_below_8(self):
         with pytest.raises(ConfigValidationError, match="size"):
-            validate_config(_vbox_config(additional_disks=[{}]))
+            validate_config(_vbox_config(additional_disks=[{"mount": "/splunkdata/hot"}]))
         with pytest.raises(ConfigValidationError, match="size"):
-            validate_config(_vbox_config(additional_disks=[{"size": 7}]))
+            validate_config(
+                _vbox_config(additional_disks=[{"size": 7, "mount": "/splunkdata/hot"}])
+            )
+
+    def test_additional_disks_rejects_size_only_without_mount(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(_vbox_config(additional_disks=[{"size": 100}]))
 
     def test_additional_disks_rejects_a_fourth_disk(self):
         with pytest.raises(ConfigValidationError, match="additional_disks"):
             validate_config(
                 _vbox_config(
                     additional_disks=[
-                        {"size": 8},
-                        {"size": 8},
-                        {"size": 8},
-                        {"size": 8},
+                        {"size": 8, "mount": "/splunkdata/a"},
+                        {"size": 8, "mount": "/splunkdata/b"},
+                        {"size": 8, "mount": "/splunkdata/c"},
+                        {"size": 8, "mount": "/splunkdata/d"},
                     ]
                 )
             )
 
-    def test_additional_disks_accepts_two_items(self):
+    def test_additional_disks_accepts_size_and_mount_omitting_filesystem(self):
         result = validate_config(
-            _vbox_config(additional_disks=[{"size": 100}, {"size": 50}])
+            _vbox_config(
+                additional_disks=[
+                    {"size": 100, "mount": "/splunkdata/hot"},
+                    {"size": 50, "mount": "/splunkdata/cold"},
+                ]
+            )
         )
-        assert [disk.size for disk in result.virtualbox.additional_disks] == [100, 50]
+        disks = result.virtualbox.additional_disks
+        assert [disk.size for disk in disks] == [100, 50]
+        assert [disk.mount for disk in disks] == ["/splunkdata/hot", "/splunkdata/cold"]
+        assert disks[0].filesystem is None
+        assert disks[1].filesystem is None
+
+    def test_additional_disks_item_rejects_unknown_key(self):
+        with pytest.raises(ConfigValidationError, match="mountpoint"):
+            validate_config(
+                _vbox_config(
+                    additional_disks=[
+                        {
+                            "size": 100,
+                            "mount": "/splunkdata/hot",
+                            "mountpoint": "/splunkdata/hot",
+                        }
+                    ]
+                )
+            )
+
+    def test_additional_disks_rejects_relative_or_root_mount(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _vbox_config(
+                    additional_disks=[{"size": 100, "mount": "splunkdata/hot"}]
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _vbox_config(additional_disks=[{"size": 100, "mount": "/"}])
+            )
+
+    def test_additional_disks_rejects_duplicate_mount(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _vbox_config(
+                    additional_disks=[
+                        {"size": 100, "mount": "/splunkdata/hot"},
+                        {"size": 50, "mount": "/splunkdata/hot"},
+                    ]
+                )
+            )
+
+    def test_additional_disks_accepts_ext4_filesystem(self):
+        result = validate_config(
+            _vbox_config(
+                additional_disks=[
+                    {
+                        "size": 8,
+                        "mount": "/splunkdata/cold",
+                        "filesystem": "ext4",
+                    }
+                ]
+            )
+        )
+        assert result.virtualbox.additional_disks[0].filesystem == "ext4"
 
 
 def _ccm_config(**ccm):

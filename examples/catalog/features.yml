@@ -167,9 +167,12 @@ features:
       - path: virtualbox.root_disk_size
         note: A requested size smaller than the box is left unchanged. Later edits are not a live resize.
       - path: virtualbox.additional_disks
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. spa deploy formats and mounts them. Later edits are not a live reattach. Recreate the VM to add disks.
       - path: "virtualbox.additional_disks[].size"
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks.
+      - path: "virtualbox.additional_disks[].mount"
+        note: Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks.
+      - virtualbox.additional_disks[].filesystem
       - virtualbox.install_vbox_additions
       - virtualbox.synced_folder
       - "virtualbox.synced_folder[].source"
@@ -182,9 +185,12 @@ features:
       - path: "splunk_hosts[].virtualbox.root_disk_size"
         note: A requested size smaller than the box is left unchanged. Later edits are not a live resize.
       - path: "splunk_hosts[].virtualbox.additional_disks"
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. spa deploy formats and mounts them. Later edits are not a live reattach. Recreate the VM to add disks.
       - path: "splunk_hosts[].virtualbox.additional_disks[].size"
-        note: Extra disks are optional raw devices. Later edits are not a live reattach.
+        note: Extra disks attach only at VM creation. Later edits are not a live reattach. Recreate the VM to add disks.
+      - path: "splunk_hosts[].virtualbox.additional_disks[].mount"
+        note: Extra disks attach only at VM creation. A disk added later is not attached; guest format and mount then fails. Recreate the VM to add disks.
+      - "splunk_hosts[].virtualbox.additional_disks[].filesystem"
       - "splunk_hosts[].virtualbox.install_vbox_additions"
       - "splunk_hosts[].virtualbox.synced_folder"
       - "splunk_hosts[].virtualbox.synced_folder[].source"

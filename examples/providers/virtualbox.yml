@@ -8,6 +8,9 @@ virtualbox:
   cpus: 2
   # install_vbox_additions: false     # omit to keep false
   root_disk_size: 50
-  # additional_disks:           # omit for no extra disks
+  # additional_disks:           # omit for no extra disks; attach at VM creation only
   #   - size: 100
+  #     mount: /splunkdata/hot
   #   - size: 50
+  #     mount: /splunkdata/cold
+  #     filesystem: ext4
