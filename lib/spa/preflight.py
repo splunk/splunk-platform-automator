@@ -175,6 +175,18 @@ def splunk_archive_glob(arch_type: str, version: str, architecture: str) -> str:
     return "%s-%s-*-?inux-%s.tgz" % (arch_type, search_version, architecture)
 
 
+def splunk_archive_paths(
+    arch_type: str, version: str, architecture: str, software_dir: str
+) -> List[str]:
+    """Matching installers in Software/ and Software/prerelease/."""
+    pattern = splunk_archive_glob(arch_type, version, architecture)
+    root = Path(software_dir)
+    found: List[str] = []
+    for folder in (root, root / "prerelease"):
+        found.extend(sorted(glob.glob(os.path.join(str(folder), pattern))))
+    return found
+
+
 def archive_download_url(arch_type: str) -> str:
     if arch_type in ("splunkforwarder", "windowsforwarder"):
         return FORWARDER_DOWNLOAD

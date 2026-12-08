@@ -71,10 +71,10 @@ except ImportError:
     resolve_shared_data_dir = None
 
 try:
-    from spa.preflight import missing_archive_reason, splunk_archive_glob
+    from spa.preflight import missing_archive_reason, splunk_archive_paths
 except ImportError:
     missing_archive_reason = None
-    splunk_archive_glob = None
+    splunk_archive_paths = None
 
 try:
     from spa.cup import cup_env_name as resolve_cup_env_name
@@ -269,10 +269,9 @@ class InventoryModule(BaseInventoryPlugin):
 
     def _check_splunk_archive(self,arch_type,splunk_architecture,splunk_version,directory):
         '''Check if splunk version archive is available'''
-        if splunk_archive_glob is None:
+        if splunk_archive_paths is None or missing_archive_reason is None:
             raise AnsibleParserError("Cannot import spa.preflight to check Splunk archives")
-        archive_pattern = splunk_archive_glob(arch_type, splunk_version, splunk_architecture)
-        check_arch = glob.glob(directory+"/"+archive_pattern)
+        check_arch = splunk_archive_paths(arch_type, splunk_version, splunk_architecture, directory)
         if len(check_arch) < 1:
             raise AnsibleParserError(
                 missing_archive_reason(arch_type, splunk_version, splunk_architecture, directory)

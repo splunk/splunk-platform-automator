@@ -1919,6 +1919,25 @@ def test_ping_hosts_uses_become_and_does_not_write(tmp_path):
     assert hosts.read_bytes() == before
 
 
+def test_wait_for_ssh_does_not_retry_inventory_parse_failure(tmp_path, monkeypatch):
+    from spa.hosts import HostsError, wait_for_ssh
+
+    paths = _paths(tmp_path, "external: {}\nsplunk_hosts:\n  - name: idx1\n")
+    sleeps = []
+
+    def fake_ping(_paths, hosts=None, run=None):
+        del hosts, run
+        raise HostsError(
+            "Failed to parse inventory with 'auto' plugin: "
+            "No archive found matching 'splunk-10.6.3.1-*-?inux-arm64.tgz'"
+        )
+
+    monkeypatch.setattr("spa.hosts.ping_hosts", fake_ping)
+    with pytest.raises(HostsError, match="No archive found matching"):
+        wait_for_ssh(paths, ["idx1"], sleep=sleeps.append, attempts=5, delay=1)
+    assert sleeps == []
+
+
 def test_wait_for_ssh_retries_connection_refused_then_succeeds(tmp_path, monkeypatch):
     from spa.hosts import HostsError, wait_for_ssh
 
