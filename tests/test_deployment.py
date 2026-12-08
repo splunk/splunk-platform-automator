@@ -15,12 +15,13 @@ pytestmark = [pytest.mark.aws, pytest.mark.incremental]
 
 class TestSplunkDeployment:
     @pytest.fixture(autouse=True, scope="class")
-    def setup_class_env(self, request, workspace_manager):
-        request.cls.manager = workspace_manager
-        request.cls.work_dir = workspace_manager.work_dir
-        request.cls.env_dir = workspace_manager.env_dir
-        request.cls.splunk_env_id = workspace_manager.splunk_env_id
-        request.cls.project_root = workspace_manager.project_root
+    @classmethod
+    def setup_class_env(cls, workspace_manager):
+        cls.manager = workspace_manager
+        cls.work_dir = workspace_manager.work_dir
+        cls.env_dir = workspace_manager.env_dir
+        cls.splunk_env_id = workspace_manager.splunk_env_id
+        cls.project_root = workspace_manager.project_root
 
     def _run_spa(self, args, extra=None):
         return self.manager.run_spa(args, extra=extra)

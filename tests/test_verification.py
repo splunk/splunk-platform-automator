@@ -14,11 +14,12 @@ pytestmark = [pytest.mark.aws, pytest.mark.incremental]
 
 class TestSplunkVerification:
     @pytest.fixture(autouse=True, scope="class")
-    def setup_class_env(self, request, workspace_manager):
-        request.cls.manager = workspace_manager
-        request.cls.work_dir = workspace_manager.work_dir
-        request.cls.env_dir = getattr(workspace_manager, "env_dir", None)
-        request.cls.splunk_env_id = workspace_manager.splunk_env_id
+    @classmethod
+    def setup_class_env(cls, workspace_manager):
+        cls.manager = workspace_manager
+        cls.work_dir = workspace_manager.work_dir
+        cls.env_dir = getattr(workspace_manager, "env_dir", None)
+        cls.splunk_env_id = workspace_manager.splunk_env_id
         if workspace_manager.config_data is None:
             config_path = os.path.join(workspace_manager.work_dir, "config", "splunk_config.yml")
             env_dir = getattr(workspace_manager, "env_dir", None)
@@ -27,7 +28,7 @@ class TestSplunkVerification:
             if os.path.isfile(config_path):
                 with open(config_path, encoding="utf-8") as handle:
                     workspace_manager.config_data = yaml.safe_load(handle)
-        request.cls.config_data = workspace_manager.config_data
+        cls.config_data = workspace_manager.config_data
 
     def _run_spa(self, args, extra=None):
         return self.manager.run_spa(args, extra=extra)
