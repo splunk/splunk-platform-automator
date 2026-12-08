@@ -1,0 +1,68 @@
+---
+# spa-run:
+#   schema: 1
+#   summary: Verify extra attached disks are formatted and mounted.
+#   description: >-
+#     Asserts each spa_extra_disks mount is an active non-root filesystem whose
+#     fstab entry uses UUID= with nofail, size is greater than 0, and fstype
+#     matches filesystem (xfs when omitted). Exits 0 when spa_extra_disks is empty.
+#   category: verification
+#   risk: read-only
+#   requires_provisioned: true
+#   examples:
+#     - spa run verification/verify_extra_disks
+- name: Verify extra attached disks
+  hosts: all:!role_universal_forwarder_windows
+  become: true
+  become_user: root
+  gather_facts: true
+  tasks:
+    - name: Skip host with no extra disks
+      ansible.builtin.meta: end_host
+      when: spa_extra_disks | default([]) | length == 0
+
+    # gathering=smart reuses $SPA_ENV_DIR/.ansible_facts from setup_common, taken
+    # before extra disks were mounted. Play-level gather_facts does not refresh.
+    - name: Refresh mount facts
+      ansible.builtin.setup:
+        gather_subset:
+          - hardware
+
+    - name: Read fstab
+      ansible.builtin.slurp:
+        src: /etc/fstab
+      register: spa_verify_fstab
+
+    - name: Decode fstab
+      ansible.builtin.set_fact:
+        spa_verify_fstab_text: "{{ spa_verify_fstab.content | b64decode }}"
+        spa_verify_root_src: "{{ (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | list | first).device | default('') }}"
+
+    - name: Assert each extra disk mount
+      ansible.builtin.assert:
+        that:
+          - spa_verify_mount | length == 1
+          - spa_verify_mount[0].device != spa_verify_root_src
+          - (spa_verify_mount[0].size_total | default(0) | int) > 0
+          - spa_verify_mount[0].fstype == (item.filesystem | default('xfs'))
+          - spa_verify_fstab_line is search('UUID=')
+          - "'nofail' in spa_verify_fstab_line"
+        fail_msg: >-
+          {{ inventory_hostname }}: extra disk {{ item.mount }} expected fstype
+          {{ item.filesystem | default('xfs') }} on a non-root UUID= nofail mount
+          (spa_verify_mount={{ spa_verify_mount | to_json }}, fstab={{ spa_verify_fstab_line }})
+      vars:
+        spa_verify_mount: "{{ ansible_facts.mounts | selectattr('mount', 'equalto', item.mount) | list }}"
+        spa_verify_fstab_line: "{{ spa_verify_fstab_text.splitlines() | select('search', item.mount) | list | first | default('') }}"
+      loop: "{{ spa_extra_disks }}"
+      loop_control:
+        label: "{{ item.mount }}"
+
+    - name: Report extra disk mounts
+      ansible.builtin.debug:
+        msg: >-
+          extra disk {{ item.mount }} fstype={{ (ansible_facts.mounts | selectattr('mount', 'equalto', item.mount) | list | first).fstype }}
+          src={{ (ansible_facts.mounts | selectattr('mount', 'equalto', item.mount) | list | first).device }}
+      loop: "{{ spa_extra_disks }}"
+      loop_control:
+        label: "{{ item.mount }}"

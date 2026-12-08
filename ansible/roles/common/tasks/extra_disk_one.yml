@@ -1,0 +1,52 @@
+---
+# One extra disk: mkfs if empty, then mount by filesystem UUID with nofail.
+
+- name: Warn when extra disk already has a different filesystem
+  ansible.builtin.debug:
+    msg: >-
+      Keeping existing filesystem {{ spa_extra_disk.existing_fstype }} on
+      {{ spa_extra_disk.device }} for {{ spa_extra_disk.mount }}; config asked for
+      {{ spa_extra_disk.filesystem | default('xfs') }}. Will not reformat.
+  when:
+    - spa_extra_disk.existing_fstype | default('') | length > 0
+    - spa_extra_disk.existing_fstype != (spa_extra_disk.filesystem | default('xfs'))
+
+- name: Create filesystem on extra disk when empty
+  community.general.filesystem:
+    fstype: "{{ spa_extra_disk.filesystem | default('xfs') }}"
+    dev: "{{ spa_extra_disk.device }}"
+    force: false
+  when: not (spa_extra_disk.existing_fstype | default(''))
+
+- name: Read extra disk UUID
+  ansible.builtin.command:
+    argv:
+      - blkid
+      - -s
+      - UUID
+      - -o
+      - value
+      - "{{ spa_extra_disk.device }}"
+  register: spa_extra_disk_uuid
+  changed_when: false
+
+- name: Fail when extra disk has no UUID
+  ansible.builtin.fail:
+    msg: "{{ inventory_hostname }}: extra disk {{ spa_extra_disk.mount }} on {{ spa_extra_disk.device }} has no filesystem UUID"
+  when: spa_extra_disk_uuid.stdout | trim | length == 0
+
+- name: Create extra disk mountpoint
+  ansible.builtin.file:
+    path: "{{ spa_extra_disk.mount }}"
+    state: directory
+    mode: "0755"
+
+- name: Mount extra disk by UUID
+  ansible.posix.mount:
+    path: "{{ spa_extra_disk.mount }}"
+    src: "UUID={{ spa_extra_disk_uuid.stdout | trim }}"
+    fstype: "{{ spa_extra_disk.existing_fstype | default('') or (spa_extra_disk.filesystem | default('xfs')) }}"
+    opts: defaults,nofail
+    state: mounted
+    boot: true
+    passno: 0

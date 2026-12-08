@@ -186,3 +186,11 @@ class TestSplunkDeployment:
         )
         assert result.returncode == 0, "ES health verification failed"
         print("[VERIFY] ES health verification passed")
+
+    def test_15_verify_extra_disks(self, topology_id):
+        if not getattr(self, "is_splunk_configured", False):
+            pytest.fail("Previous step failed: Splunk not configured")
+        print(f"\n[VERIFY] spa run verification/verify_extra_disks ({self.splunk_env_id})")
+        result = self._run_spa(["run", "verification/verify_extra_disks"])
+        assert result.returncode == 0, "Extra disk verification failed"
+        print("[VERIFY] Extra disk verification passed")

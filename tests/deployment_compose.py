@@ -122,4 +122,7 @@ def compose_deployment_config(
         os_resolver=os_resolver,
         instance_type=str(raw_instance_type) if raw_instance_type else None,
     )
+    if provider_id == "aws" and row.get("additional_volumes") is not None:
+        aws = composed.setdefault("terraform", {}).setdefault("aws", {})
+        aws["additional_volumes"] = copy.deepcopy(row["additional_volumes"])
     return composed

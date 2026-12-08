@@ -1,0 +1,28 @@
+---
+# Chown extra-disk mountpoints after the Splunk user exists. Directory only, not recurse.
+
+- name: Check whether configured Splunk user exists
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ splunk_user }}"
+  register: spa_extra_disk_splunk_user
+  failed_when: false
+
+- name: Warn when extra-disk chown skips a missing Splunk user
+  ansible.builtin.debug:
+    msg: >-
+      Skipping extra-disk chown on {{ inventory_hostname }}; user {{ splunk_user }}
+      does not exist (splunk_user_create is false).
+  when: splunk_user not in (ansible_facts.getent_passwd | default({}))
+
+- name: Chown extra disk mountpoints to the Splunk user
+  ansible.builtin.file:
+    path: "{{ item.mount }}"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    state: directory
+    recurse: false
+  loop: "{{ spa_extra_disks | default([]) }}"
+  loop_control:
+    label: "{{ item.mount }}"
+  when: splunk_user in (ansible_facts.getent_passwd | default({}))

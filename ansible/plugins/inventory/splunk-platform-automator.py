@@ -143,6 +143,23 @@ def _connection_address(host):
     return host.get("ip_addr")
 
 
+def resolve_spa_extra_disks(host, config=None):
+    """Host terraform.aws additional_volumes, else the global list, else [].
+
+    VirtualBox per-host additional_disks stay in _HOST_VAR_SKIP until slice 4.
+    Do not publish the whole ccm block; CCM volumes are slice 3.
+    """
+    host = host if isinstance(host, dict) else {}
+    config = config if isinstance(config, dict) else {}
+    host_aws = ((host.get("terraform") or {}) if isinstance(host.get("terraform"), dict) else {}).get("aws") or {}
+    if isinstance(host_aws, dict) and "additional_volumes" in host_aws:
+        volumes = host_aws.get("additional_volumes")
+        return list(volumes) if isinstance(volumes, list) else []
+    global_aws = ((config.get("terraform") or {}) if isinstance(config.get("terraform"), dict) else {}).get("aws") or {}
+    volumes = global_aws.get("additional_volumes") if isinstance(global_aws, dict) else None
+    return list(volumes) if isinstance(volumes, list) else []
+
+
 def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=None, env_dir=None):
     """Publish connection and OS variables. First-class ansible_host wins."""
     all_vars = all_vars or {}
@@ -168,6 +185,7 @@ def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=Non
         env_name = resolve_cup_env_name(env_dir) if env_dir else None
         for key, value in resolve_cup_hostvars(config or {}, splunkhost, env_name).items():
             inventory.set_variable(hostname, key, value)
+    inventory.set_variable(hostname, "spa_extra_disks", resolve_spa_extra_disks(splunkhost, config))
 
 
 class InventoryModule(BaseInventoryPlugin):

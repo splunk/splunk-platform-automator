@@ -1,0 +1,57 @@
+---
+# Fail when extra-disk tools are missing and os.install_required_packages is false.
+
+- name: Check for mkfs.xfs
+  ansible.builtin.shell: command -v mkfs.xfs
+  args:
+    executable: /bin/sh
+  register: spa_extra_disk_mkfs_xfs
+  changed_when: false
+  failed_when: false
+  when: spa_extra_disks_need_xfs | default(true) | bool
+
+- name: Fail when xfsprogs is missing
+  ansible.builtin.fail:
+    msg: "Package 'xfsprogs' is not installed. Extra disks need it when os.install_required_packages is false."
+  when:
+    - spa_extra_disks_need_xfs | default(true) | bool
+    - spa_extra_disk_mkfs_xfs.rc | default(1) != 0
+
+- name: Check for mkfs.ext4
+  ansible.builtin.shell: command -v mkfs.ext4
+  args:
+    executable: /bin/sh
+  register: spa_extra_disk_mkfs_ext4
+  changed_when: false
+  failed_when: false
+  when: spa_extra_disks_need_ext4 | default(false) | bool
+
+- name: Fail when e2fsprogs is missing
+  ansible.builtin.fail:
+    msg: "Package 'e2fsprogs' is not installed. Extra disks need it when os.install_required_packages is false."
+  when:
+    - spa_extra_disks_need_ext4 | default(false) | bool
+    - spa_extra_disk_mkfs_ext4.rc | default(1) != 0
+
+- name: Check for nvme-cli
+  ansible.builtin.shell: command -v nvme
+  args:
+    executable: /bin/sh
+  register: spa_extra_disk_nvme
+  changed_when: false
+  failed_when: false
+
+- name: Check for ebsnvme-id
+  ansible.builtin.shell: command -v ebsnvme-id
+  args:
+    executable: /bin/sh
+  register: spa_extra_disk_ebsnvme
+  changed_when: false
+  failed_when: false
+
+- name: Fail when nvme-cli is missing
+  ansible.builtin.fail:
+    msg: "Package 'nvme-cli' is not installed. Extra disks need it when os.install_required_packages is false."
+  when:
+    - spa_extra_disk_nvme.rc | default(1) != 0
+    - spa_extra_disk_ebsnvme.rc | default(1) != 0

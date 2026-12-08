@@ -16,6 +16,9 @@ topologies:
   - id: required_packages
     os: rhel
     instance_type: t3.small
+    additional_volumes:
+      - {device_name: /dev/xvdb, volume_size: 8, mount: /splunkdata/hot}
+      - {device_name: /dev/xvdc, volume_size: 8, mount: /splunkdata/cold, filesystem: ext4}
     extra_ufs:
       pkg-ubuntu: ubuntu
       pkg-al: amazon_linux

@@ -1,0 +1,46 @@
+---
+# Format, mount, and persist extra attached disks. Skip when spa_extra_disks is empty
+# (the include in main.yml already gates that). Never reformat a disk that already
+# has a filesystem. Never grow or touch the root disk. fstab uses UUID= with nofail.
+
+- name: Write extra disk request
+  ansible.builtin.copy:
+    content: "{{ spa_extra_disks | to_json }}"
+    dest: /tmp/spa_extra_disks.json
+    mode: "0600"
+
+- name: Discover extra disk devices
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/discover_extra_disks.py /tmp/spa_extra_disks.json"
+  args:
+    executable: python3
+  register: spa_extra_disk_discovery
+  changed_when: false
+  failed_when: false
+
+- name: Fail when extra disk discovery produced no JSON
+  ansible.builtin.fail:
+    msg: "{{ inventory_hostname }}: extra disk discovery failed: {{ spa_extra_disk_discovery.stderr | default(spa_extra_disk_discovery.msg | default('no output')) }}"
+  when: spa_extra_disk_discovery.stdout | default('') | trim | length == 0
+
+- name: Parse extra disk discovery
+  ansible.builtin.set_fact:
+    spa_extra_disk_plan: "{{ spa_extra_disk_discovery.stdout | from_json }}"
+
+- name: Fail when extra disks cannot be identified
+  ansible.builtin.fail:
+    msg: "{{ spa_extra_disk_plan.error | default(inventory_hostname ~ ': extra disk discovery failed') }}"
+  when: not (spa_extra_disk_plan.ok | default(false) | bool)
+
+- name: Remove extra disk request
+  ansible.builtin.file:
+    path: /tmp/spa_extra_disks.json
+    state: absent
+
+- name: Format and mount each extra disk
+  ansible.builtin.include_tasks: extra_disk_one.yml
+  loop: "{{ spa_extra_disk_plan['disks'] | default([]) }}"
+  loop_control:
+    loop_var: spa_extra_disk
+    label: "{{ spa_extra_disk.mount }}"
+  when: spa_extra_disk.status | default('') != 'mounted'

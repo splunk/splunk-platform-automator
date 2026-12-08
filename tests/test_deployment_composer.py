@@ -358,6 +358,32 @@ def test_aws_suite_file_lists_five_topologies_and_os_map():
     assert (DEPLOYMENT_ROOT / "topologies" / "single_node.yml").is_file()
 
 
+def test_aws_required_packages_compose_includes_additional_volumes():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="aws",
+        topology_id="required_packages",
+        ami_resolver=_ami_resolver,
+    )
+    vols = ((composed.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
+    assert vols == [
+        {"device_name": "/dev/xvdb", "volume_size": 8, "mount": "/splunkdata/hot"},
+        {
+            "device_name": "/dev/xvdc",
+            "volume_size": 8,
+            "mount": "/splunkdata/cold",
+            "filesystem": "ext4",
+        },
+    ]
+    other = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="aws",
+        topology_id="single_node_itsi",
+        ami_resolver=_ami_resolver,
+    )
+    assert not ((other.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
+
+
 def test_live_topologies_are_provider_free_and_aws_provider_has_no_ami():
     forbidden = ("terraform", "ccm", "virtualbox", "aws")
     for path in sorted((DEPLOYMENT_ROOT / "topologies").glob("*.yml")):
@@ -432,6 +458,7 @@ def test_aws_deployment_collection_parametrizes_suite_topology_ids():
         "required_packages",
     ):
         assert topology_id in out
+    assert "test_15_verify_extra_disks" in out
     assert "[single_node]" not in out
     assert "2site-idxc_shc_mc_ds_hf_uf" not in out
     assert "NO_CONFIGS_FOUND" not in out
@@ -725,6 +752,7 @@ def test_ccm_deployment_collection_parametrizes_es_topology_ids():
     assert "test_12_wait_for_kvstore" in out
     assert "test_13_verify_itsi" in out
     assert "test_14_verify_es" in out
+    assert "test_15_verify_extra_disks" in out
 
 
 def test_ccm_runner_and_umbrella_skip_without_token():

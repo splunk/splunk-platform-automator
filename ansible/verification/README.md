@@ -267,6 +267,15 @@ spa run verification/verify_itsi
 spa run verification/verify_itsi -- -e fail_on_mismatch=true
 ```
 
+### 12. `verify_extra_disks.yml`
+
+Asserts each `spa_extra_disks` mount is an active non-root filesystem whose fstab entry uses `UUID=` with `nofail`, size is greater than 0, and fstype matches `filesystem` (xfs when omitted). When `spa_extra_disks` is empty, the playbook ends with exit 0.
+
+**Usage:**
+```bash
+spa run verification/verify_extra_disks
+```
+
 ## Integration with Tests
 
 The verification playbooks are integrated into the pytest suite in `tests/test_deployment.py`:

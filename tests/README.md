@@ -85,6 +85,7 @@ Each topology is composed (provider YAML + topology YAML + suite OS hook), then 
 | 12 | `test_12_wait_for_kvstore` | `spa run verification/wait_for_kvstore` (skip without `search_head`) |
 | 13 | `test_13_verify_itsi` | `spa run verification/verify_itsi -- -e fail_on_mismatch=true` (playbook exits 0 when no installed `premium_app: itsi`) |
 | 14 | `test_14_verify_es` | `spa run verification/verify_es -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: es`) |
+| 15 | `test_15_verify_extra_disks` | `spa run verification/verify_extra_disks` (playbook exits 0 when `spa_extra_disks` is empty; `required_packages` asserts `/splunkdata/hot` xfs and `/splunkdata/cold` ext4) |
 
 Teardown (fixture): `spa destroy --yes`.
 
@@ -96,7 +97,7 @@ AWS suite topologies (33 hosts when run together). `single_node.yml` stays in `t
 | `cm_2idxc_3shc_ds` | C3, integer RF/SF, no site | RHEL |
 | `single_node_itsi` | S1 lab, SH+IDX+LM, `premium_app: itsi`, Java 21 | RHEL |
 | `2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps` | Kitchen sink, `idxc_rf: 2`, clustered ITSI on `shc1` | RHEL |
-| `required_packages` | UF-only guest-package proof; extra UFs Ubuntu+Amazon Linux+Debian; `t3.small` | RHEL |
+| `required_packages` | UF-only guest-package proof; extra UFs Ubuntu+Amazon Linux+Debian; `t3.small`; two extra EBS volumes (`/splunkdata/hot` xfs, `/splunkdata/cold` ext4) | RHEL |
 
 CCM suite topologies (ES live path plus guest-package UFs; 20 hosts when run together). Do not add the ES topologies to `suites/aws.yml`. Default runner is one xdist worker per topology (six today). Pass `-n 1` for serial:
 

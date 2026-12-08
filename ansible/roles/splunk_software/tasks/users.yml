@@ -48,3 +48,12 @@
       if [ -f ~/.bashrc.splunk ]; then
         . ~/.bashrc.splunk
       fi
+
+- name: Chown extra disk mountpoints
+  tags:
+    - splunk
+    - splunk_software
+  ansible.builtin.include_tasks: extra_disks_chown.yml
+  when:
+    - spa_extra_disks | default([]) | length > 0
+    - ansible_facts['os_family'] | default('') | lower != 'windows'
