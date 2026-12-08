@@ -90,16 +90,17 @@ Each topology is composed (provider YAML + topology YAML + suite OS hook), then 
 | 12 | `test_12_wait_for_kvstore` | `spa run verification/wait_for_kvstore` (skip without `search_head`) |
 | 13 | `test_13_verify_itsi` | `spa run verification/verify_itsi -- -e fail_on_mismatch=true` (playbook exits 0 when no installed `premium_app: itsi`) |
 | 14 | `test_14_verify_es` | `spa run verification/verify_es -- -e fail_on_mismatch=true` (skip when the composed config has no installed `premium_app: es`) |
-| 15 | `test_15_verify_extra_disks` | `spa run verification/verify_extra_disks` (playbook exits 0 when `spa_extra_disks` is empty; `required_packages` asserts `/splunkdata/hot` xfs and `/splunkdata/cold` ext4) |
+| 15 | `test_15_verify_extra_disks` | `spa run verification/verify_extra_disks` (playbook exits 0 when `spa_extra_disks` is empty; `required_packages`, `single_node`, and `single_node_es` assert `/splunkdata/hot` xfs and `/splunkdata/cold` ext4) |
 
 Teardown (fixture): `spa destroy --yes`.
 
-AWS suite topologies (33 hosts when run together). `single_node.yml` stays in `topologies/` for later opt-in (not in this suite):
+AWS suite topologies (34 hosts when run together):
 
 | id | Notes | Suite OS |
 |----|--------|----------|
 | `2idx_sh_ds_hf_uf` | D1 standalone indexers, SH+MC+LM, DS, HF, UF; extra UFs Ubuntu+RHEL | Amazon Linux |
 | `cm_2idxc_3shc_ds` | C3, integer RF/SF, no site | RHEL |
+| `single_node` | S1 smoke, SH+IDX; extra EBS `/splunkdata/hot` xfs and `/splunkdata/cold` ext4 as indexer volumes | RHEL |
 | `single_node_itsi` | S1 lab, SH+IDX+LM, `premium_app: itsi`, Java 21 | RHEL |
 | `2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps` | Kitchen sink, `idxc_rf: 2`, clustered ITSI on `shc1` | RHEL |
 | `required_packages` | UF-only guest-package proof; extra UFs Ubuntu+Amazon Linux+Debian; `t3.small`; two extra EBS volumes (`/splunkdata/hot` xfs, `/splunkdata/cold` ext4) | RHEL |
@@ -108,7 +109,7 @@ CCM suite topologies (ES live path plus guest-package UFs; 20 hosts when run tog
 
 | id | Notes | Suite OS |
 |----|--------|----------|
-| `single_node_es` | S1 lab, SH+IDX+LM, `premium_app: es`, TA-nix, TA-windows, Cisco ASA, Sysmon, Palo Alto | RHEL |
+| `single_node_es` | S1 lab, SH+IDX+LM, `premium_app: es`, TA-nix, TA-windows, Cisco ASA, Sysmon, Palo Alto; extra EBS `/splunkdata/hot` xfs and `/splunkdata/cold` ext4 as indexer volumes | RHEL |
 | `cm_2idxc_3shc_ds_es_sh` | C3 plus standalone ES SH `es` (`hosts_whitelist`); TAs pin to `es` | RHEL |
 | `cm_2idxc_sh_3shc_es_ds` | Dedicated ES SHC `shc_es` (`shc_whitelist`); TAs pin to `shc_es` | RHEL |
 | `required_packages_rhel` | UF-only guest-package proof; shares `required_packages.yml`; two extra EBS volumes (`/splunkdata/hot` xfs, `/splunkdata/cold` ext4, `ebs_size: 50`) | RHEL |

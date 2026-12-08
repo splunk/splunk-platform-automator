@@ -9,6 +9,11 @@ topologies:
       uf-rhel: rhel
   - id: cm_2idxc_3shc_ds
     os: rhel
+  - id: single_node
+    os: rhel
+    additional_volumes:
+      - {device_name: /dev/xvdb, volume_size: 8, mount: /splunkdata/hot}
+      - {device_name: /dev/xvdc, volume_size: 8, mount: /splunkdata/cold, filesystem: ext4}
   - id: single_node_itsi
     os: rhel
   - id: 2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps

@@ -35,6 +35,33 @@ MOCK_AMIS = {
     "debian": {"ami_id": "ami-0aa11bb22cc33dd04", "suggested_ssh_username": "admin"},
 }
 
+AWS_EXTRA_VOLUMES = [
+    {"device_name": "/dev/xvdb", "volume_size": 8, "mount": "/splunkdata/hot"},
+    {
+        "device_name": "/dev/xvdc",
+        "volume_size": 8,
+        "mount": "/splunkdata/cold",
+        "filesystem": "ext4",
+    },
+]
+CCM_EBS_STORAGE = {
+    "ebs_count": 2,
+    "ebs_size": 50,
+    "volumes": [
+        {"mount": "/splunkdata/hot"},
+        {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+    ],
+}
+INDEXER_VOLUMES = {
+    "hot": {"path": "/splunkdata/hot", "maxVolumeDataSizeMB": 4096},
+    "cold": {"path": "/splunkdata/cold"},
+}
+VOLUME_DEFAULTS = {
+    "VolumeDataSize_Free_MB": 1024,
+    "homePath": "hot",
+    "coldPath": "cold",
+}
+
 
 def _ami_resolver(os_key: str, region: str) -> dict:
     assert region == "eu-central-1"
@@ -273,6 +300,7 @@ def test_composed_aws_topologies_match_schema(tmp_path):
     for topology_id in (
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
         "required_packages",
@@ -325,7 +353,7 @@ def test_aws_single_node_itsi_compose_has_premium_app_and_java21():
     assert "java-21-openjdk" in packages
 
 
-def test_aws_suite_file_lists_five_topologies_and_os_map():
+def test_aws_suite_file_lists_six_topologies_and_os_map():
     suite = load_suite(DEPLOYMENT_ROOT, "aws")
     assert suite["provider"] == "aws"
     assert suite["pytest_mark"] == "aws"
@@ -333,6 +361,7 @@ def test_aws_suite_file_lists_five_topologies_and_os_map():
     assert ids == [
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
         "required_packages",
@@ -344,6 +373,8 @@ def test_aws_suite_file_lists_five_topologies_and_os_map():
         "uf-rhel": "rhel",
     }
     assert by_id["cm_2idxc_3shc_ds"]["os"] == "rhel"
+    assert by_id["single_node"]["os"] == "rhel"
+    assert by_id["single_node"]["additional_volumes"] == AWS_EXTRA_VOLUMES
     assert by_id["single_node_itsi"]["os"] == "rhel"
     assert by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]["os"] == "rhel"
     assert by_id["required_packages"]["os"] == "rhel"
@@ -353,6 +384,7 @@ def test_aws_suite_file_lists_five_topologies_and_os_map():
         "pkg-al": "amazon_linux",
         "pkg-debian": "debian",
     }
+    assert "extra_ufs" not in by_id["single_node"]
     assert "extra_ufs" not in by_id["single_node_itsi"]
     assert "extra_ufs" not in by_id["2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps"]
     assert (DEPLOYMENT_ROOT / "topologies" / "single_node.yml").is_file()
@@ -366,15 +398,7 @@ def test_aws_required_packages_compose_includes_additional_volumes():
         ami_resolver=_ami_resolver,
     )
     vols = ((composed.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
-    assert vols == [
-        {"device_name": "/dev/xvdb", "volume_size": 8, "mount": "/splunkdata/hot"},
-        {
-            "device_name": "/dev/xvdc",
-            "volume_size": 8,
-            "mount": "/splunkdata/cold",
-            "filesystem": "ext4",
-        },
-    ]
+    assert vols == AWS_EXTRA_VOLUMES
     other = compose_deployment_config(
         PROJECT_ROOT / "tests",
         suite_id="aws",
@@ -382,6 +406,23 @@ def test_aws_required_packages_compose_includes_additional_volumes():
         ami_resolver=_ami_resolver,
     )
     assert not ((other.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
+
+
+def test_aws_single_node_compose_includes_extra_disks_and_indexer_volumes():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="aws",
+        topology_id="single_node",
+        ami_resolver=_ami_resolver,
+    )
+    vols = ((composed.get("terraform") or {}).get("aws") or {}).get("additional_volumes")
+    assert vols == AWS_EXTRA_VOLUMES
+    defaults = composed.get("splunk_defaults") or {}
+    assert defaults.get("splunk_indexer_volumes") == INDEXER_VOLUMES
+    assert defaults.get("splunk_volume_defaults") == VOLUME_DEFAULTS
+    hosts = composed.get("splunk_hosts") or []
+    assert len(hosts) == 1
+    assert set(hosts[0]["roles"]) == {"indexer", "search_head"}
 
 
 def test_live_topologies_are_provider_free_and_aws_provider_has_no_ami():
@@ -453,13 +494,14 @@ def test_aws_deployment_collection_parametrizes_suite_topology_ids():
     for topology_id in (
         "2idx_sh_ds_hf_uf",
         "cm_2idxc_3shc_ds",
+        "single_node",
         "single_node_itsi",
         "2site_idxc_shc_mc_ds_sh_hf_uf_itsi_apps",
         "required_packages",
     ):
         assert topology_id in out
+    assert "[single_node]" in out
     assert "test_15_verify_extra_disks" in out
-    assert "[single_node]" not in out
     assert "2site-idxc_shc_mc_ds_hf_uf" not in out
     assert "NO_CONFIGS_FOUND" not in out
 
@@ -511,15 +553,11 @@ def test_ccm_suite_file_lists_es_topologies():
         assert row["topology"] == "required_packages"
         assert "extra_ufs" not in row
         assert "instance_type" not in row
-        assert row["ebs_storage"] == {
-            "ebs_count": 2,
-            "ebs_size": 50,
-            "volumes": [
-                {"mount": "/splunkdata/hot"},
-                {"mount": "/splunkdata/cold", "filesystem": "ext4"},
-            ],
-        }
+        assert row["ebs_storage"] == CCM_EBS_STORAGE
+    assert by_id["single_node_es"]["ebs_storage"] == CCM_EBS_STORAGE
     for topology_id in ES_TOPOLOGY_IDS:
+        if topology_id == "single_node_es":
+            continue
         assert "ebs_storage" not in by_id[topology_id]
 
 
@@ -631,21 +669,20 @@ def test_ccm_required_packages_rhel_compose_includes_ebs_storage():
         os_resolver=_os_resolver,
     )
     ebs = (composed.get("ccm") or {}).get("ebs_storage")
-    assert ebs == {
-        "ebs_count": 2,
-        "ebs_size": 50,
-        "volumes": [
-            {"mount": "/splunkdata/hot"},
-            {"mount": "/splunkdata/cold", "filesystem": "ext4"},
-        ],
-    }
-    es = compose_deployment_config(
+    assert ebs == CCM_EBS_STORAGE
+
+
+def test_ccm_single_node_es_compose_includes_extra_disks_and_indexer_volumes():
+    composed = compose_deployment_config(
         PROJECT_ROOT / "tests",
         suite_id="ccm",
         topology_id="single_node_es",
         os_resolver=_os_resolver,
     )
-    assert not ((es.get("ccm") or {}).get("ebs_storage"))
+    assert (composed.get("ccm") or {}).get("ebs_storage") == CCM_EBS_STORAGE
+    defaults = composed.get("splunk_defaults") or {}
+    assert defaults.get("splunk_indexer_volumes") == INDEXER_VOLUMES
+    assert defaults.get("splunk_volume_defaults") == VOLUME_DEFAULTS
 
 
 def test_ccm_hook_never_writes_terraform_aws():
