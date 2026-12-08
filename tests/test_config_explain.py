@@ -320,6 +320,17 @@ def test_explain_additional_volumes_mutation_command():
     assert "additional_volumes" in host_shown
 
 
+def test_explain_ccm_volumes_mutation_command():
+    """Mutation command for CCM ebs_storage.volumes. Lists stay JSON tokens."""
+    data = explain_config("ccm.ebs_storage.volumes")
+    shown = data.get("example") or data["command"]
+    assert shown == "spa config set ccm.ebs_storage.volumes VALUE"
+    assert data["type"] == "list[object]"
+    names = {item["name"] for item in data.get("fields") or []}
+    assert {"mount", "filesystem"} <= names
+    assert "device_name" not in names
+
+
 def test_explain_does_not_borrow_another_feature_snippet():
     """CFG-CLI-007. Example comes from recommended or the selected feature, not the first catalog hit."""
     data = explain_config("terraform.aws.region")

@@ -511,6 +511,16 @@ def test_ccm_suite_file_lists_es_topologies():
         assert row["topology"] == "required_packages"
         assert "extra_ufs" not in row
         assert "instance_type" not in row
+        assert row["ebs_storage"] == {
+            "ebs_count": 2,
+            "ebs_size": 50,
+            "volumes": [
+                {"mount": "/splunkdata/hot"},
+                {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+            ],
+        }
+    for topology_id in ES_TOPOLOGY_IDS:
+        assert "ebs_storage" not in by_id[topology_id]
 
 
 def test_ccm_hook_is_registered_and_os_family_matches_survey_ids():
@@ -611,6 +621,31 @@ def test_composed_required_packages_ccm_one_host_per_os_family(tmp_path):
         staged = tmp_path / ("%s.yml" % topology_id)
         staged.write_text(yaml.safe_dump(composed, sort_keys=False), encoding="utf-8")
         validate_config_file(str(staged))
+
+
+def test_ccm_required_packages_rhel_compose_includes_ebs_storage():
+    composed = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="ccm",
+        topology_id="required_packages_rhel",
+        os_resolver=_os_resolver,
+    )
+    ebs = (composed.get("ccm") or {}).get("ebs_storage")
+    assert ebs == {
+        "ebs_count": 2,
+        "ebs_size": 50,
+        "volumes": [
+            {"mount": "/splunkdata/hot"},
+            {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+        ],
+    }
+    es = compose_deployment_config(
+        PROJECT_ROOT / "tests",
+        suite_id="ccm",
+        topology_id="single_node_es",
+        os_resolver=_os_resolver,
+    )
+    assert not ((es.get("ccm") or {}).get("ebs_storage"))
 
 
 def test_ccm_hook_never_writes_terraform_aws():

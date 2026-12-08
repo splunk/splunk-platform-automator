@@ -146,9 +146,12 @@ os:
 | `ccm.business_description` | string | optional | Free-text description next to business_purpose. No default. Omit the key to set no description. |
 | `ccm.business_purpose` | enum | optional; default='DeveloperInstance'; allowed=DeveloperInstance\|SalesOpportunity\|SupportCase | Reason shown in the CCM GUI. |
 | `ccm.disk_storage` | enum | optional; default=50; allowed=50\|100\|200\|250\|500\|1024\|2048 | CCM instance root disk size in GB. One of 50, 100, 200, 250, 500, 1024, or 2048. |
-| `ccm.ebs_storage` | object | optional | Extra attached volumes. Holds no value itself. Omit the key for no extra volumes. |
+| `ccm.ebs_storage` | object | optional | Extra attached EBS disks. Holds no value itself. Omit the key for no extra disks. |
 | `ccm.ebs_storage.ebs_count` | integer | optional; ge=1; le=3 | Number of extra attached volumes. Minimum 1, maximum 3. No default. Omit ebs_storage for no extra volumes. |
 | `ccm.ebs_storage.ebs_size` | enum | optional; allowed=50\|100\|300 | Size in GB of each extra volume. One of 50, 100, or 300. No default. Omit ebs_storage for no extra volumes. |
+| `ccm.ebs_storage.volumes` | list[object] | optional; max_length=3 | Guest mounts for extra attached volumes, in ebs_count order. Holds no value itself. When set, length must equal ebs_count. Omit the key to attach extra volumes without formatting them. |
+| `ccm.ebs_storage.volumes[].filesystem` | enum | optional; default='xfs'; allowed=xfs\|ext4 | Guest filesystem for this CCM extra disk. |
+| `ccm.ebs_storage.volumes[].mount` | string | required | Absolute guest path where this CCM extra disk is mounted. Not /. Required. Extra volumes attach at provision from ebs_count and ebs_size. SPA does not PATCH extra disks after create. Recreate the CCM deployment to change the attached set. Missing disks fail guest format and mount. |
 | `ccm.instance_type` | string | optional | CCM instance type for every host. A live CCM catalog value, not an AWS AMI id. CCM has no per-host instance type. No default. Omit the key to set none. |
 | `ccm.key_name` | string | optional | CCM SSH key name (ssh_key_name on create). No default. Omit the key to set none. |
 | `ccm.name` | string | optional; min_length=5; max_length=100; pattern=^[a-zA-Z0-9][\w-]*[a-zA-Z0-9]$ | CCM deployment name. Default is the env directory basename when it matches CCM's 5-100 character pattern. Omit the key to keep that. |

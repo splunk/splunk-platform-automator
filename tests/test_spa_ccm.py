@@ -382,7 +382,14 @@ def test_ccm_provision_posts_ebs_storage_when_configured(tmp_path):
         ]
     )
     config = dict(_CCM_CONFIG)
-    config["ebs_storage"] = {"ebs_count": 2, "ebs_size": 100}
+    config["ebs_storage"] = {
+        "ebs_count": 2,
+        "ebs_size": 100,
+        "volumes": [
+            {"mount": "/splunkdata/hot"},
+            {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+        ],
+    }
     provider = CcmProvider(
         paths,
         config,
@@ -392,6 +399,9 @@ def test_ccm_provision_posts_ebs_storage_when_configured(tmp_path):
     provider.provision([])
     body = json.loads(opener.requests[0].data.decode("utf-8"))
     assert body["ebs_storage"] == {"ebs_count": 2, "ebs_size": 100}
+    assert "volumes" not in body["ebs_storage"]
+    assert "mount" not in body["ebs_storage"]
+    assert "filesystem" not in body["ebs_storage"]
 
 
 def test_ccm_provision_polls_until_req_state_ready(tmp_path):

@@ -118,7 +118,7 @@ If remaining omitted hardware (the example already set instance type), do not re
 
 If the provider is `aws`, remaining hardware is instance type and root volume. Mention `terraform.aws.additional_volumes` the same way as `root_volume_size`: only when the operator wants extra attached volumes. Do not add the list by default. Any later change to that list replaces the instance.
 
-If the provider is `ccm` (only when CCM is in play), size from `spa provider ccm survey` and the list commands, not an AWS catalog. Follow `data.next`: set `ccm.instance_type` and `ccm.disk_storage` once for all hosts; do not ask per role. CCM has no per-host instance type.
+If the provider is `ccm` (only when CCM is in play), size from `spa provider ccm survey` and the list commands, not an AWS catalog. Follow `data.next`: set `ccm.instance_type` and `ccm.disk_storage` once for all hosts; do not ask per role. CCM has no per-host instance type. Mention `ccm.ebs_storage` the same way as AWS `additional_volumes`: only when the operator wants extra attached volumes. Set `volumes` (length must equal `ebs_count`) to format and mount them. Omit `volumes` for attach-only. Do not add extra volumes by default. Extra disks attach at provision; recreate the CCM deployment to change the attached set.
 
 If the provider is `virtualbox`, a normal init already settled hardware (`memory`, `cpus`, `box`). The example's 50 GB `virtualbox.root_disk_size` is the lab size; do not ask it again. Mention `virtualbox.additional_disks` only when the operator wants extra raw disks. Do not follow the hardware `instance_type` search for VirtualBox.
 

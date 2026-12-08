@@ -12,8 +12,11 @@ and nvme id-ctrl --vendor-specific (long option). Do not pass -v or -V:
 nvme-cli 1.x used -v for vendor-specific; 2.x moved that to -V and made
 -v verbose. Amazon Linux ebsnvme-id is an additional path when present.
 
-CCM unused-EBS NVMe order and VirtualBox /dev/disk/by-path attach order
-are slice 3 and 4; this module only matches AWS device_name in slice 2.
+CCM unused-EBS NVMe order: sort by NVMe Identify Controller vendor mapping
+name when present (CCM attaches EBS; Nitro VS field is the same AWS field).
+Fall back to NVMe node order, skipping root, when mapping names are absent.
+Live CCM guests have not confirmed the VS field in this slice.
+VirtualBox /dev/disk/by-path attach order is slice 4.
 """
 import json
 import os
@@ -213,6 +216,47 @@ def match_aws_device(device_name, state):
     return None
 
 
+def _nvme_node_key(path):
+    match = re.search(r"nvme(\d+)n(\d+)", path or "")
+    if match:
+        return (int(match.group(1)), int(match.group(2)))
+    return (1 << 30, 0)
+
+
+def unused_ebs_nvme_disks(state, used=None):
+    """Unused EBS NVMe whole disks in stable order, skipping root.
+
+    Prefer mapping-name sort when extra disks expose the NVMe vendor mapping
+    (same AWS identity field CCM EBS volumes inherit). Otherwise NVMe node
+    order. Do not rank disks by size.
+    """
+    used = set(used or [])
+    maps = state.get("nvme_maps") or {}
+    candidates = []
+    for disk in state.get("disks") or []:
+        path = disk.get("path") or ""
+        if not path.startswith("/dev/nvme"):
+            continue
+        if _is_root_disk(disk, state):
+            continue
+        if _dev_path(path) in used:
+            continue
+        candidates.append(disk)
+
+    extra_maps = [maps.get(disk.get("path")) for disk in candidates if maps.get(disk.get("path"))]
+    if extra_maps:
+        def mapping_key(disk):
+            mapping = maps.get(disk.get("path") or "") or ""
+            if mapping:
+                return (0, normalize_mapping_name(mapping))
+            return (1, _nvme_node_key(disk.get("path") or ""))
+
+        candidates.sort(key=mapping_key)
+    else:
+        candidates.sort(key=lambda disk: _nvme_node_key(disk.get("path") or ""))
+    return candidates
+
+
 def _item_filesystem(item):
     fstype = (item or {}).get("filesystem")
     if fstype:
@@ -238,9 +282,12 @@ def assign_disks(items, state, hostname=""):
     Jinja treats dict.items as the items() method, not a JSON field.
 
     An item whose mount is already in fstab by UUID and currently mounted is
-    done. Unmatched items are matched by AWS device_name. Disks that already
-    have a filesystem are assigned without reformatting. If fewer candidate
-    disks remain than unmatched items, fail naming the host and missing mounts.
+    done. Unmatched items with device_name match AWS identity. Items without
+    device_name (CCM volumes in count order) take unused EBS NVMe disks in
+    mapping-name order, or NVMe node order when mapping names are absent.
+    Disks that already have a filesystem are assigned without reformatting.
+    If fewer candidate disks remain than unmatched items, fail naming the
+    host and missing mounts.
     """
     items = list(items or [])
     state = state or {}
@@ -276,13 +323,30 @@ def assign_disks(items, state, hostname=""):
         unmatched.append(item)
 
     missing = []
+    ccm_queue = None
     for item in unmatched:
         device_name = item.get("device_name")
         path = match_aws_device(device_name, state) if device_name else None
         disk = _disk_by_path(state, path) if path else None
-        if not disk or _dev_path(path) in used or _is_root_disk(disk, state):
-            missing.append(item.get("mount") or device_name or "?")
-            continue
+        if device_name:
+            if not disk or _dev_path(path) in used or _is_root_disk(disk, state):
+                missing.append(item.get("mount") or device_name or "?")
+                continue
+        else:
+            if ccm_queue is None:
+                ccm_queue = unused_ebs_nvme_disks(state, used)
+            disk = None
+            while ccm_queue:
+                cand = ccm_queue.pop(0)
+                cand_path = cand.get("path") or ""
+                if _dev_path(cand_path) in used or _is_root_disk(cand, state):
+                    continue
+                disk = cand
+                path = cand_path
+                break
+            if not disk:
+                missing.append(item.get("mount") or "?")
+                continue
         used.add(_dev_path(path))
         assigned.append(
             _item_result(

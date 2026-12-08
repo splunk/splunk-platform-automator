@@ -144,10 +144,11 @@ def _connection_address(host):
 
 
 def resolve_spa_extra_disks(host, config=None):
-    """Host terraform.aws additional_volumes, else the global list, else [].
+    """Host terraform.aws additional_volumes, else the global AWS list, else CCM volumes, else [].
 
+    AWS host or global additional_volumes still wins. CCM publishes
+    ccm.ebs_storage.volumes in count order. Do not publish the whole ccm block.
     VirtualBox per-host additional_disks stay in _HOST_VAR_SKIP until slice 4.
-    Do not publish the whole ccm block; CCM volumes are slice 3.
     """
     host = host if isinstance(host, dict) else {}
     config = config if isinstance(config, dict) else {}
@@ -157,7 +158,11 @@ def resolve_spa_extra_disks(host, config=None):
         return list(volumes) if isinstance(volumes, list) else []
     global_aws = ((config.get("terraform") or {}) if isinstance(config.get("terraform"), dict) else {}).get("aws") or {}
     volumes = global_aws.get("additional_volumes") if isinstance(global_aws, dict) else None
-    return list(volumes) if isinstance(volumes, list) else []
+    if isinstance(volumes, list):
+        return list(volumes)
+    ebs = ((config.get("ccm") or {}) if isinstance(config.get("ccm"), dict) else {}).get("ebs_storage") or {}
+    ccm_volumes = ebs.get("volumes") if isinstance(ebs, dict) else None
+    return list(ccm_volumes) if isinstance(ccm_volumes, list) else []
 
 
 def publish_host_vars(inventory, hostname, splunkhost, all_vars=None, config=None, env_dir=None):

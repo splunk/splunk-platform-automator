@@ -11,9 +11,27 @@ topologies:
   - id: required_packages_rhel
     topology: required_packages
     os: rhel
+    ebs_storage:
+      ebs_count: 2
+      ebs_size: 50
+      volumes:
+        - {mount: /splunkdata/hot}
+        - {mount: /splunkdata/cold, filesystem: ext4}
   - id: required_packages_ubuntu
     topology: required_packages
     os: ubuntu
+    ebs_storage:
+      ebs_count: 2
+      ebs_size: 50
+      volumes:
+        - {mount: /splunkdata/hot}
+        - {mount: /splunkdata/cold, filesystem: ext4}
   - id: required_packages_amazon_linux
     topology: required_packages
     os: amazon_linux
+    ebs_storage:
+      ebs_count: 2
+      ebs_size: 50
+      volumes:
+        - {mount: /splunkdata/hot}
+        - {mount: /splunkdata/cold, filesystem: ext4}

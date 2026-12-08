@@ -208,6 +208,8 @@ features:
       these knobs. operating_system and instance_type are live CCM catalog values,
       not AMI ids. disk_storage is the CCM root-disk catalog, not terraform.aws.root_volume_size.
       ssh_username is always splunker for every CCM OS flavor.
+      Set ebs_storage when the lab needs extra attached volumes. Set volumes to
+      format and mount them in count order; omit volumes for attach-only.
     when_not_to_use: >-
       Public aws, virtualbox, or external labs. Do not use a CCM Splunk install
       (type=splunk); SPA keeps topology and the Splunk install.
@@ -231,6 +233,10 @@ features:
       - ccm.ebs_storage
       - ccm.ebs_storage.ebs_count
       - ccm.ebs_storage.ebs_size
+      - ccm.ebs_storage.volumes
+      - path: ccm.ebs_storage.volumes[].mount
+        note: Extra volumes attach at provision from ebs_count and ebs_size. SPA does not PATCH extra disks after create. Recreate the CCM deployment to change the attached set. Missing disks fail guest format and mount.
+      - ccm.ebs_storage.volumes[].filesystem
     snippet: |
       ccm:
         instance_type: t3a.medium

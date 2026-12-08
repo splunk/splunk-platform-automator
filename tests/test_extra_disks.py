@@ -77,6 +77,65 @@ def test_inventory_spa_extra_disks_empty_without_additional_volumes():
     assert inventory.hosts["idx1"]["spa_extra_disks"] == []
 
 
+_CCM_VOLS = [
+    {"mount": "/splunkdata/hot"},
+    {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+]
+
+
+def test_inventory_publishes_ccm_volumes_in_count_order():
+    module = _inventory_module()
+    inventory = _Inventory()
+    config = {
+        "ccm": {
+            "ebs_storage": {
+                "ebs_count": 2,
+                "ebs_size": 50,
+                "volumes": _CCM_VOLS,
+            }
+        },
+        "splunk_hosts": [{"name": "pkg", "roles": ["universal_forwarder"]}],
+    }
+    module.publish_host_vars(
+        inventory, "pkg", config["splunk_hosts"][0], config=config
+    )
+    assert inventory.hosts["pkg"]["spa_extra_disks"] == _CCM_VOLS
+    assert "ccm" not in inventory.hosts["pkg"]
+
+
+def test_inventory_aws_additional_volumes_wins_over_ccm():
+    module = _inventory_module()
+    inventory = _Inventory()
+    config = {
+        "terraform": {"aws": {"additional_volumes": [_AWS_VOLS[0]]}},
+        "ccm": {
+            "ebs_storage": {
+                "ebs_count": 2,
+                "ebs_size": 50,
+                "volumes": _CCM_VOLS,
+            }
+        },
+        "splunk_hosts": [{"name": "idx1", "roles": ["indexer"]}],
+    }
+    module.publish_host_vars(
+        inventory, "idx1", config["splunk_hosts"][0], config=config
+    )
+    assert inventory.hosts["idx1"]["spa_extra_disks"] == [_AWS_VOLS[0]]
+
+
+def test_inventory_ccm_omit_volumes_is_empty():
+    module = _inventory_module()
+    inventory = _Inventory()
+    config = {
+        "ccm": {"ebs_storage": {"ebs_count": 2, "ebs_size": 50}},
+        "splunk_hosts": [{"name": "pkg", "roles": ["universal_forwarder"]}],
+    }
+    module.publish_host_vars(
+        inventory, "pkg", config["splunk_hosts"][0], config=config
+    )
+    assert inventory.hosts["pkg"]["spa_extra_disks"] == []
+
+
 def _helper():
     spec = importlib.util.spec_from_file_location("spa_discover_extra_disks", _HELPER)
     module = importlib.util.module_from_spec(spec)
@@ -303,6 +362,77 @@ def test_helper_nvme_id_ctrl_uses_long_options_not_short_v():
     for argv in calls:
         assert "-v" not in argv
         assert "-V" not in argv
+
+
+def test_helper_ccm_sorts_unused_nvme_by_mapping_name():
+    """CCM volumes in count order map onto unused EBS NVMe sorted by mapping name."""
+    helper = _helper()
+    state = _nitro_state(
+        nvme_maps={
+            "/dev/nvme0n1": "/dev/xvda",
+            "/dev/nvme1n1": "/dev/xvdc",
+            "/dev/nvme2n1": "/dev/xvdb",
+        }
+    )
+    result = helper.assign_disks(_CCM_VOLS, state, hostname="ccm-rhel")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/nvme2n1"
+    assert by_mount["/splunkdata/hot"]["filesystem"] == "xfs"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/nvme1n1"
+    assert by_mount["/splunkdata/cold"]["filesystem"] == "ext4"
+
+
+def test_helper_ccm_falls_back_to_nvme_node_order_without_mapping_names():
+    helper = _helper()
+    state = _nitro_state(nvme_maps={})
+    state["disks"] = [
+        {"path": "/dev/nvme0n1", "fstype": "xfs", "uuid": "root-uuid", "serial": "volroot"},
+        {"path": "/dev/nvme2n1", "fstype": "", "uuid": "", "serial": "volcold"},
+        {"path": "/dev/nvme1n1", "fstype": "", "uuid": "", "serial": "volhot"},
+    ]
+    result = helper.assign_disks(_CCM_VOLS, state, hostname="ccm-ubuntu")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/nvme1n1"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/nvme2n1"
+
+
+def test_helper_ccm_does_not_identify_extra_disks_by_size():
+    helper = _helper()
+    state = _nitro_state(
+        nvme_maps={
+            "/dev/nvme0n1": "/dev/xvda",
+            "/dev/nvme1n1": "/dev/xvdc",
+            "/dev/nvme2n1": "/dev/xvdb",
+        }
+    )
+    state["disks"][1]["size"] = 50
+    state["disks"][2]["size"] = 50
+    result = helper.assign_disks(_CCM_VOLS, state, hostname="ccm-al")
+    assert result["ok"] is True
+    by_mount = {row["mount"]: row for row in result["disks"]}
+    assert by_mount["/splunkdata/hot"]["device"] == "/dev/nvme2n1"
+    assert by_mount["/splunkdata/cold"]["device"] == "/dev/nvme1n1"
+
+
+def test_helper_ccm_skips_root_and_fails_when_fewer_disks():
+    helper = _helper()
+    state = _nitro_state()
+    state["disks"] = [
+        {"path": "/dev/nvme0n1", "fstype": "xfs", "uuid": "root-uuid", "serial": "volroot"},
+        {"path": "/dev/nvme1n1", "fstype": "", "uuid": "", "serial": "volhot"},
+    ]
+    state["nvme_maps"] = {
+        "/dev/nvme0n1": "/dev/xvda",
+        "/dev/nvme1n1": "/dev/xvdb",
+    }
+    result = helper.assign_disks(_CCM_VOLS, state, hostname="ccm-rhel")
+    assert result["ok"] is False
+    assert "ccm-rhel" in result["error"]
+    assert "/splunkdata/cold" in result["error"]
+    for row in result["disks"]:
+        assert row.get("device") != "/dev/nvme0n1"
 
 
 def test_helper_result_uses_disks_key_not_items():

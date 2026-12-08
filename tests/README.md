@@ -106,9 +106,9 @@ CCM suite topologies (ES live path plus guest-package UFs; 20 hosts when run tog
 | `single_node_es` | S1 lab, SH+IDX+LM, `premium_app: es`, TA-nix, TA-windows, Cisco ASA, Sysmon, Palo Alto | RHEL |
 | `cm_2idxc_3shc_ds_es_sh` | C3 plus standalone ES SH `es` (`hosts_whitelist`); TAs pin to `es` | RHEL |
 | `cm_2idxc_sh_3shc_es_ds` | Dedicated ES SHC `shc_es` (`shc_whitelist`); TAs pin to `shc_es` | RHEL |
-| `required_packages_rhel` | UF-only guest-package proof; shares `required_packages.yml` | RHEL |
-| `required_packages_ubuntu` | Same topology YAML; one CCM stack per OS family | Ubuntu |
-| `required_packages_amazon_linux` | Same topology YAML; CCM catalog has no Debian | Amazon Linux |
+| `required_packages_rhel` | UF-only guest-package proof; shares `required_packages.yml`; two extra EBS volumes (`/splunkdata/hot` xfs, `/splunkdata/cold` ext4, `ebs_size: 50`) | RHEL |
+| `required_packages_ubuntu` | Same topology YAML; one CCM stack per OS family; same extra EBS volumes | Ubuntu |
+| `required_packages_amazon_linux` | Same topology YAML; CCM catalog has no Debian; same extra EBS volumes | Amazon Linux |
 
 One guest family for every Enterprise host in a composed config (including HF). Only extra **UF** hosts from the AWS suite may differ. CCM rejects `extra_ufs` (use a suite `topology:` alias and one stack per OS family instead). Debian is AWS-only: the live CCM catalog has no Debian image.
 

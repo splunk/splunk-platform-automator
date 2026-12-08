@@ -1122,6 +1122,164 @@ class TestCcmConfig:
         assert "no per-host instance type" in text.lower()
 
 
+_CCM_EXTRA_VOLUMES = [
+    {"mount": "/splunkdata/hot"},
+    {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+]
+
+
+class TestCcmEbsStorageVolumes:
+    """ccm.ebs_storage.volumes: guest mount/filesystem in ebs_count order."""
+
+    def test_volumes_accepts_count_order_list(self):
+        result = validate_config(
+            _ccm_config(
+                ebs_storage={
+                    "ebs_count": 2,
+                    "ebs_size": 100,
+                    "volumes": _CCM_EXTRA_VOLUMES,
+                }
+            )
+        )
+        vols = result.ccm.ebs_storage.volumes
+        assert len(vols) == 2
+        assert vols[0].mount == "/splunkdata/hot"
+        assert vols[0].filesystem is None
+        assert vols[1].mount == "/splunkdata/cold"
+        assert vols[1].filesystem == "ext4"
+
+    def test_omitting_volumes_still_valid(self):
+        result = validate_config(
+            _ccm_config(ebs_storage={"ebs_count": 2, "ebs_size": 50})
+        )
+        assert result.ccm.ebs_storage.volumes is None
+
+    def test_volumes_length_must_equal_ebs_count(self):
+        with pytest.raises(ConfigValidationError, match="volumes"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 2,
+                        "ebs_size": 50,
+                        "volumes": [{"mount": "/splunkdata/hot"}],
+                    }
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="volumes"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 1,
+                        "ebs_size": 50,
+                        "volumes": list(_CCM_EXTRA_VOLUMES),
+                    }
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="volumes"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_size": 50,
+                        "volumes": [{"mount": "/splunkdata/hot"}],
+                    }
+                )
+            )
+
+    def test_volumes_item_rejects_missing_mount(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 1,
+                        "ebs_size": 50,
+                        "volumes": [{"filesystem": "xfs"}],
+                    }
+                )
+            )
+
+    def test_volumes_rejects_duplicate_mount(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 2,
+                        "ebs_size": 50,
+                        "volumes": [
+                            {"mount": "/splunkdata/hot"},
+                            {"mount": "/splunkdata/hot"},
+                        ],
+                    }
+                )
+            )
+
+    def test_volumes_rejects_filesystem_outside_xfs_ext4(self):
+        with pytest.raises(ConfigValidationError, match="filesystem"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 1,
+                        "ebs_size": 50,
+                        "volumes": [
+                            {"mount": "/splunkdata/hot", "filesystem": "btrfs"}
+                        ],
+                    }
+                )
+            )
+
+    def test_volumes_item_rejects_unknown_key(self):
+        with pytest.raises(ConfigValidationError, match="device_name"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 1,
+                        "ebs_size": 50,
+                        "volumes": [
+                            {"mount": "/splunkdata/hot", "device_name": "/dev/xvdb"}
+                        ],
+                    }
+                )
+            )
+
+    def test_volumes_rejects_relative_or_root_mount(self):
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 1,
+                        "ebs_size": 50,
+                        "volumes": [{"mount": "splunkdata/hot"}],
+                    }
+                )
+            )
+        with pytest.raises(ConfigValidationError, match="mount"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 1,
+                        "ebs_size": 50,
+                        "volumes": [{"mount": "/"}],
+                    }
+                )
+            )
+
+    def test_volumes_rejects_a_fourth_item(self):
+        with pytest.raises(ConfigValidationError, match="volumes"):
+            validate_config(
+                _ccm_config(
+                    ebs_storage={
+                        "ebs_count": 3,
+                        "ebs_size": 50,
+                        "volumes": [
+                            {"mount": "/splunkdata/a"},
+                            {"mount": "/splunkdata/b"},
+                            {"mount": "/splunkdata/c"},
+                            {"mount": "/splunkdata/d"},
+                        ],
+                    }
+                )
+            )
+
+
 class TestClusterConfigurations:
     """Test indexer and search head cluster configurations."""
 

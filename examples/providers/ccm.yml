@@ -16,5 +16,9 @@ ccm:
   business_purpose: DeveloperInstance  # DeveloperInstance | SalesOpportunity | SupportCase
   # business_description: ""
   # ebs_storage:               # omit for no extra volumes
-  #   ebs_count: 1             # 1-3
+  #   ebs_count: 2             # 1-3
   #   ebs_size: 50             # 50 | 100 | 300
+  #   volumes:                 # omit for attach-only; when set, length must equal ebs_count
+  #     - mount: /splunkdata/hot
+  #     - mount: /splunkdata/cold
+  #       filesystem: ext4     # omit to keep xfs

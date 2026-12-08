@@ -338,6 +338,27 @@ class TerraformConfig(BaseModel):
 CCM_NAME_PATTERN = r"^[a-zA-Z0-9][\w-]*[a-zA-Z0-9]$"
 
 
+class CcmEbsVolume(BaseModel):
+    """Guest mount for one CCM extra attached volume, in ebs_count order."""
+    model_config = ConfigDict(extra='forbid')
+
+    mount: str = Field(
+        ...,
+        description="Absolute guest path where this CCM extra disk is mounted. Not /. Required.",
+    )
+    filesystem: Optional[Literal["xfs", "ext4"]] = Field(
+        None,
+        description="Guest filesystem for this CCM extra disk. Default xfs. Omit the key to keep that.",
+    )
+
+    @field_validator("mount")
+    @classmethod
+    def mount_must_be_absolute_and_not_root(cls, value: str) -> str:
+        if not value.startswith("/") or value == "/":
+            raise ValueError("mount must be an absolute path other than /")
+        return value
+
+
 class CcmEbsStorage(BaseModel):
     """Extra attached CCM volumes."""
     model_config = ConfigDict(extra='forbid')
@@ -352,6 +373,28 @@ class CcmEbsStorage(BaseModel):
         None,
         description="Size in GB of each extra volume. One of 50, 100, or 300. No default. Omit ebs_storage for no extra volumes.",
     )
+    volumes: Optional[List[CcmEbsVolume]] = Field(
+        None,
+        max_length=3,
+        description=(
+            "Guest mounts for extra attached volumes, in ebs_count order. Holds no value itself. "
+            "When set, length must equal ebs_count. Omit the key to attach extra volumes without formatting them."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def volumes_must_match_ebs_count_and_be_unique(self) -> "CcmEbsStorage":
+        volumes = self.volumes
+        if volumes is None:
+            return self
+        mounts: List[str] = []
+        for volume in volumes:
+            if volume.mount in mounts:
+                raise ValueError("volumes mount paths must be unique")
+            mounts.append(volume.mount)
+        if self.ebs_count is None or len(volumes) != self.ebs_count:
+            raise ValueError("volumes length must equal ebs_count")
+        return self
 
 
 class CcmConfig(BaseModel):
@@ -422,7 +465,7 @@ class CcmConfig(BaseModel):
     )
     ebs_storage: Optional[CcmEbsStorage] = Field(
         None,
-        description="Extra attached volumes. Holds no value itself. Omit the key for no extra volumes.",
+        description="Extra attached EBS disks. Holds no value itself. Omit the key for no extra disks.",
     )
 
 

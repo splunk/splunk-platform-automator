@@ -231,6 +231,46 @@ splunk_hosts:
             "      mount: /splunkdata/cold\n"
         ) in text
 
+    def test_set_ccm_volumes_stores_a_list_of_objects(self, tmp_path):
+        """CFG-PATH-001. CCM volumes list; omitted filesystem stays omitted."""
+        path = _config(
+            tmp_path,
+            """\
+plugin: splunk-platform-automator
+splunk_defaults:
+  splunk_admin_password: "{{ lookup('env', 'SPLUNK_ADMIN_PASSWORD') }}"
+ccm:
+  instance_type: t3a.medium
+  disk_storage: 100
+  operating_system: rhel_9
+  ebs_storage:
+    ebs_count: 2
+    ebs_size: 50
+splunk_hosts:
+  - name: sh
+    roles: [search_head]
+""",
+        )
+        result = config_set(
+            path,
+            PROJECT_ROOT,
+            "ccm.ebs_storage.volumes",
+            (
+                '[{"mount":"/splunkdata/hot"},'
+                '{"mount":"/splunkdata/cold","filesystem":"ext4"}]'
+            ),
+        )
+        assert result["changed"] is True
+        stored = _load(path)["ccm"]["ebs_storage"]["volumes"]
+        assert stored == [
+            {"mount": "/splunkdata/hot"},
+            {"mount": "/splunkdata/cold", "filesystem": "ext4"},
+        ]
+        assert isinstance(stored, list)
+        assert isinstance(stored[0], dict)
+        text = path.read_text(encoding="utf-8")
+        assert text.count("filesystem") == 1
+
     def test_selector_get_set_and_unset_use_stable_identity(self, tmp_path):
         """CFG-PATH-002 CFG-PATH-004 CFG-PATH-005."""
         path = _config(tmp_path)

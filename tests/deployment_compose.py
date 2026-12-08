@@ -125,4 +125,7 @@ def compose_deployment_config(
     if provider_id == "aws" and row.get("additional_volumes") is not None:
         aws = composed.setdefault("terraform", {}).setdefault("aws", {})
         aws["additional_volumes"] = copy.deepcopy(row["additional_volumes"])
+    if provider_id == "ccm" and row.get("ebs_storage") is not None:
+        ccm = composed.setdefault("ccm", {})
+        ccm["ebs_storage"] = copy.deepcopy(row["ebs_storage"])
     return composed
