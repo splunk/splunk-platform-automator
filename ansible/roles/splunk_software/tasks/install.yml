@@ -125,13 +125,22 @@
   when:
     - splunk_fips|default(false)
 
+- name: Check for first-time run marker
+  tags:
+    - splunk
+    - splunk_software
+    - splunk_install
+  ansible.builtin.stat:
+    path: "{{ splunk_home }}/ftr"
+  register: splunk_ftr_marker
+
 - name: Call start_accept_license_and_stop
   tags:
     - splunk
     - splunk_software
     - splunk_install
   ansible.builtin.include_tasks: start_accept_license_and_stop.yml
-  when: splunk_installed_version is version_compare('7.2.2', '<')
+  when: splunk_installed_version is version_compare('7.2.2', '<') or splunk_ftr_marker.stat.exists
 
 - name: Call enable_boot-start
   tags:
