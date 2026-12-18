@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -215,7 +216,12 @@ def test_overlapping_app_scope_scenarios_use_distinct_output_paths(monkeypatch):
 
 
 def test_loadgroup_keeps_one_scenario_on_one_xdist_group(tmp_path):
-    """xdist must see the scenario group, or each test reruns the playbook on another worker."""
+    """xdist must see the scenario group, or each test reruns the playbook on another worker.
+
+    pytest-xdist 3.9+ sends group names separately and no longer suffixes nodeids
+    with @group, so --durations cannot prove loadgroup. Two tests that share
+    scenario_scope_result must land on the same worker under -n 2.
+    """
     (tmp_path / "test_grouped.py").write_text(
         "import pytest\n"
         "pytestmark = pytest.mark.local\n"
@@ -223,24 +229,55 @@ def test_loadgroup_keeps_one_scenario_on_one_xdist_group(tmp_path):
         "def scenario_scope_result(request):\n"
         "    return request.param\n"
         "def test_one(scenario_scope_result):\n"
+        "    pass\n"
+        "def test_two(scenario_scope_result):\n"
         "    pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "dump_groups.py").write_text(
+        "from pathlib import Path\n"
+        "\n"
+        "def pytest_collection_finish(session):\n"
+        "    path = Path(__file__).with_name('groups.txt')\n"
+        "    lines = []\n"
+        "    for item in session.items:\n"
+        "        names = [m.args[0] for m in item.iter_markers('xdist_group') if m.args]\n"
+        "        lines.append(f'{item.nodeid} {names!r}')\n"
+        "    path.write_text('\\n'.join(lines) + '\\n', encoding='utf-8')\n",
         encoding="utf-8",
     )
     for name in ("conftest.py", "pytest.ini"):
         shutil.copy(_tests_dir / name, tmp_path / name)
     result = subprocess.run(
         [
-            sys.executable, "-m", "pytest", "-n", "1", "--dist=loadgroup",
-            "-p", "no:cacheprovider", "--durations=0", "--durations-min=0", str(tmp_path),
+            sys.executable, "-m", "pytest", "-n", "2", "--dist=loadgroup",
+            "-p", "no:cacheprovider", "-p", "dump_groups", "-v",
+            str(tmp_path / "test_grouped.py"),
         ],
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(_tests_dir), str(PROJECT_ROOT / "lib")])},
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(
+                [str(tmp_path), str(_tests_dir), str(PROJECT_ROOT / "lib")]
+            ),
+        },
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "test_one[ds_only]@app_scope_ds_only" in result.stdout, result.stdout
+    groups = (tmp_path / "groups.txt").read_text(encoding="utf-8")
+    assert "app_scope_ds_only" in groups, groups
+    workers = {}
+    for line in (result.stdout + result.stderr).splitlines():
+        match = re.search(r"\[(gw\d+)\].*::(test_(?:one|two)\[ds_only\])", line)
+        if match:
+            workers[match.group(2)] = match.group(1)
+    assert workers.get("test_one[ds_only]") is not None, result.stdout + result.stderr
+    assert workers.get("test_two[ds_only]") is not None, result.stdout + result.stderr
+    assert workers["test_one[ds_only]"] == workers["test_two[ds_only]"], (
+        result.stdout + result.stderr
+    )
 
 
 def test_inventory_names_unset_admin_password_lookup(tmp_path):

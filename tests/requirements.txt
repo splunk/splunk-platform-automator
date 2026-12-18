@@ -1,5 +1,6 @@
-# pytest 9.2 derives nodeid from Node._id; pytest-xdist 3.8 still sets _nodeid, so
+# pytest 9.2 derives nodeid from Node._id; pytest-xdist < 3.9 still sets _nodeid, so
 # --dist=loadgroup stops grouping and app-scope scenarios rerun their playbook.
+# xdist 3.9.0 sends group names separately and no longer suffixes nodeids with @group.
 pytest>=7.0.0,<9.2
 pytest-xdist>=3.0.0
 PyYAML>=6.0
