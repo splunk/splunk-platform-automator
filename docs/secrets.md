@@ -27,7 +27,7 @@ Do not paste secret values into chat. Export them in the shell, then re-run `spa
 
 ## Cup auth tokens
 
-When `cup.connect` is true, SPA mints a Splunk authentication token for `cup.user` (default `admin`) and hands it to `cup auth login`. The token is never printed on stdout, stderr, agent JSON, or Ansible/JSONL output. Until cup grows `--token-file` ([cup#168](https://github.com/splunk/cup/issues/168)) or SPA [#88](https://github.com/splunk/splunk-platform-automator/issues/88), it is passed as `--token` on the cup argv inside Ansible (`no_log`). Cup stores it in the operator's existing cup profile backend (Keychain, file, or `CUP_*`). SPA does not set `CUP_TOKEN_STORAGE`. Token lifetime is `cup.token_expire` days (default 999). Cup can do only what that Splunk user's roles allow. Do not put the token in `splunk_config.yml`.
+When `cup.connect` is true, SPA mints a Splunk authentication token for `cup.user` (default `admin`) and hands it to `cup auth login`. The token is never printed on stdout, stderr, agent JSON, or Ansible/JSONL output. If `cup auth login --help` lists `--token-file`, SPA writes the token to a mode `0600` tempfile and passes `--token-file`; otherwise it falls back to `--token` on the cup argv inside Ansible (`no_log`). Cup stores it in the operator's existing cup profile backend (Keychain, file, or `CUP_*`). SPA does not set `CUP_TOKEN_STORAGE`. Token lifetime is `cup.token_expire` days (default 999). Cup can do only what that Splunk user's roles allow. Do not put the token in `splunk_config.yml`.
 
 ## Ansible Vault
 
