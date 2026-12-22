@@ -20,15 +20,6 @@ WRAPPER_SRC = (
 )
 HANDLERS_MAIN = PROJECT_ROOT / "ansible" / "roles" / "splunk_common" / "handlers" / "main.yml"
 
-# Slice 2 files only. Paths are relative to ansible/. Companion assertion fails if
-# an excluded file no longer interpolates a CLI secret (list cannot go stale).
-SLICE2_CLI_EXCLUSIONS = (
-    "roles/apps_es/tasks/es_install_search_head.yml",
-    "roles/apps_es/tasks/es_install_deployer.yml",
-    "verification/wait_for_kvstore.yml",
-    "verification/verify_es.yml",
-)
-
 _CLI_HANDLER_NAMES = (
     "Wait for SHC service ready and call push bundle",
     "Push shcluster bundle",
@@ -54,6 +45,37 @@ _AUTH_DEST_MARKERS = (
     "spa_cli_auth",
     "spa_cli_remote_password",
     "spa_cli_secret",
+)
+
+_URI_KEYS = ("ansible.builtin.uri", "uri")
+_GET_URL_KEYS = ("ansible.builtin.get_url", "get_url")
+_SET_FACT_KEYS = ("ansible.builtin.set_fact", "set_fact")
+_TEMPFILE_KEYS = ("ansible.builtin.tempfile", "tempfile")
+
+_PASSWORD_URL_MARKERS = (
+    "splunk_admin_password",
+    "splunkbase_password",
+    "o11y_api_token",
+    "snow_password",
+)
+
+_NAME_SECRET_MARKERS = (
+    "splunk_admin_password",
+    "splunkbase_password",
+    "splunk_shc_pass",
+    "o11y_api_token",
+    "snow_password",
+)
+
+_REQUIRED_SECRET_KINDS = (
+    "cli-auth-copy",
+    "user-seed",
+    "secret-body",
+    "secret-header",
+    "token-set-fact",
+    "cup-token",
+    "hec-token-fetch",
+    "secret-ini",
 )
 
 
@@ -198,15 +220,118 @@ def _copy_dest(spec) -> str:
     return str(spec.get("dest") or "")
 
 
+def _module_spec(task, keys):
+    for key in keys:
+        spec = task.get(key)
+        if isinstance(spec, dict):
+            return spec
+    return None
+
+
+def _headers_blob(spec) -> str:
+    headers = spec.get("headers") or {}
+    if isinstance(headers, dict):
+        return "\n".join("%s: %s" % (key, value) for key, value in headers.items())
+    return str(headers)
+
+
+def _uri_url(spec) -> str:
+    return str(spec.get("url") or "")
+
+
+def _body_mapping(spec):
+    body = spec.get("body")
+    return body if isinstance(body, dict) else None
+
+
+def _ini_writes_secret(task, spec) -> bool:
+    option = str(spec.get("option") or "").lower()
+    if option in {"password", "token"}:
+        return True
+    loop = task.get("loop") or []
+    if not isinstance(loop, list):
+        return False
+    for item in loop:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or item.get("option") or item.get("varkey") or "").lower()
+        if key in {"password", "token"}:
+            return True
+    return False
+
+
+def _secret_result_kind(task):
+    """Return a kind label when the task result or request body/header is a secret."""
+    copy = _copy_spec(task)
+    if copy is not None:
+        dest = _copy_dest(copy)
+        if any(marker in dest for marker in _AUTH_DEST_MARKERS):
+            return "cli-auth-copy"
+        content = str(copy.get("content") or "")
+        if dest.endswith("cup_token") or "hostvars[cup_host].cup_token" in content:
+            return "cup-token"
+    ini = _ini_spec(task)
+    if ini is not None:
+        path = str(ini.get("path") or "")
+        if "user-seed.conf" in path:
+            return "user-seed"
+        if _ini_writes_secret(task, ini):
+            return "secret-ini"
+    uri = _module_spec(task, _URI_KEYS)
+    if uri is not None:
+        url = _uri_url(uri)
+        headers = _headers_blob(uri)
+        body = _body_mapping(uri)
+        if "X-Auth-Token" in headers or "X-SF-TOKEN" in headers:
+            return "secret-header"
+        if "Authorization" in headers and "Splunk" in headers:
+            return "secret-header"
+        if body is not None:
+            keys = {str(key).lower() for key in body}
+            if keys & {"password", "token", "secret"}:
+                return "secret-body"
+            values = "\n".join(str(value) for value in body.values())
+            if any(
+                marker in values
+                for marker in ("splunkbase_password", "o11y_api_token", "_snow_password", "_sim_o11y_api_token")
+            ):
+                return "secret-body"
+        if "account:login" in url:
+            return "secret-body"
+        if "/services/authorization/tokens" in url:
+            return "cup-token"
+        if "/storage/passwords" in url:
+            return "secret-body"
+        if "/services/data/inputs/http?" in url or url.rstrip("/").endswith("/services/data/inputs/http"):
+            return "hec-token-fetch"
+    get_url = _module_spec(task, _GET_URL_KEYS)
+    if get_url is not None:
+        headers = _headers_blob(get_url)
+        if "X-Auth-Token" in headers or "splunkbase_token" in headers:
+            return "secret-header"
+    set_fact = _module_spec(task, _SET_FACT_KEYS)
+    if set_fact is not None:
+        keys = set(set_fact)
+        if keys & {"splunkbase_token", "cup_token", "_snow_password", "_sim_o11y_api_token"}:
+            return "token-set-fact"
+    tempfile = _module_spec(task, _TEMPFILE_KEYS)
+    if tempfile is not None and str(tempfile.get("suffix") or "").endswith(".cup_token"):
+        return "cup-token"
+    blob = _cli_blob(task)
+    if blob and "hostvars[cup_host].cup_token" in blob:
+        return "cup-token"
+    return None
+
+
+def _task_label(rel: str, task) -> str:
+    return "%s: %s" % (rel, task.get("name") or "(unnamed)")
+
+
 def test_cli_tasks_do_not_interpolate_admin_password():
     """Standard: command/shell/argv must not interpolate admin/SHC/remote passwords or literal -auth admin:."""
-    excluded = []
     leaks = []
-    found_exclusions = set()
     for path in _ansible_yaml_files():
         rel = _rel_ansible(path)
-        is_excluded = rel in SLICE2_CLI_EXCLUSIONS
-        file_hits = []
         for task, _no_log, _ancestors in _iter_file_tasks(path):
             blob = _cli_blob(task)
             if not blob:
@@ -214,21 +339,7 @@ def test_cli_tasks_do_not_interpolate_admin_password():
             hits = _secret_hits(blob)
             if not hits:
                 continue
-            file_hits.extend(hits)
-            if is_excluded:
-                continue
             leaks.append("%s (%s)" % (rel, ", ".join(sorted(set(hits)))))
-        if is_excluded:
-            found_exclusions.add(rel)
-            if file_hits:
-                excluded.append(rel)
-    missing = [rel for rel in SLICE2_CLI_EXCLUSIONS if rel not in found_exclusions]
-    assert not missing, "slice-2 exclusion list names missing files: %s" % ", ".join(missing)
-    stale = [rel for rel in SLICE2_CLI_EXCLUSIONS if rel not in excluded]
-    assert not stale, (
-        "slice-2 exclusion list is stale; these files no longer interpolate CLI secrets: %s"
-        % ", ".join(stale)
-    )
     assert not leaks, "CLI tasks interpolate secrets: " + "; ".join(leaks)
 
 
@@ -264,34 +375,37 @@ def test_wrapper_tasks_are_wrapped_in_auth_block():
 
 
 def test_secret_result_tasks_use_no_log():
-    """Standard: auth-file/secret copies and user-seed.ini_file use no_log; no splunk hash-passwd."""
-    auth_copies = []
+    """Standard: tasks whose result or request body/header is a secret use no_log; no splunk hash-passwd."""
+    found_kinds = set()
     user_seed = []
     hash_passwd = []
     missing_no_log = []
+    name_leaks = []
     for path in _ansible_yaml_files():
         rel = _rel_ansible(path)
         for task, no_log, _ancestors in _iter_file_tasks(path):
+            name = str(task.get("name") or "")
+            name_hits = [marker for marker in _NAME_SECRET_MARKERS if marker in name]
+            if name_hits:
+                name_leaks.append("%s (%s)" % (_task_label(rel, task), ", ".join(name_hits)))
             blob = _cli_blob(task)
             if "hash-passwd" in blob:
-                hash_passwd.append("%s: %s" % (rel, task.get("name") or "(unnamed)"))
-            copy = _copy_spec(task)
-            if copy is not None:
-                dest = _copy_dest(copy)
-                if any(marker in dest for marker in _AUTH_DEST_MARKERS):
-                    auth_copies.append((rel, dest, no_log, task.get("name")))
-                    if not no_log:
-                        missing_no_log.append("%s dest=%s" % (rel, dest))
-            ini = _ini_spec(task)
-            if ini is not None and "user-seed.conf" in str(ini.get("path") or ""):
-                user_seed.append((rel, no_log, ini, task))
-                if not no_log:
-                    missing_no_log.append("%s user-seed.ini_file" % rel)
-    assert auth_copies, "cli auth/secret copy tasks are missing"
+                hash_passwd.append(_task_label(rel, task))
+            kind = _secret_result_kind(task)
+            if kind is None:
+                continue
+            found_kinds.add(kind)
+            if kind == "user-seed":
+                user_seed.append((rel, no_log, _ini_spec(task), task))
+            if not no_log:
+                missing_no_log.append("%s [%s]" % (_task_label(rel, task), kind))
+    missing_kinds = [kind for kind in _REQUIRED_SECRET_KINDS if kind not in found_kinds]
+    assert not missing_kinds, "secret-result walker found no tasks for: " + ", ".join(missing_kinds)
     assert user_seed, "user-seed.conf ini_file task is missing"
     assert not hash_passwd, "first-party tasks must not run splunk hash-passwd: " + "; ".join(
         hash_passwd
     )
+    assert not name_leaks, "task names interpolate secrets: " + "; ".join(name_leaks)
     assert not missing_no_log, "secret-result tasks missing no_log: " + "; ".join(missing_no_log)
     hashed_present = []
     password_present = False
@@ -316,6 +430,34 @@ def test_secret_result_tasks_use_no_log():
                 hashed_present.append(key)
     assert password_present, "user-seed.conf must write PASSWORD"
     assert not hashed_present, "user-seed.conf must not write HASHED_PASSWORD"
+
+
+def test_authenticated_uri_passwords_use_module_field():
+    """Standard: authenticated uri passes password via the module field, never in the URL."""
+    url_leaks = []
+    missing_password_field = []
+    for path in _ansible_yaml_files():
+        rel = _rel_ansible(path)
+        for task, _no_log, _ancestors in _iter_file_tasks(path):
+            uri = _module_spec(task, _URI_KEYS)
+            if uri is None:
+                continue
+            url = _uri_url(uri)
+            url_hits = [marker for marker in _PASSWORD_URL_MARKERS if marker in url]
+            if url_hits:
+                url_leaks.append("%s (%s)" % (_task_label(rel, task), ", ".join(url_hits)))
+            if "user" not in uri:
+                continue
+            if "password" in uri:
+                continue
+            headers = _headers_blob(uri)
+            if "X-Auth-Token" in headers or "X-SF-TOKEN" in headers or "Authorization" in headers:
+                continue
+            missing_password_field.append(_task_label(rel, task))
+    assert not url_leaks, "uri URL interpolates a password: " + "; ".join(url_leaks)
+    assert not missing_password_field, (
+        "authenticated uri missing module password field: " + "; ".join(missing_password_field)
+    )
 
 
 def test_spa_splunk_exec_appends_auth_except_for_cmd(tmp_path):

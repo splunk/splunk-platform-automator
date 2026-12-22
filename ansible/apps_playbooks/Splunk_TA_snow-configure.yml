@@ -38,6 +38,7 @@
     _snow_disable_ssl: "{{ (customization_extra_vars | default({})).get('disable_ssl_certificate_validation', '0') }}"
     _snow_record_count: "{{ (customization_extra_vars | default({})).get('record_count', '3000') }}"
     _snow_since_when: "{{ (customization_extra_vars | default({})).get('since_when', (ansible_facts['date_time'].year ~ '-' ~ ansible_facts['date_time'].month ~ '-' ~ (ansible_facts['date_time'].day | int - 7) ~ ' ' ~ ansible_facts['date_time'].time)) }}"
+  no_log: true
   when: app_path is defined
 
 - name: "Ensure local directory exists for {{ app_name }}"
@@ -67,6 +68,7 @@
     - { key: 'url', value: "{{ _snow_url }}" }
     - { key: 'username', value: "{{ _snow_user }}" }
   register: _snow_account_result
+  no_log: true
   when: app_path is defined and _snow_connection is defined and _snow_url is defined and _snow_user is defined and _snow_password is defined
 
 - name: "Set ServiceNow settings in {{ app_name }}"

@@ -633,23 +633,28 @@
             }
           }}
 
-    - name: Fetch KV store status
-      ansible.builtin.command:
-        argv:
-          - "{{ splunk_home | default('/opt/splunk') }}/bin/splunk"
-          - show
-          - kvstore-status
-          - --answer-yes
-          - --no-prompt
-          - -auth
-          - "{{ splunk_admin_user | default('admin') }}:{{ splunk_admin_password }}"
-      register: _verify_es_kvstore
-      no_log: true
-      changed_when: false
-      failed_when: false
-      when: >-
+    - when: >-
         inventory_hostname in (splunk_search_head_list | default([]))
         or inventory_hostname == ((splunk_shc_host_list | default([])) | first | default(''))
+      block:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_ensure
+        - name: Fetch KV store status
+          ansible.builtin.command:
+            argv:
+              - "{{ splunk_home | default('/opt/splunk') }}/bin/spa_splunk"
+              - show
+              - kvstore-status
+              - --answer-yes
+              - --no-prompt
+          register: _verify_es_kvstore
+          changed_when: false
+          failed_when: false
+      always:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_cleanup
 
     - name: Record KV store finding
       ansible.builtin.set_fact:

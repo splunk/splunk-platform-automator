@@ -55,24 +55,34 @@
       ansible.builtin.set_fact:
         apps_es_install_package: "{{ apps_es_spl_path if ((splunk_app_deployment.target_download | default(false)) and ((app_item.source | default('splunkbase')) == 'splunkbase')) else (apps_es_splunk_home ~ '/var/tmp/spa_es/' ~ (apps_es_spl_path | basename)) }}"
 
-    - name: "Install ES app with splunk install app"
-      tags:
+    - tags:
         - splunk
         - splunk_apps
         - es
-      ansible.builtin.command:
-        argv:
-          - "{{ apps_es_splunk_home }}/bin/splunk"
-          - install
-          - app
-          - "{{ apps_es_install_package }}"
-          - -update
-          - "1"
-          - -auth
-          - "admin:{{ splunk_admin_password }}"
-      become: true
-      become_user: "{{ splunk_user | default('splunk') }}"
-      notify: Restart splunk
+      block:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_ensure
+        - name: "Install ES app with splunk install app"
+          tags:
+            - splunk
+            - splunk_apps
+            - es
+          ansible.builtin.command:
+            argv:
+              - "{{ apps_es_splunk_home }}/bin/spa_splunk"
+              - install
+              - app
+              - "{{ apps_es_install_package }}"
+              - -update
+              - "1"
+          become: true
+          become_user: "{{ splunk_user | default('splunk') }}"
+          notify: Restart splunk
+      always:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_cleanup
 
     - name: "Set app_path so Restart splunk runs after install app"
       tags:
@@ -125,56 +135,62 @@
         executable: /bin/bash
       become: true
 
-    - name: "Run essinstall (search_head, ssl_enablement ignore)"
-      tags:
+    - tags:
         - splunk
         - splunk_apps
         - es
-      ansible.builtin.command:
-        argv:
-          - "{{ apps_es_splunk_home }}/bin/splunk"
-          - search
-          - "| essinstall --deployment_type search_head --ssl_enablement ignore"
-          - -auth
-          - "admin:{{ splunk_admin_password }}"
-      timeout: "{{ es_essinstall_timeout | default(3600) }}"
-      become: true
-      become_user: "{{ splunk_user | default('splunk') }}"
-      notify: Restart splunk
-      when: apps_es_ssl_enablement_effective == 'ignore'
+      block:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_ensure
+        - name: "Run essinstall (search_head, ssl_enablement ignore)"
+          tags:
+            - splunk
+            - splunk_apps
+            - es
+          ansible.builtin.command:
+            argv:
+              - "{{ apps_es_splunk_home }}/bin/spa_splunk"
+              - search
+              - "| essinstall --deployment_type search_head --ssl_enablement ignore"
+          timeout: "{{ es_essinstall_timeout | default(3600) }}"
+          become: true
+          become_user: "{{ splunk_user | default('splunk') }}"
+          notify: Restart splunk
+          when: apps_es_ssl_enablement_effective == 'ignore'
 
-    - name: "Run essinstall (search_head, ssl_enablement auto)"
-      tags:
-        - splunk
-        - splunk_apps
-        - es
-      ansible.builtin.command:
-        argv:
-          - "{{ apps_es_splunk_home }}/bin/splunk"
-          - search
-          - "| essinstall --deployment_type search_head --ssl_enablement auto"
-          - -auth
-          - "admin:{{ splunk_admin_password }}"
-      timeout: "{{ es_essinstall_timeout | default(3600) }}"
-      become: true
-      become_user: "{{ splunk_user | default('splunk') }}"
-      notify: Restart splunk
-      when: apps_es_ssl_enablement_effective == 'auto'
+        - name: "Run essinstall (search_head, ssl_enablement auto)"
+          tags:
+            - splunk
+            - splunk_apps
+            - es
+          ansible.builtin.command:
+            argv:
+              - "{{ apps_es_splunk_home }}/bin/spa_splunk"
+              - search
+              - "| essinstall --deployment_type search_head --ssl_enablement auto"
+          timeout: "{{ es_essinstall_timeout | default(3600) }}"
+          become: true
+          become_user: "{{ splunk_user | default('splunk') }}"
+          notify: Restart splunk
+          when: apps_es_ssl_enablement_effective == 'auto'
 
-    - name: "Run essinstall (search_head, ssl_enablement strict default)"
-      tags:
-        - splunk
-        - splunk_apps
-        - es
-      ansible.builtin.command:
-        argv:
-          - "{{ apps_es_splunk_home }}/bin/splunk"
-          - search
-          - "| essinstall --deployment_type search_head"
-          - -auth
-          - "admin:{{ splunk_admin_password }}"
-      timeout: "{{ es_essinstall_timeout | default(3600) }}"
-      become: true
-      become_user: "{{ splunk_user | default('splunk') }}"
-      notify: Restart splunk
-      when: apps_es_ssl_enablement_effective == 'strict'
+        - name: "Run essinstall (search_head, ssl_enablement strict default)"
+          tags:
+            - splunk
+            - splunk_apps
+            - es
+          ansible.builtin.command:
+            argv:
+              - "{{ apps_es_splunk_home }}/bin/spa_splunk"
+              - search
+              - "| essinstall --deployment_type search_head"
+          timeout: "{{ es_essinstall_timeout | default(3600) }}"
+          become: true
+          become_user: "{{ splunk_user | default('splunk') }}"
+          notify: Restart splunk
+          when: apps_es_ssl_enablement_effective == 'strict'
+      always:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_cleanup
