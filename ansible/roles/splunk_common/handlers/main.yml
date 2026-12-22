@@ -8,15 +8,7 @@
     - splunk_common
     - search_head
     - shcluster
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk show shcluster-status -auth admin:{{ splunk_admin_password }}"
-  become: true
-  become_user: "{{ splunk_user }}"
-  register: shcluster_ready
-  until: "shcluster_ready.stdout.find('service_ready_flag : 1') != -1 and shcluster_ready.stdout.find('status : Down') != 0"
-  retries: 15
-  delay: 10
-  delegate_to: "{{ splunk_shc_host_list|first }}"
-  notify: Push shcluster bundle
+  ansible.builtin.include_tasks: "{{ role_path }}/handlers/wait_for_shc_service.yml"
 
 # SHC captain may return 503 (e.g. kvstore-upgrade in progress) if not ready; retry with delay
 - name: Push shcluster bundle
@@ -26,14 +18,7 @@
     - search_head
     - shcluster
     - deployer
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk apply shcluster-bundle -target https://{{ splunk_shc_host_list | first }}:8089 -auth admin:{{ splunk_admin_password }} --answer-yes"
-  become: true
-  become_user: "{{ splunk_user }}"
-  delegate_to: "{{ splunk_shc_deployer }}"
-  register: shcluster_bundle_result
-  until: shcluster_bundle_result.rc == 0
-  retries: 120
-  delay: 15
+  ansible.builtin.include_tasks: "{{ role_path }}/handlers/push_shcluster_bundle.yml"
 
 - name: Initiate SHC rolling restart
   tags:
@@ -42,11 +27,7 @@
     - search_head
     - shcluster
     - deployer
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk rolling-restart shcluster-members -searchable false -auth admin:{{ splunk_admin_password }}"
-  become: true
-  become_user: "{{ splunk_user }}"
-  delegate_to: "{{ splunk_shc_host_list | first }}"
-  when: splunk_shc_host_list is defined and (splunk_shc_host_list | length) > 0
+  ansible.builtin.include_tasks: "{{ role_path }}/handlers/rolling_restart_shcluster.yml"
 
 - name: Apply indexer cluster bundle
   tags:
@@ -55,10 +36,7 @@
     - indexer
     - idxcluster
     - cluster_manager
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk apply cluster-bundle -auth admin:{{ splunk_admin_password }} --answer-yes"
-  become: true
-  become_user: "{{ splunk_user }}"
-  delegate_to: "{{ splunk_idxc_cm }}"
+  ansible.builtin.include_tasks: "{{ role_path }}/handlers/apply_cluster_bundle.yml"
 
 # Deploy-server REST reload can outlive the CLI's 30s socket read (rc 22,
 # "The read operation timed out" on /services/deployment/server/config/_reload).
@@ -68,17 +46,7 @@
     - splunk
     - splunk_common
     - deployment_server
-  ansible.builtin.command: >-
-    {{ splunk_home }}/bin/splunk reload deploy-server
-    -timeout {{ splunk_reload_deploy_server_timeout | default(300) }}
-    -auth admin:{{ splunk_admin_password }}
-  become: true
-  become_user: "{{ splunk_user }}"
-  delegate_to: "{{ splunk_deployment_server | first }}"
-  register: splunk_reload_deploy_server_result
-  until: splunk_reload_deploy_server_result.rc == 0
-  retries: "{{ splunk_reload_deploy_server_retries | default(2) | int }}"
-  delay: "{{ splunk_reload_deploy_server_delay | default(20) | int }}"
+  ansible.builtin.include_tasks: "{{ role_path }}/handlers/reload_deploy_server.yml"
 
 - name: Restart splunk
   tags:

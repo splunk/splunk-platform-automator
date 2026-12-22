@@ -1,0 +1,28 @@
+---
+- block:
+    - ansible.builtin.include_role:
+        name: splunk_software
+        tasks_from: cli_auth_ensure
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_deployment_server | first }}"
+    - name: Reload deploy-server
+      ansible.builtin.command: >-
+        {{ splunk_home }}/bin/spa_splunk reload deploy-server
+        -timeout {{ splunk_reload_deploy_server_timeout | default(300) }}
+      become: true
+      become_user: "{{ splunk_user }}"
+      delegate_to: "{{ splunk_deployment_server | first }}"
+      register: splunk_reload_deploy_server_result
+      until: splunk_reload_deploy_server_result.rc == 0
+      retries: "{{ splunk_reload_deploy_server_retries | default(2) | int }}"
+      delay: "{{ splunk_reload_deploy_server_delay | default(20) | int }}"
+  always:
+    - ansible.builtin.include_role:
+        name: splunk_software
+        tasks_from: cli_auth_cleanup
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_deployment_server | first }}"

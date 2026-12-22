@@ -32,6 +32,17 @@
     - splunk_install
   ansible.builtin.include_tasks: find_target_version.yml
 
+- name: Require Splunk Enterprise 7.1 or later
+  tags:
+    - splunk
+    - splunk_software
+    - splunk_install
+  ansible.builtin.assert:
+    that:
+      - splunk_target_version is version_compare('7.1', '>=')
+    fail_msg: "SPA no longer supports installing Splunk Enterprise versions below 7.1 (found {{ splunk_target_version }})."
+  when: splunk_install_app == "splunk"
+
 - name: Upload and extract the splunk software
   tags:
     - splunk
@@ -60,18 +71,6 @@
     mode: "0400"
   when: splunk_secret_share[splunk_install_app] and splunk_secret_file.stat.exists
 
-- name: Create hashed password for new password policy
-  tags:
-    - splunk
-    - splunk_software
-    - splunk_install
-    - splunk_password
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk hash-passwd '{{splunk_admin_password}}'"
-  become: true
-  become_user: "{{ splunk_user }}"
-  register: admin_hash_pw
-  when: splunk_installed_version is version_compare('7.1', '>=') and splunk_install_app == "splunk"
-
 - name: "creating user-seed.conf"
   tags:
     - splunk
@@ -82,14 +81,17 @@
     path: "{{ splunk_home }}/etc/system/local/user-seed.conf"
     section: user_info
     option: "{{ item.varkey }}"
-    value: "{{ item.varvalue }}"
+    value: "{{ item.varvalue | default(omit) }}"
+    state: "{{ item.state | default('present') }}"
     owner: "{{splunk_user}}"
     group: "{{splunk_group}}"
     mode: "0600"
+  no_log: true
   loop:
     - { varkey: "USERNAME", varvalue: "admin" }
-    - { varkey: "HASHED_PASSWORD", varvalue: "{{ admin_hash_pw.stdout }}" }
-  when: splunk_installed_version is version_compare('7.1', '>=') and splunk_install_app == "splunk"
+    - { varkey: "PASSWORD", varvalue: "{{ splunk_admin_password }}" }
+    - { varkey: "HASHED_PASSWORD", state: "absent" }
+  when: splunk_install_app == "splunk"
 
 - name: Enable wiredTiger KV Store
   tags:
@@ -168,17 +170,6 @@
   ansible.builtin.include_role:
     name: splunk_common
     tasks_from: check_systemd_file
-
-- name: Change splunk admin password
-  tags:
-    - splunk
-    - splunk_software
-    - splunk_install
-    - splunk_password
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk edit user admin -password '{{splunk_admin_password}}' -auth admin:changeme"
-  become: true
-  become_user: "{{ splunk_user }}"
-  when: splunk_installed_version is version_compare('7.1', '<') and splunk_install_app == "splunk"
 
 - name: Call add_custom_policykit
   tags:

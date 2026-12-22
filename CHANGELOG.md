@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Splunk Enterprise 7.1 minimum for install**: SPA no longer supports installing Splunk Enterprise versions below 7.1. First-time install writes `user-seed.conf` `PASSWORD` (Universal Forwarder is unchanged).
+
 - **Config write**: one-line mapping lists such as `virtualbox.additional_disks` stay compact (no blank line between items). Multi-line host, cluster, and app entries still get a blank line.
 
 - **`spa validate` install notes**: planned install identity (`Will install …`) prints only as `Note:` after `=== Validation complete ===`, not inside the validation report.

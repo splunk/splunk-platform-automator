@@ -13,9 +13,16 @@
     mode: "0600"
   register: startwebserver
 
-- name: Restart splunkweb
+- when: startwebserver.changed
   tags:
     - splunk
     - splunk_webserver
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk restart splunkweb -auth admin:{{splunk_admin_password}}"
-  when: startwebserver.changed
+  block:
+    - ansible.builtin.include_tasks: cli_auth_ensure.yml
+    - name: Restart splunkweb
+      tags:
+        - splunk
+        - splunk_webserver
+      ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk restart splunkweb"
+  always:
+    - ansible.builtin.include_tasks: cli_auth_cleanup.yml
