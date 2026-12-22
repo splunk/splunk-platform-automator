@@ -30,9 +30,22 @@
 - name: Create LDAP root password
   tags:
     - ldap
-  ansible.builtin.shell: slappasswd -s {{ldap_root_passwd}}
-  register: ldap_root_hash
   when: not ldap_config.stat.exists
+  block:
+    - name: Write LDAP root password file for slappasswd
+      ansible.builtin.copy:
+        dest: /var/tmp/spa_ldap_bind
+        content: "{{ ldap_root_passwd }}"
+        mode: "0600"
+      no_log: true
+    - name: Hash LDAP root password
+      ansible.builtin.shell: slappasswd -T /var/tmp/spa_ldap_bind
+      register: ldap_root_hash
+  always:
+    - name: Remove LDAP root password file after slappasswd
+      ansible.builtin.file:
+        path: /var/tmp/spa_ldap_bind
+        state: absent
 
 - name: Define ldap db config file
   tags:
@@ -114,5 +127,18 @@
 - name: Build lDAP directory sturcture
   tags:
     - ldap
-  ansible.builtin.shell: ldapadd -x -w {{ldap_root_passwd}} -D "cn=ldapadm,{{ldap_dc}}" -f /var/tmp/base.ldif
   when: not ldap_base_config.stat.exists
+  block:
+    - name: Write LDAP root password file for ldapadd
+      ansible.builtin.copy:
+        dest: /var/tmp/spa_ldap_bind
+        content: "{{ ldap_root_passwd }}"
+        mode: "0600"
+      no_log: true
+    - name: Build lDAP directory sturcture
+      ansible.builtin.shell: ldapadd -x -y /var/tmp/spa_ldap_bind -D "cn=ldapadm,{{ldap_dc}}" -f /var/tmp/base.ldif
+  always:
+    - name: Remove LDAP root password file after ldapadd
+      ansible.builtin.file:
+        path: /var/tmp/spa_ldap_bind
+        state: absent

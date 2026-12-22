@@ -328,7 +328,7 @@ cup:
 | `splunk_defaults.splunk_license_server` | string | optional | IP or DNS name of an existing license manager. No default. Omit the key when this lab hosts the license manager. |
 | `splunk_defaults.splunk_loginpage_print_hostname` | boolean | optional; default=True | When true, print the hostname on the Splunk login page. Prints a Hostname label plus the inventory name. |
 | `splunk_defaults.splunk_loginpage_print_roles` | boolean | optional; default=True | When true, print the host's Splunk roles on the login page. |
-| `splunk_defaults.splunk_loginpage_print_userpw` | boolean | optional; default=True | When true, print the admin user and password on the Splunk login page. Turn this off on a shared or internet-facing UI. |
+| `splunk_defaults.splunk_loginpage_print_userpw` | boolean | optional; default=False | When true, print the admin user and password on the Splunk login page. Turn this off on a shared or internet-facing UI. |
 | `splunk_defaults.splunk_secret_share` | object | optional | Whether hosts reuse one secret file. Holds no value itself. |
 | `splunk_defaults.splunk_secret_share.equal` | boolean | optional; default=False | When true, use the same splunk.secret for Enterprise and universal forwarders. |
 | `splunk_defaults.splunk_secret_share.splunk` | boolean | optional; default=False | When true, reuse one splunk.secret across Splunk Enterprise hosts. |
@@ -554,7 +554,7 @@ splunk_defaults:
 
 `splunk_defaults.splunk_loginpage_print_hostname`
 
-Extra HTML on the Splunk Web login screen (web.conf login_content): inventory hostname, this host's Splunk roles, and admin username/password. All three default to true when unset, which is convenient for a lab VM you can reach only from your laptop. Set them false when the UI is reachable from a wider network (typical AWS) so credentials are not printed on the login form.
+Extra HTML on the Splunk Web login screen (web.conf login_content): inventory hostname, this host's Splunk roles, and admin username/password. Hostname and roles default to true when unset; printing the admin username/password defaults to false. Lab opt-in: spa config set splunk_defaults.splunk_loginpage_print_userpw true --yes. Keep userpw false when the UI is reachable from a wider network (typical AWS).
 
 ```yaml
 splunk_defaults:

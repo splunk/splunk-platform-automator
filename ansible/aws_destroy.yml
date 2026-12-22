@@ -36,6 +36,7 @@
         terraform_env:
           AWS_ACCESS_KEY_ID: "{{ lookup('spa_vault_decrypt', terraform.aws.access_key_id) | trim }}"
           AWS_SECRET_ACCESS_KEY: "{{ lookup('spa_vault_decrypt', terraform.aws.secret_access_key) | trim }}"
+      no_log: true
       when:
         - terraform is defined
         - terraform.aws is defined

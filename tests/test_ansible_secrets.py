@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path
@@ -39,6 +40,7 @@ _SECRET_MARKERS = (
     "splunk_admin_password",
     "splunk_shc_pass",
     "-auth admin:",
+    "ldap_root_passwd",
 )
 
 _AUTH_DEST_MARKERS = (
@@ -65,6 +67,7 @@ _NAME_SECRET_MARKERS = (
     "splunk_shc_pass",
     "o11y_api_token",
     "snow_password",
+    "ldap_root_passwd",
 )
 
 _REQUIRED_SECRET_KINDS = (
@@ -76,7 +79,14 @@ _REQUIRED_SECRET_KINDS = (
     "cup-token",
     "hec-token-fetch",
     "secret-ini",
+    "loginpage-user-info",
+    "login-content",
+    "ldap-pass-file",
+    "terraform-env",
+    "pass4symmkey",
 )
+_DEBUG_KEYS = ("ansible.builtin.debug", "debug")
+_LDAP_CLI_RE = re.compile(r"\b(slappasswd|ldapadd)\b")
 
 
 def _ansible_yaml_files():
@@ -270,11 +280,18 @@ def _secret_result_kind(task):
         content = str(copy.get("content") or "")
         if dest.endswith("cup_token") or "hostvars[cup_host].cup_token" in content:
             return "cup-token"
+        if "ldap_root_passwd" in content:
+            return "ldap-pass-file"
     ini = _ini_spec(task)
     if ini is not None:
         path = str(ini.get("path") or "")
         if "user-seed.conf" in path:
             return "user-seed"
+        option = str(ini.get("option") or "")
+        if option == "login_content":
+            return "login-content"
+        if option.lower() == "pass4symmkey":
+            return "pass4symmkey"
         if _ini_writes_secret(task, ini):
             return "secret-ini"
     uri = _module_spec(task, _URI_KEYS)
@@ -314,12 +331,20 @@ def _secret_result_kind(task):
         keys = set(set_fact)
         if keys & {"splunkbase_token", "cup_token", "_snow_password", "_sim_o11y_api_token"}:
             return "token-set-fact"
+        if "splunk_loginpage_user_info" in keys:
+            return "loginpage-user-info"
+        if "terraform_env" in keys:
+            return "terraform-env"
     tempfile = _module_spec(task, _TEMPFILE_KEYS)
     if tempfile is not None and str(tempfile.get("suffix") or "").endswith(".cup_token"):
         return "cup-token"
     blob = _cli_blob(task)
     if blob and "hostvars[cup_host].cup_token" in blob:
         return "cup-token"
+    if blob and "pass4SymmKey" in blob and (
+        "btool" in blob or "egrep" in blob or "grep" in blob
+    ):
+        return "pass4symmkey"
     return None
 
 
@@ -328,7 +353,7 @@ def _task_label(rel: str, task) -> str:
 
 
 def test_cli_tasks_do_not_interpolate_admin_password():
-    """Standard: command/shell/argv must not interpolate admin/SHC/remote passwords or literal -auth admin:."""
+    """Standard: command/shell/argv must not interpolate admin/SHC/LDAP/remote passwords or literal -auth admin:."""
     leaks = []
     for path in _ansible_yaml_files():
         rel = _rel_ansible(path)
@@ -381,6 +406,8 @@ def test_secret_result_tasks_use_no_log():
     hash_passwd = []
     missing_no_log = []
     name_leaks = []
+    ldap_hidden_cli = []
+    terraform_debug = []
     for path in _ansible_yaml_files():
         rel = _rel_ansible(path)
         for task, no_log, _ancestors in _iter_file_tasks(path):
@@ -391,6 +418,11 @@ def test_secret_result_tasks_use_no_log():
             blob = _cli_blob(task)
             if "hash-passwd" in blob:
                 hash_passwd.append(_task_label(rel, task))
+            if blob and _LDAP_CLI_RE.search(blob) and no_log:
+                ldap_hidden_cli.append(_task_label(rel, task))
+            debug = _module_spec(task, _DEBUG_KEYS)
+            if debug is not None and "terraform_env" in str(debug):
+                terraform_debug.append(_task_label(rel, task))
             kind = _secret_result_kind(task)
             if kind is None:
                 continue
@@ -399,6 +431,7 @@ def test_secret_result_tasks_use_no_log():
                 user_seed.append((rel, no_log, _ini_spec(task), task))
             if not no_log:
                 missing_no_log.append("%s [%s]" % (_task_label(rel, task), kind))
+    assert not missing_no_log, "secret-result tasks missing no_log: " + "; ".join(missing_no_log)
     missing_kinds = [kind for kind in _REQUIRED_SECRET_KINDS if kind not in found_kinds]
     assert not missing_kinds, "secret-result walker found no tasks for: " + ", ".join(missing_kinds)
     assert user_seed, "user-seed.conf ini_file task is missing"
@@ -406,7 +439,10 @@ def test_secret_result_tasks_use_no_log():
         hash_passwd
     )
     assert not name_leaks, "task names interpolate secrets: " + "; ".join(name_leaks)
-    assert not missing_no_log, "secret-result tasks missing no_log: " + "; ".join(missing_no_log)
+    assert not ldap_hidden_cli, (
+        "ldapadd/slappasswd must keep bind errors visible: " + "; ".join(ldap_hidden_cli)
+    )
+    assert not terraform_debug, "do not debug terraform_env: " + "; ".join(terraform_debug)
     hashed_present = []
     password_present = False
     for _rel, _no_log, ini, task in user_seed:

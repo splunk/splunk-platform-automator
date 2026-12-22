@@ -717,7 +717,7 @@ class SplunkDefaultsConfig(BaseModel):
     )
     splunk_loginpage_print_userpw: Optional[bool] = Field(
         None,
-        description="When true, print the admin user and password on the Splunk login page. Default true. Omit the key to keep that.",
+        description="When true, print the admin user and password on the Splunk login page. Default false. Omit the key to keep that.",
     )
     splunk_loginpage_print_roles: Optional[bool] = Field(
         None,

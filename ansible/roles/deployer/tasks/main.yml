@@ -19,6 +19,7 @@
   check_mode: no
   failed_when: "grep_result.rc > 1"
   changed_when: "grep_result.rc == 1"
+  no_log: true
 
 - name: "setting pass4SymmKey"
   tags:
@@ -32,6 +33,7 @@
     owner: "{{ splunk_user }}"
     group: "{{ splunk_group }}"
     mode: '0600'
+  no_log: true
   notify: Restart splunk
   when: "grep_result.rc == 1"
 

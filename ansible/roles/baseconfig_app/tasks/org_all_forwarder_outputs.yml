@@ -119,6 +119,7 @@
         owner: "{{splunk_user}}"
         group: "{{splunk_group}}"
         mode: "0644"
+      no_log: true
       notify: Restart splunk
       loop: "{{ splunk_outputs_discovery_idxc_list }}"
 

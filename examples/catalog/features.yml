@@ -672,10 +672,10 @@ features:
     kind: setting
     when_to_use: >-
       Extra HTML on the Splunk Web login screen (web.conf login_content): inventory hostname,
-      this host's Splunk roles, and admin username/password. All three default to true when
-      unset, which is convenient for a lab VM you can reach only from your laptop. Set them
-      false when the UI is reachable from a wider network (typical AWS) so credentials are
-      not printed on the login form.
+      this host's Splunk roles, and admin username/password. Hostname and roles default to
+      true when unset; printing the admin username/password defaults to false. Lab opt-in:
+      spa config set splunk_defaults.splunk_loginpage_print_userpw true --yes. Keep userpw
+      false when the UI is reachable from a wider network (typical AWS).
     when_not_to_use: >-
       Universal Forwarder has no Splunk Web login; these keys are ignored there. They do not
       change the admin password itself (splunk_defaults.splunk_admin_password) or the hostname Splunk
