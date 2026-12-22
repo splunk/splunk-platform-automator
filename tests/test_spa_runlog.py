@@ -1066,7 +1066,7 @@ def test_native_output_keeps_ansible_color_on_a_tty_and_not_in_jsonl(tmp_path, m
     assert "colored warning" in transcript
 
 
-def test_run_playbook_native_output_is_live_unredacted_and_stored_redacted(tmp_path, monkeypatch):
+def test_run_playbook_native_output_is_live_and_stored_redacted(tmp_path, monkeypatch):
     extra = min_env_vars(tmp_path)
     paths = resolve_spa_paths(environ={**extra})
     fake = tmp_path / "ansible-playbook"
@@ -1108,14 +1108,17 @@ def test_run_playbook_native_output_is_live_unredacted_and_stored_redacted(tmp_p
 
     live = stderr.getvalue()
     assert "PLAY [Native play]" in live
-    # spa -v reproduces Ansible byte for byte, secrets included.
-    assert "-auth admin:sentinel" in live
+    # Live -v uses the same spa.runlog.redact as --ansible-output / stored JSONL.
+    live_leaked = "sentinel" in live
+    assert not live_leaked, "live native output must use spa.runlog.redact"
+    assert "-auth ***" in live
     # Native output only: the JSONL replay must not print the same run again.
     assert live.count("PLAY [Native play]") == 1
     assert live.count("fatal: [idx1]") == 1
     assert "command failed" not in live
     transcript = log.jsonl_path.read_text(encoding="utf-8")
-    assert "sentinel" not in transcript
+    stored_leaked = "sentinel" in transcript
+    assert not stored_leaked, "stored JSONL must use spa.runlog.redact"
     assert "-auth ***" in transcript
     assert '"task": "List user"' in transcript
 

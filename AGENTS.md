@@ -8,7 +8,7 @@ SPA provisions and deploys Splunk Enterprise (AWS Linux + Terraform, or VirtualB
 - Call **`bin/spa`** only (`spa --agent schema`, `spa --agent config search QUERY`, `spa --agent apps`). Do not import `spa.api`. Do not start a daemon. Flag catalog: `spa --agent schema` / `spa --no-agent agent schema`.
 - Do not hand-edit `splunk_config.yml`. Change it with `spa config ...` (skill `/spa-create-config`) and add apps with `spa apps ...` (skill `/spa-apps`).
 - Mutating commands need **`--yes`**. Never auto-run deploy, suspend, resume, or destroy. Exception: `/spa-create-config` Phase 14 option A hands off to `/spa`, which runs `deploy` only after an explicit yes in chat. Never answer `Proceed?` interactively.
-- Never print secrets (Splunkbase, AWS keys, vault, cup tokens). Report env vars as **set / not set**. YAML: `lookup('env', ...)`. Do not pass `-v` on deploy/run (unredacted Ansible stdout).
+- Never print secrets (Splunkbase, AWS keys, vault, cup tokens). Report env vars as **set / not set**. YAML: `lookup('env', ...)`. Do not pass `-v` on deploy/run (noisy native Ansible stdout; live `-v` is redacted like stored JSONL).
 - Full command names (`spa hosts ssh`, `spa validate`), not `spa sh` / `spa val`. File transfer is `spa hosts copy` / `spa hosts ssh`, not cup SSH. Optional cup: `spa cup list` / `spa cup connect --yes`.
 - Playbooks: `spa --agent run list` then `spa run NAME --help`. Confirmation: `--yes`. Extra Ansible args: `spa run NAME -- …`.
 

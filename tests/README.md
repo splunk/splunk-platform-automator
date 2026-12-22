@@ -72,7 +72,7 @@ tests/
 
 ### Phase 1: Deployment (`test_deployment.py`)
 
-Each topology is composed (provider YAML + topology YAML + suite OS hook), then `bin/spa` runs the operator path. Do not import `spa.api`. Do not pass `-v` (unredacted Ansible). Failure detail stays in `$SPA_ENV_DIR/logs`.
+Each topology is composed (provider YAML + topology YAML + suite OS hook), then `bin/spa` runs the operator path. Do not import `spa.api`. Do not pass `-v` (noisy native Ansible; live `-v` is redacted like stored JSONL). Failure detail stays in `$SPA_ENV_DIR/logs`.
 
 | Step | Test | Command |
 |------|------|---------|

@@ -1470,11 +1470,11 @@ class RunLog:
         self.emit(event)
 
     def emit_native_output(self, line: str, event_time: str = "") -> None:
-        """Write one raw native Ansible line to the human stream only.
+        """Write one native Ansible line to the human stream only.
 
-        Unredacted on purpose: `spa … -v` is the debugging view, and Ansible's own
-        output is reproduced byte for byte, secrets included. The local JSONL
-        transcript stores an ANSI-free, redacted copy.
+        The caller passes already-redacted text (same ``spa.runlog.redact`` as
+        ``--ansible-output``). JSONL stays ANSI-free and redacted. The agent
+        envelope still has no native transcript.
         A requested timestamp is a display prefix taken from the stored event.
         """
         if self.agent:

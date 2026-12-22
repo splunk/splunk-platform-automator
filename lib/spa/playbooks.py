@@ -579,8 +579,7 @@ def run_playbook(
             color=color,
         )
         native = bool(ansible_output or native_output or verbosity) and not agent
-        # Only -v is the byte-for-byte debugging view; --ansible-output stays masked.
-        native_raw = bool(native_output or verbosity)
+        # Live -v uses the same spa.runlog.redact as --ansible-output / stored JSONL.
         log.native_output = native
         log.timestamps = bool(timestamps) and not agent
         log.force_color = bool(color) and not agent
@@ -640,7 +639,7 @@ def run_playbook(
                 stored = log.consume_ansible_output(line)
                 if native:
                     log.emit_native_output(
-                        line if native_raw else redact(line),
+                        redact(line),
                         event_time=str(stored.get("time") or ""),
                     )
             rc = proc.wait()

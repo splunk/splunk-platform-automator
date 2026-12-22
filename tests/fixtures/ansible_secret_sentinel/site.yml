@@ -1,0 +1,31 @@
+---
+# tests-only; not a spa run catalog playbook.
+- name: Issue 88 secret sentinel
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Run spa_splunk wrapper without task no_log
+      ansible.builtin.command:
+        argv:
+          - "{{ spa_test_splunk_home }}/bin/spa_splunk"
+          - list
+          - user
+      environment:
+        SPA_TEST_ARGV_FILE: "{{ spa_test_argv_file }}"
+
+    - name: Call uri with module password and no task no_log
+      ansible.builtin.uri:
+        url: "{{ spa_test_listener_url }}/basic"
+        user: admin
+        password: "{{ lookup('file', spa_test_auth_file).split(':')[1] }}"
+        method: GET
+        status_code: 200
+        force_basic_auth: true
+
+    - name: Secret-result copy of auth material
+      ansible.builtin.copy:
+        dest: "{{ spa_test_secret_dest }}"
+        content: "{{ lookup('file', spa_test_auth_file) }}"
+        mode: "0600"
+      no_log: true

@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- **Splunk Enterprise 7.1 minimum for install**: SPA no longer supports installing Splunk Enterprise versions below 7.1. First-time install writes `user-seed.conf` `PASSWORD` (Universal Forwarder is unchanged).
+- **Hide credentials in Ansible output** ([#88](https://github.com/splunk/splunk-platform-automator/issues/88)): Splunk CLI tasks use a mode-0600 auth file and the `spa_splunk` wrapper so failed stdout stays visible without passwords on task argv. `no_log` stays only on tasks whose result is a secret (`uri` keeps module `password` masking). Live `-v` uses the same `spa.runlog.redact` as `--ansible-output` and stored JSONL; the agent envelope still has no native transcript. `splunk_loginpage_print_userpw` defaults false. SPA no longer supports installing Splunk Enterprise below 7.1 (first-time install writes `user-seed.conf` `PASSWORD`; Universal Forwarder is unchanged).
 
 - **Config write**: one-line mapping lists such as `virtualbox.additional_disks` stay compact (no blank line between items). Multi-line host, cluster, and app entries still get a blank line.
 
