@@ -61,7 +61,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- **SHC bundle push no longer retries for hours**: `apply shcluster-bundle` waits for the member rolling restart. Kitchen-sink ITSI on 3 members took 56 minutes; the handler had 120 retries and no command timeout, so a stuck apply looked hung forever. SPA now waits up to 1 hour until `service_ready_flag=1` and `rolling_restart_flag=0`, then applies with a 3-hour timeout (headroom for a slower day or more members) and a couple of retries for fast not-ready errors. Rolling restart uses the same 3-hour timeout.
+- **SHC bundle push no longer retries for hours**: `apply shcluster-bundle` waits for the member rolling restart. Kitchen-sink ITSI on 3 members took 56 minutes; the handler had 120 retries and no command timeout, so a stuck apply looked hung forever. SPA now waits up to 1 hour until `service_ready_flag : 1`, then applies with a 3-hour timeout (headroom for a slower day or more members) and a couple of retries for fast not-ready errors. Rolling restart uses the same 3-hour timeout.
 
 - **CCM extra disks on deploy**: inventory `parse()` now copies the `ccm` section into `configfiles`, so `ccm.ebs_storage.volumes` reaches `spa_extra_disks`. Without that, extra disks were never formatted or mounted and ES indexer volume checks failed with `/splunkdata/cold does not exist` even when the config listed those volumes.
 

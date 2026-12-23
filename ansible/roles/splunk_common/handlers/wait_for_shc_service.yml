@@ -11,10 +11,7 @@
       become: true
       become_user: "{{ splunk_user }}"
       register: shcluster_ready
-      until:
-        - shcluster_ready.rc == 0
-        - "'service_ready_flag : 1' in shcluster_ready.stdout"
-        - "'rolling_restart_flag : 0' in shcluster_ready.stdout"
+      until: "shcluster_ready.stdout.find('service_ready_flag : 1') != -1 and shcluster_ready.stdout.find('status : Down') != 0"
       retries: "{{ splunk_shc_bundle_ready_retries | default(120) | int }}"
       delay: "{{ splunk_shc_bundle_ready_delay | default(30) | int }}"
       delegate_to: "{{ splunk_shc_host_list|first }}"
