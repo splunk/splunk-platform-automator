@@ -61,21 +61,19 @@ def live_aws_region() -> str:
 
 
 def terminate_live_aws_test_instances(env_id=None, region=None, client=None) -> int:
-    """Terminate EC2 instances tagged SplunkEnvID=test-* (optionally one live env id)."""
-    if env_id is not None:
-        env_id = str(env_id)
-        if not env_id.startswith(_LIVE_AWS_ENV_PREFIX):
-            return 0
+    """Terminate EC2 instances tagged SplunkEnvID=<this live env id>. Never wildcard test-*."""
+    if not env_id:
+        return 0
+    env_id = str(env_id)
+    if not env_id.startswith(_LIVE_AWS_ENV_PREFIX):
+        return 0
     if client is None:
         import boto3
 
         client = boto3.client("ec2", region_name=region or live_aws_region())
     filters = [
         {"Name": "instance-state-name", "Values": list(_LIVE_AWS_INSTANCE_STATES)},
-        {
-            "Name": "tag:SplunkEnvID",
-            "Values": [env_id] if env_id else [f"{_LIVE_AWS_ENV_PREFIX}*"],
-        },
+        {"Name": "tag:SplunkEnvID", "Values": [env_id]},
     ]
     ids = []
     for page in client.get_paginator("describe_instances").paginate(Filters=filters):
@@ -83,9 +81,7 @@ def terminate_live_aws_test_instances(env_id=None, region=None, client=None) -> 
             for instance in reservation.get("Instances") or []:
                 tags = {item["Key"]: item["Value"] for item in instance.get("Tags") or []}
                 seid = tags.get("SplunkEnvID") or ""
-                if not seid.startswith(_LIVE_AWS_ENV_PREFIX):
-                    continue
-                if env_id and seid != env_id:
+                if seid != env_id or not seid.startswith(_LIVE_AWS_ENV_PREFIX):
                     continue
                 instance_id = instance.get("InstanceId")
                 if instance_id:

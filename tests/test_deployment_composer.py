@@ -853,9 +853,9 @@ def test_ccm_runner_and_umbrella_skip_without_token():
         encoding="utf-8"
     )
     assert "suite_topology_count" in helper
-    assert "sweep_live_aws_test_instances" in helper
-    assert "sweep_live_aws_test_instances" in umbrella
-    assert "sweep_live_aws_test_instances" in aws_script
+    assert "sweep_live_aws_test_instances" not in helper
+    assert "sweep_live_aws_test_instances" not in aws_script
+    assert "sweep_live_aws_test_instances" not in umbrella
     for script, name in (
         (aws_script, "aws"),
         (ccm_script, "ccm"),

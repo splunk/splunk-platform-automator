@@ -148,9 +148,6 @@ for i in "${!PIDS[@]}"; do
     else
         echo -e "${YELLOW}suite ${suite_id}: fail (log: ${logfile})${NC}"
         OVERALL=1
-        if [[ "$suite_id" == "aws" ]]; then
-            sweep_live_aws_test_instances
-        fi
     fi
 done
 

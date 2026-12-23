@@ -116,15 +116,6 @@ apply_suite_output_defaults() {
     fi
 }
 
-sweep_live_aws_test_instances() {
-    local py="${_DEPLOYMENT_COMMON_DIR}/.venv/bin/python"
-    if [[ ! -x "$py" ]]; then
-        py=python3
-    fi
-    PYTHONPATH="${_DEPLOYMENT_COMMON_DIR}${PYTHONPATH:+:$PYTHONPATH}" \
-        "$py" -c "from conftest import terminate_live_aws_test_instances as t; n=t(); print('[TEARDOWN] AWS tag sweep terminated %s instance(s)' % n)"
-}
-
 prefix_suite_lines() {
     local prefix="$1"
     python3 -c '

@@ -44,8 +44,5 @@ set +e
 SPA_TEST_SUITE=aws pytest -m aws tests/test_deployment.py --deployment-suite aws "${PYTEST_ARGS[@]}"
 rc=$?
 set -e
-if [[ "$rc" -ne 0 ]]; then
-    sweep_live_aws_test_instances
-fi
 echo -e "${GREEN}=== AWS deployment suite complete ===${NC}"
 exit "$rc"

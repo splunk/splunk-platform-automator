@@ -339,6 +339,53 @@ def test_aws_shutdown_sweeps_instances_by_splunk_env_id(monkeypatch):
     assert swept == ["test-2idx_sh_ds_hf_uf-1-abc123"]
 
 
+def test_terminate_live_aws_test_instances_requires_live_env_id():
+    """A missing env id must not terminate every SplunkEnvID=test-* lab."""
+    from conftest import terminate_live_aws_test_instances
+
+    class FakeEC2:
+        def __init__(self):
+            self.terminated = []
+
+        def get_paginator(self, name):
+            assert name == "describe_instances"
+            instances = [
+                {
+                    "InstanceId": "i-kitchen",
+                    "Tags": [
+                        {"Key": "SplunkEnvID", "Value": "test-2site_idxc-1-aaa"},
+                    ],
+                },
+                {
+                    "InstanceId": "i-c3",
+                    "Tags": [
+                        {"Key": "SplunkEnvID", "Value": "test-cm_2idxc_3shc_ds-1-bbb"},
+                    ],
+                },
+            ]
+
+            class Paginator:
+                def paginate(self, Filters=None):
+                    return [{"Reservations": [{"Instances": instances}]}]
+
+            return Paginator()
+
+        def terminate_instances(self, InstanceIds):
+            self.terminated.extend(InstanceIds)
+            return {"TerminatingInstances": []}
+
+    client = FakeEC2()
+    assert terminate_live_aws_test_instances(client=client) == 0
+    assert client.terminated == []
+    assert (
+        terminate_live_aws_test_instances(
+            env_id="test-cm_2idxc_3shc_ds-1-bbb", client=client
+        )
+        == 1
+    )
+    assert client.terminated == ["i-c3"]
+
+
 def test_terminate_live_aws_test_instances_skips_registered_labs():
     from conftest import terminate_live_aws_test_instances
 
@@ -376,7 +423,9 @@ def test_terminate_live_aws_test_instances_skips_registered_labs():
             return {"TerminatingInstances": []}
 
     client = FakeEC2()
-    count = terminate_live_aws_test_instances(client=client)
+    count = terminate_live_aws_test_instances(
+        env_id="test-single_node-1-abc", client=client
+    )
     assert count == 1
     assert client.terminated == ["i-test1"]
     assert terminate_live_aws_test_instances(env_id="itsi_multi_instance", client=client) == 0
