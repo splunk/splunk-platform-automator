@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- **Hide credentials in Ansible output** ([#88](https://github.com/splunk/splunk-platform-automator/issues/88)): Splunk CLI tasks use a mode-0600 auth file and the `spa_splunk` wrapper so failed stdout stays visible without passwords on task argv. `no_log` stays only on tasks whose result is a secret (`uri` keeps module `password` masking). Live `-v` uses the same `spa.runlog.redact` as `--ansible-output` and stored JSONL; the agent envelope still has no native transcript. `splunk_loginpage_print_userpw` defaults false. SPA no longer supports installing Splunk Enterprise below 7.1 (first-time install writes `user-seed.conf` `PASSWORD`; Universal Forwarder is unchanged).
+- **Hide credentials in Ansible output** ([#88](https://github.com/splunk/splunk-platform-automator/issues/88)): Splunk CLI tasks use a mode-0600 auth file and the `spa_splunk` wrapper so failed stdout stays visible without passwords on task argv. CLI handlers include those auth tasks with `include_tasks` (`include_role` is not valid as a handler). `no_log` stays only on tasks whose result is a secret (`uri` keeps module `password` masking). Live `-v` uses the same `spa.runlog.redact` as `--ansible-output` and stored JSONL; the agent envelope still has no native transcript. `splunk_loginpage_print_userpw` defaults false. SPA no longer supports installing Splunk Enterprise below 7.1 (first-time install writes `user-seed.conf` `PASSWORD`; Universal Forwarder is unchanged).
 
 - **Config write**: one-line mapping lists such as `virtualbox.additional_disks` stay compact (no blank line between items). Multi-line host, cluster, and app entries still get a blank line.
 
@@ -71,7 +71,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 - **`wait_for_kvstore` / `verify_es` KV store CLI**: verification plays do not include `splunk_common` role defaults. `spa run verification/wait_for_kvstore` failed immediately on undefined `splunk_user`; check 3 of `verify_es` failed on undefined `splunk_home`. Default `splunk_user` to `splunk` and `splunk_home` to `/opt/splunk`. Check 3 and `wait_for_kvstore` match `status : ready` with whitespace-tolerant `regex_search`, then `| default([]) | length > 0` so ansible-core 2.22's list return still counts as ready.
 
-- **ES SHC member upload limit**: a bundle-delivered `[httpServer] max_content_length` stays at 2 GB on members. SPA writes `etc/system/local/server.conf` on each ES SHC member and rolling-restarts before `| essinstall`. `verify_es` checks `essinstaller2.log` on the deployer for ERROR lines since SPA's last `| essinstall`, not on members.
+- **ES SHC member upload limit**: a bundle-delivered `[httpServer] max_content_length` stays at 2 GB on members. SPA writes `etc/system/local/server.conf` on each ES SHC member and rolling-restarts before `| essinstall`. The rolling-restart handler waits for splunkd on the first SHC member and retries, because members can still be bouncing after `apply shcluster-bundle`. `verify_es` checks `essinstaller2.log` on the deployer for ERROR lines since SPA's last `| essinstall`, not on members.
 
 - **Link page ES/ITSI chips**: `$SPA_ENV_DIR/config/index.html` puts the ES and ITSI links only on search heads in `hosts_whitelist` / `shc_whitelist`. A sibling standalone search head no longer gets an ES chip when ES is pinned to an SHC.
 

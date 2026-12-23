@@ -1,9 +1,18 @@
 ---
 - when: splunk_shc_host_list is defined and (splunk_shc_host_list | length) > 0
   block:
-    - ansible.builtin.include_role:
-        name: splunk_software
-        tasks_from: cli_auth_ensure
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_ensure.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_shc_host_list | first }}"
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/tasks/wait_for_splunkd_port.yml"
+        apply:
+          delegate_to: "{{ splunk_shc_host_list | first }}"
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/tasks/wait_for_splunkd_full.yml"
         apply:
           become: true
           become_user: "{{ splunk_user }}"
@@ -13,10 +22,13 @@
       become: true
       become_user: "{{ splunk_user }}"
       delegate_to: "{{ splunk_shc_host_list | first }}"
+      register: splunk_shc_rolling_restart_result
+      until: splunk_shc_rolling_restart_result.rc == 0
+      retries: 30
+      delay: 10
   always:
-    - ansible.builtin.include_role:
-        name: splunk_software
-        tasks_from: cli_auth_cleanup
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"
         apply:
           become: true
           become_user: "{{ splunk_user }}"

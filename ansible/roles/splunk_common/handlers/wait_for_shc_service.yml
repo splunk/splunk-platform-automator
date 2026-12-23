@@ -1,8 +1,7 @@
 ---
 - block:
-    - ansible.builtin.include_role:
-        name: splunk_software
-        tasks_from: cli_auth_ensure
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_ensure.yml"
         apply:
           become: true
           become_user: "{{ splunk_user }}"
@@ -18,9 +17,8 @@
       delegate_to: "{{ splunk_shc_host_list|first }}"
       notify: Push shcluster bundle
   always:
-    - ansible.builtin.include_role:
-        name: splunk_software
-        tasks_from: cli_auth_cleanup
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"
         apply:
           become: true
           become_user: "{{ splunk_user }}"

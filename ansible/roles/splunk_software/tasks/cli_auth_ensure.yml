@@ -1,6 +1,7 @@
 ---
 # Install spa_splunk and write 0600 CLI secret files for the current wrapper block.
 # Other roles include this with include_role / tasks_from: cli_auth_ensure.
+# Handlers must use include_tasks (include_role is not valid as a handler).
 
 - name: Ensure spa CLI run directory
   ansible.builtin.file:
@@ -13,7 +14,7 @@
 
 - name: Install spa_splunk wrapper
   ansible.builtin.copy:
-    src: spa_splunk
+    src: "{{ role_path }}/../splunk_software/files/spa_splunk"
     dest: "{{ splunk_home }}/bin/spa_splunk"
     owner: "{{ splunk_user }}"
     group: "{{ splunk_group }}"
