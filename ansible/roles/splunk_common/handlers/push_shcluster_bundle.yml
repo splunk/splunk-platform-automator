@@ -1,5 +1,37 @@
 ---
-- block:
+# apply shcluster-bundle waits for the SHC rolling restart. Kitchen-sink ITSI
+# took 56 minutes; timeout is 3h so a slow healthy apply still succeeds.
+- when: splunk_shc_host_list is defined and (splunk_shc_host_list | length) > 0
+  block:
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_ensure.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_shc_host_list | first }}"
+    - name: Wait for SHC ready before bundle push
+      ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk show shcluster-status"
+      become: true
+      become_user: "{{ splunk_user }}"
+      delegate_to: "{{ splunk_shc_host_list | first }}"
+      register: spa_shc_bundle_ready
+      changed_when: false
+      until:
+        - spa_shc_bundle_ready.rc == 0
+        - "'service_ready_flag : 1' in spa_shc_bundle_ready.stdout"
+        - "'rolling_restart_flag : 0' in spa_shc_bundle_ready.stdout"
+      retries: "{{ splunk_shc_bundle_ready_retries | default(120) | int }}"
+      delay: "{{ splunk_shc_bundle_ready_delay | default(30) | int }}"
+  always:
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_shc_host_list | first }}"
+
+- when: splunk_shc_host_list is defined and (splunk_shc_host_list | length) > 0
+  block:
     - ansible.builtin.include_tasks:
         file: "{{ role_path }}/../splunk_software/tasks/cli_auth_ensure.yml"
         apply:
@@ -12,9 +44,10 @@
       become_user: "{{ splunk_user }}"
       delegate_to: "{{ splunk_shc_deployer }}"
       register: shcluster_bundle_result
+      timeout: "{{ splunk_shc_bundle_timeout | default(10800) | int }}"
       until: shcluster_bundle_result.rc == 0
-      retries: 120
-      delay: 15
+      retries: "{{ splunk_shc_bundle_retries | default(2) | int }}"
+      delay: "{{ splunk_shc_bundle_delay | default(30) | int }}"
   always:
     - ansible.builtin.include_tasks:
         file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"

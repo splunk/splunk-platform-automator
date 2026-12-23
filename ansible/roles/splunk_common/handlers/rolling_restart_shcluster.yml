@@ -23,9 +23,10 @@
       become_user: "{{ splunk_user }}"
       delegate_to: "{{ splunk_shc_host_list | first }}"
       register: splunk_shc_rolling_restart_result
+      timeout: "{{ splunk_shc_rolling_restart_timeout | default(10800) | int }}"
       until: splunk_shc_rolling_restart_result.rc == 0
-      retries: 30
-      delay: 10
+      retries: "{{ splunk_shc_rolling_restart_retries | default(2) | int }}"
+      delay: "{{ splunk_shc_rolling_restart_delay | default(20) | int }}"
   always:
     - ansible.builtin.include_tasks:
         file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"
