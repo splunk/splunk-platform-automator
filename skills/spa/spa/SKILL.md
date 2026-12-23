@@ -81,7 +81,7 @@ spa environment cleanup                                # lists registry entries 
 
 ## Software
 
-One shared directory per machine, not inside `SPA_HOME` and not copied per env. Linux tgz installers, extracted PS baseconfig apps, optional `Splunk_Enterprise.lic`. Splunk / Cisco employees: [http://go/baseconfigs](http://go/baseconfigs). Others: Splunk PS. Checklist: [Prepare Software](../../../docs/user-guide.md#prepare-software). First lab order: [docs/quick-start.md](../../../docs/quick-start.md).
+Use one shared directory per machine, outside `SPA_HOME`. It holds the PS baseconfigs, an optional license, and the GA catalog (`spa software refresh --yes`). Hosts download GA installers, except on VirtualBox or without internet access. Employees get baseconfigs from [http://go/baseconfigs](http://go/baseconfigs). Other users get them from Splunk PS. [Prepare Software](../../../docs/user-guide.md#prepare-software). First lab: [docs/quick-start.md](../../../docs/quick-start.md).
 
 ```bash
 spa environment set --create-defaults --yes

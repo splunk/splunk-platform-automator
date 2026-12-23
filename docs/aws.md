@@ -1,31 +1,35 @@
 # AWS
 
-First lab: [quick start](quick-start.md).
-
-SPA provisions EC2 infrastructure with Terraform while keeping `config/splunk_config.yml` as the source of truth. Operators use `spa`; do not edit generated tfvars, apply Terraform directly, or maintain a second inventory.
+For a first lab, see the [quick start](quick-start.md). Use `spa` for all work. Do not edit the generated Terraform variables, do not run Terraform directly, and do not keep a second inventory.
 
 ## Discover and configure
 
-AWS credentials come from the normal AWS credential chain or vault/env references in config. Never commit or print access keys. Create IAM access keys in the [IAM console](https://console.aws.amazon.com/iam/) or use `AWS_PROFILE` from `aws configure` / IAM Identity Center. Create the EC2 key pair in the region in the [EC2 console](https://console.aws.amazon.com/ec2/), download the PEM once, and set `terraform.aws.key_name` plus `ssh_private_key_file`. SPA does not create IAM users or key pairs. Check authentication and inspect live regional values with:
+SPA reads AWS credentials from the standard AWS credential chain, or from env or vault lookups in the configuration. Never print the keys.
 
-```bash
-spa provider aws check-auth --json
-spa provider aws regions list
-spa provider aws survey --region REGION --json
-spa config explain provider.aws
-```
+1. Create IAM access keys in the [IAM console](https://console.aws.amazon.com/iam/), or use `AWS_PROFILE`.
+2. Create an EC2 key pair in the region of the environment ([EC2 console](https://console.aws.amazon.com/ec2/)). Keep the private key file (PEM) on the controller.
+3. Check the access and read the live values of the region:
 
-`spa provider aws` uses `--region` when you pass it. Otherwise it uses `AWS_REGION`, then `AWS_DEFAULT_REGION`, then `region` in `~/.aws/config` for the active profile. Text output names that source on stderr, and the listing stays on stdout. `spa provider aws regions list` marks that region. `--json` and `--agent` print only JSON; the same source is `region_source` in that body, and error text is redacted. The body also carries `aws_config_region` and `aws_config_profile`, the `~/.aws/config` region even when an environment config sets `terraform.aws.region` first. `spa provider aws list regions` exits 2 and names `spa provider aws regions list`. Provision, suspend, resume, and destroy still use `terraform.aws.region` from the environment config.
+   ```bash
+   spa provider aws check-auth
+   spa provider aws regions list
+   spa provider aws survey --region REGION
+   spa config explain provider.aws
+   ```
 
-Configure `terraform.aws` with a region, AMI, EC2 key pair, SSH user/key, security groups, and defaults such as instance type and root volume. Per-host `terraform.aws` overrides global defaults. `iter` can generate numbered hosts. Terraform modules remain in `SPA_HOME`; generated variables and state remain in `SPA_ENV_DIR`.
+SPA does not create IAM users or key pairs.
 
-AMI IDs, instance offerings, and subnets are regional and change over time, so this guide does not hardcode a catalog. Typical SSH users are `ec2-user` for Amazon Linux/RHEL-family images and `ubuntu` for Ubuntu; verify the publisher's AMI documentation.
+`spa provider aws` selects the region in this order: `--region`, `AWS_REGION`, `AWS_DEFAULT_REGION`, then the `region` of the active profile in `~/.aws/config`. The command output names the source. Provision, suspend, resume, and destroy always use `terraform.aws.region` from the environment configuration.
 
-The selected image needs Python. SPA installs acl and PolicyKit from guest OS facts unless `os.install_required_packages` is false. Premium applications can add requirements such as the supported Java version. Use `os.remote_command` only for deterministic pre-deploy bootstrapping: a failure stops provisioning.
+AMI IDs, instance types, and subnets are different in each region and change over time. Get current values from `spa provider aws survey`. Usual SSH users are `ec2-user` (Amazon Linux and RHEL) and `ubuntu` (Ubuntu).
+
+Set `terraform.aws`: region, AMI, key pair, SSH user and key, security groups, instance type, and root volume. A per-host `terraform.aws` value overrides the global value. The Terraform modules stay in `SPA_HOME`. The Terraform state stays in `SPA_ENV_DIR`.
+
+The image must have Python. SPA installs acl and PolicyKit unless `os.install_required_packages` is false. Use `os.remote_command` only for a repeatable bootstrap step before deploy. If that command fails, provisioning stops.
 
 ## Network prerequisites
 
-Security groups and EC2 key pairs must already exist in the selected region. SPA does not create security groups yet; that is [ROADMAP #58](../ROADMAP.md) (shared network access groups). Until then, create a group such as `Splunk_Basic` and name it in `terraform.aws.security_group_names`.
+The security groups and the key pair must exist in the region before you deploy. SPA does not create security groups ([ROADMAP #58](../ROADMAP.md)). Put the name of an existing group in `terraform.aws.security_group_names`. The lab default is `Splunk_Basic`.
 
 ### Example Basic AWS Security Group `Splunk_Basic`
 
@@ -37,13 +41,9 @@ Inbound:
 | Custom TCP | TCP | 8000 | 0.0.0.0/0 | Splunk Web |
 | SSH | TCP | 22 | 0.0.0.0/0 | SSH |
 
-Outbound:
+Outbound: all traffic to `0.0.0.0/0`.
 
-| Type | Protocol | Port range | Destination | Description |
-| --- | --- | --- | --- | --- |
-| All traffic | All | All | 0.0.0.0/0 | Allow all traffic |
-
-The `0.0.0.0/0` sources are a lab-style starting point. Tighten SSH and Splunk Web to trusted networks before production. Internal Splunk management, forwarding, replication, search, and deployment traffic is covered by the all-TCP VPC rule; follow Splunk's network-port reference if you split groups later.
+> **CAUTION:** The source `0.0.0.0/0` is for a lab only. Before production, limit SSH and Splunk Web to trusted networks.
 
 ## Provision and deploy
 
@@ -52,35 +52,28 @@ spa validate
 spa deploy --yes
 ```
 
-Deploy creates missing hosts if needed: it generates vars, initializes Terraform, shows the plan, applies it, waits for AWS status checks, writes inventory, and waits until SSH works, then always runs hosts check before installing Splunk. For host-only create or plan-only inspection:
+`spa deploy` creates the missing hosts and waits until SSH works. It then runs the host check and installs Splunk.
+
+To see the Terraform plan without changes, run:
 
 ```bash
 spa hosts provision --yes -- --tags plan
 ```
 
-Maintainer stages exposed by the wrapped playbook include `generate`, `init`, `plan`, and `outputs`; inspect current support with `spa hosts provision --help`. Optional readiness checks:
+For other host-only Terraform work, run `spa hosts provision --help`.
 
-```bash
-spa run aws_wait_hosts --help
-```
+Terraform attaches the disks in `terraform.aws.additional_volumes`. `spa deploy` formats each disk and mounts it at its `mount` path. An indexer volume path in `splunk_defaults.splunk_indexer_volumes` must point to a mounted path.
 
-`aws_wait_hosts` adds connectivity, Python, uptime, and cloud-init checks after AWS status checks. Provision can also perform a quick SSH verification via its documented extra vars.
+## Operate
 
-Terraform attaches `terraform.aws.additional_volumes`; `spa deploy` formats and mounts each volume at `mount`; indexer `splunk_defaults.splunk_indexer_volumes.<volume>.path` uses that path only after it already exists on the guest.
-
-## Operate the environment
-
-| Job | Command |
+| Task | Command |
 | --- | --- |
-| Inspect AWS-backed host status | `spa hosts list --status` |
-| Add a host, then create it and install Splunk | `spa config add 'splunk_hosts[name=NAME]' '{...}' --yes` then `spa deploy --yes` |
-| Stop instances, retain state/disks | `spa suspend --yes` |
-| Start and refresh inventory addresses | `spa resume --yes` |
-| Reconcile Splunk after resume/change | `spa deploy --yes` |
-| Remove Terraform-managed resources | `spa destroy --yes` |
+| Show the host status | `spa hosts list --status` |
+| Add a host and install Splunk | `spa config add`, then `spa deploy --yes` |
+| Stop the instances and keep the disks | `spa suspend --yes` |
+| Start the instances | `spa resume --yes` |
+| Remove all managed resources | `spa destroy --yes` |
 
-Do not remove a live host from `splunk_config.yml` and provision: Terraform may interpret that as permission to terminate it. Review the plan and use the dedicated destroy workflow.
+> **WARNING:** Do not remove a running host from the configuration and then deploy. Terraform can terminate the instance.
 
-## Maintainers
-
-The module implementation is under [`terraform/aws/`](../terraform/aws/). Its README describes module files and outputs; operator behavior belongs here and in `spa deploy --help`. Host-only Terraform work is `spa hosts provision --help`.
+The Terraform module files are in [`terraform/aws/`](../terraform/aws/).

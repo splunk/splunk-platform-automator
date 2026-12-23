@@ -136,6 +136,16 @@ Examples, help, errors, and schema descriptions never contain passwords, tokens,
 
 ## Documentation
 
+Operator pages are a **map**, not a reference dump. Readers will not read long prose. Assume they use `spa --help`, `spa COMMAND --help`, Tab completion, `spa config explain PATH`, and the generated catalogs.
+
+- Lead with what they need (short bullets) and which `spa` command to run.
+- Hint what is possible: name the command family and one example, then send them to help. Do not paste flag lists, HEAD/GET internals, or playbook step lists that help already prints.
+- Before you send a reader to `--help` or `spa config explain`, confirm that the output covers the detail. If it does not, keep one sentence in the doc.
+- Write operator pages in [ASD-STE100 Simplified Technical English](https://www.asd-ste100.org/): full sentences with articles, one instruction per sentence, at most 20 words for a procedure sentence and 25 for a description, active voice, imperative steps, "can" (not "may"), no phrasal verbs, and no slashes or arrows in place of words. Spell out an abbreviation at its first use on each page. Use numbered lists for ordered steps. Put each check before the step that it gates.
+- Put safety text in a separate `> **WARNING:**` (risk to data or infrastructure) or `> **CAUTION:**` (risk of a failed or repeated run) block that starts with the command.
+- Procedures such as [upgrade.md](upgrade.md) keep every step and check. Short pages are for maps, not for ordered procedures.
+- Generated [commands.md](commands.md) and [config.md](config.md) are the catalogs (`spa --no-agent agent schema --markdown`, `spa --no-agent config schema --markdown`). Regenerate them; never hand-edit or hand-slim them.
+- The [config-editing contract](config-editing.md) is test-locked CFG-ID text; do not rewrite those IDs as prose.
 - Well-known root files stay uppercase: `README.md`, `AGENTS.md`, `CHANGELOG.md`, `ROADMAP.md`, `RELEASE.md`.
 - Other documentation uses lowercase kebab-case.
 - Commands are `spa`-first; raw backend commands belong only in implementation/test context.

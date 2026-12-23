@@ -45,7 +45,7 @@ each step.
 - **Multiple environments:** `spa environment list`, `init`, `set`, and `remove` keep each lab or deployment in its own directory, with a default you can change.
 - **Guided config editing:** `spa config set|add|unset|move|merge|migrate|topology|provider` and `spa apps add|remove` make schema-checked edits with dry-run support, so you don't hand-edit `splunk_config.yml`. `spa config search` and `spa config explain` look up any setting.
 - **Architecture files:** `spa init --architecture FILE` scaffolds from a confirmed Splunk Validated Architecture plan. `spa architecture plan`, `apply`, and `check` overlay counts, replication and search factors, and extra roles.
-- **Preflight checks:** `spa validate` checks the config, inventory, and license pairings. `spa doctor` checks host tools and the Software directory (Enterprise and UF tarballs, PS baseconfigs, licenses). A missing environment variable stops the run before anything changes.
+- **Preflight checks:** `spa validate` checks the config, inventory, and license pairings. `spa doctor` checks host tools, PS baseconfigs, and the installer identity (host download or local tarballs). A missing environment variable stops the run before anything changes.
 - **License catalog:** `spa licenses add FILE --yes` copies a license into Software; `spa licenses list` shows files, expiration, and ITSI/ES entitlements for config.
 - **Lifecycle control:** `spa suspend` and `spa resume` stop and start instances to save cost, and `spa destroy` removes the environment. Changing commands require an explicit `--yes`.
 - **Run logs:** provision, deploy, and run write a log under the environment's `logs/` folder. `spa logs` replays any run, and live progress shows each step as it happens.
@@ -67,11 +67,11 @@ curl -fsSL https://github.com/splunk/splunk-platform-automator/releases/latest/d
 spa skills install cursor
 ```
 
-That installs the latest GitHub Release into `~/.local/share/spa` and puts `spa` on `PATH` via `~/.local/bin/spa`. Add `~/.local/bin` to `PATH` if `spa` is not found. Flags, uninstall, and clone/develop: [docs/install.md](docs/install.md). Put Splunk installers and PS baseconfig apps in a shared `Software/` directory ([Prepare Software](docs/user-guide.md#prepare-software)).
+The installer puts SPA in `~/.local/share/spa` and the `spa` command in `~/.local/bin`. If the shell cannot find `spa`, add `~/.local/bin` to your `PATH`. For installer options and a git clone, see [docs/install.md](docs/install.md). For the shared directories, see [Prepare Software](docs/user-guide.md#prepare-software).
 
 ## Start here
 
-First lab: [quick start](docs/quick-start.md) (install, Software, one provider, then `spa init --example single_node --provider PROVIDER`).
+First lab: [quick start](docs/quick-start.md) (install, Baseconfigs, one provider, then `spa init --example single_node --provider PROVIDER`).
 
 Employee-only CCM: `--provider ccm`. See [CCM](docs/ccm.md).
 

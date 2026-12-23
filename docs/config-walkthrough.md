@@ -1,29 +1,20 @@
 # Build a clustered ITSI config
 
-This is a copy-paste example of `spa config` and `spa apps`. It builds an AWS
-lab with an indexer cluster, a search-head cluster, ITSI, two content packs,
-one additional app, and a standalone search head. It stops at `spa validate`.
-Provisioning remains your own follow-up.
-
-Look up each setting before writing it: `spa config search QUERY`, then
-`spa config explain PATH`. Explain describes one level and prints one
-command. A deeper level is a longer path. Explain does not change the file.
-
-Run the commands from the directory where the lab should be created. `spa init`
-creates `./itsi-lab` there.
+This page gives copy-paste `spa config` and `spa apps` commands for an AWS lab.
+The lab has an indexer cluster, a search head cluster, ITSI, two content packs,
+one extra app, and a standalone search head. The procedure stops at
+`spa validate`. To look up a setting, use `spa config search` or
+`spa config explain PATH`. Run the commands in the directory where you want
+`./itsi-lab`.
 
 ## Before you start
 
-The composed topology references `SPLUNK_ADMIN_PASSWORD`, `SPLUNK_IDXC_PASSWORD`,
-and `SPLUNK_SHC_PASSWORD`. Later steps add `SPLUNKBASE_USERNAME` and
-`SPLUNKBASE_PASSWORD`. Export each name to a non-empty value with your
-shell's secret mechanism. Do not put the values in this file or in shell
-history.
-
-`spa init` prints each referenced name as `set` or `not set` and still
-creates the environment. `spa validate` fails before it inspects the inventory
-when any referenced variable is missing or empty. Immediately after init, with
-those three passwords unset, the error is:
+Export `SPLUNK_ADMIN_PASSWORD`, `SPLUNK_IDXC_PASSWORD`, and `SPLUNK_SHC_PASSWORD`.
+Later steps also need `SPLUNKBASE_USERNAME` and `SPLUNKBASE_PASSWORD`. Do not
+put the values in this file or in the shell history. `spa init` reports each
+variable as **set / not set** and creates the environment. `spa validate` fails
+if a variable is missing. If the three passwords are not set after init, you
+get this error:
 
 ```text
 Environment variables required by splunk_config.yml are not set: SPLUNK_ADMIN_PASSWORD, SPLUNK_IDXC_PASSWORD, SPLUNK_SHC_PASSWORD.
@@ -39,20 +30,17 @@ spa init --example cm_2idxc_3shc_ds --provider aws ./itsi-lab
 cd itsi-lab
 ```
 
-This copies the shipped AWS block: region `eu-central-1`, AMI
-`ami-0443f7d10da53831f`. The example comments that id as RHEL 10 hourly in
-`eu-central-1`, and `spa init` copies the comment onto `ami_id`. That image
-does not include `acl` or PolicyKit. The block
-also copies key pair `aws_key`, private key `~/.ssh/aws_key.pem`, security
-group `Splunk_Basic`, instance type `t3.medium`, and a 50 GB `gp3` volume.
-It does not call AWS. The hosts are `cm`, indexers `idx1` and `idx2`, search
-heads `sh1` through `sh3` in `shc1`, and `ds`, which is the deployment server and the deployer.
+This command copies the AWS example: the region, the AMI, the key names,
+`Splunk_Basic`, and `t3.medium`. It does not connect to AWS. The hosts are
+`cm`, `idx1` and `idx2`, `sh1` to `sh3` in `shc1`, and `ds`. `ds` is the
+deployment server and the deployer. Replace the example AMI and keys before
+you deploy.
 
 ## 2. Set the image and size the indexers and search-head cluster
 
-The image is one global value, so it uses `config set`. The search-head
-cluster instance type uses the same command with a host selector. The
-indexer instance type is the same change written as a fragment.
+The AMI is one global value, so `config set` changes it. A host selector sets
+the instance type of the search head cluster members. A fragment sets the
+instance type of the indexers.
 
 ```bash
 spa config explain terraform.aws.ami_id
@@ -72,13 +60,7 @@ EOF
 spa config merge --file fragments/indexer-size.yml --yes
 ```
 
-The first `config set` replaces the provider AMI for every host. When AWS
-can describe that id, the same command replaces the comment with the image
-name and description. Without credentials the id is still saved and the old
-image comment is removed. The second sets `c5.4xlarge` on the `shc1`
-members. The fragment does the same for the
-indexer range. Both ranges use the global image. `cm`, `ds`, and the
-standalone search head added later keep `t3.medium`.
+`cm`, `ds`, and the later standalone search head keep `t3.medium`.
 
 ## 3. Look up packages and hosts
 
@@ -91,26 +73,10 @@ spa config explain splunk_hosts
 spa config explain splunk_hosts.os.packages
 ```
 
-Bare `spa config explain` lists the top-level sections. Search prints
-`os.packages` and `splunk_hosts.os.packages`. The first line says all hosts.
-The second says per-host and names the global list. Explain `os` for when
-that block applies, then `os.packages`. That page prints `SCOPE` with the
-per-host path, and this command:
-
-```text
-spa config set os.packages '["sysstat", "lsof", "net-tools"]'
-```
-
-Leave that command unrun. Extra `os.packages` are optional tools. On deploy,
-SPA installs acl on every Linux host and PolicyKit on Splunk hosts from guest
-OS facts unless `os.install_required_packages` is false.
-
-`splunk_hosts` is the host entry. Choose one identity, `name`, `list`, or
-`iter`, then set shared fields such as `roles` and `os`.
-`splunk_hosts.os.packages` is the per-host package list. Its page says Java
-21 belongs on the search host, and it prints a `config set` for one named
-host. Step 7 uses `merge` instead, so the ITSI license and the search-head
-package are one edit. Java stays off the global `os` block.
+`explain` prints a command for `os.packages`. Do not run it unless you want
+optional tools. Deploy installs acl and PolicyKit unless
+`os.install_required_packages` is false. Java 21 goes on the search hosts
+(step 7), not in the global `os` block.
 
 ## 4. Preview the ITSI requirements
 
@@ -118,17 +84,14 @@ package are one edit. Java stays off the global `os` block.
 spa apps add 1841 --dry-run
 ```
 
-ITSI is not written yet. The command exits 1, names the missing license
-manager, license file, and Java 21 package, and does not change the file.
-This example already records the admin password lookup. If a config does
-not, run
+The command exits with code 1. It names the missing license manager, license
+file, and Java 21. It does not change the file. If the configuration does not
+reference the admin password yet, run
 `spa config set splunk_defaults.splunk_admin_password --from-env SPLUNK_ADMIN_PASSWORD --yes`.
 
-## 5. Download installers, name the hosts, and turn on TLS
+## 5. Name the hosts and turn on TLS
 
 ```bash
-spa config set splunk_defaults.splunk_download.splunk true --yes
-spa config set splunk_defaults.splunk_download.splunkforwarder true --yes
 spa config set splunk_defaults.splunk_set_servername true --yes
 spa config set splunk_defaults.splunk_set_default_hostname true --yes
 spa config set splunk_defaults.splunk_loginpage_print_userpw false --yes
@@ -137,13 +100,14 @@ spa config set splunk_defaults.splunk_ssl.inputs.enable true --yes
 spa config set splunk_defaults.splunk_ssl.outputs.enable true --yes
 ```
 
-Boolean values are JSON, so `true` and `false` are unquoted. With both flags
-true, each host downloads its tarball during deploy. A false flag means the
-controller uploads that archive from Software.
-The hostname settings write the inventory name into Splunk `serverName` and
-the default event host. The login page does not print the admin password.
-TLS is enabled for Splunk Web, receiving inputs, and forwarding outputs.
-These commands do not install your own certificates.
+Boolean values are JSON, so `true` and `false` have no quotes. These settings
+write the host name into Splunk `serverName` and the default event host. They
+hide the admin password on the login page. They turn on TLS for Splunk Web,
+inputs, and outputs. They do not install your own certificates.
+
+AWS init already turns on host-side download of the installers. To upload the
+installers from the controller, see
+[Prepare Software](user-guide.md#prepare-software).
 
 ## 6. Add a management host
 
@@ -159,11 +123,10 @@ EOF
 spa config merge --file fragments/management-host.yml --resolve splunk_defaults.splunk_license_file Splunk_Enterprise.lic --yes
 ```
 
-`ds` is already the deployment server and the only deployer for `shc1`. `lm`
-is added as the license manager and does not take the deployer role: `shc1`
-cannot have two. The license manager cannot be saved without a license
-file, so the Enterprise filename is supplied on that command. `cm` stays
-the cluster manager and monitoring console.
+`ds` stays the only deployer, because `shc1` can have only one. `lm` is only
+the license manager. A license manager needs a license file, so the merge
+command gives `Splunk_Enterprise.lic`. `cm` stays the cluster manager and the
+monitoring console.
 
 ## 7. Add the ITSI license and Java
 
@@ -183,23 +146,18 @@ EOF
 spa config merge --file fragments/license-and-java.yml --yes
 ```
 
-`merge` adds `Splunk_ITSI.lic` beside the Enterprise license. Both names are
-basenames in the Software directory. The same fragment appends
-`java-21-openjdk` to the search-head hosts. That package name matches Amazon
-Linux and RHEL. `acl` is not in this fragment. Deploy still installs it.
+The merge adds `Splunk_ITSI.lic` next to the Enterprise license. Both names
+are file names in the Software directory. The merge also adds `java-21-openjdk`
+to the search heads. That package name is correct for Amazon Linux and RHEL.
 
 ## 8. Add ITSI and two content packs
 
-Before selecting packs, inspect the exact Content Library release:
+First, look at the pack folders in the Content Library release. For the
+options, run `spa apps content-packs list --help`.
 
 ```text
 spa apps content-packs list 5391
 ```
-
-The command uses `--archive`, a matching archive in `apps_dir`, an install archive already in the app temp directory, or cached pack `app.conf` files. An install archive is left in place. `--version` selects a release; the default `latest` replaces the `app.conf` cache when Splunkbase has a newer one. A download says so before it starts, and that downloaded archive is removed.
-It lists the exact folder names, what each archive says it provides, and any
-matching SPA post-install automation. The Unix and Windows rows print the two
-selection commands used below.
 
 ```bash
 spa apps add 1841 --yes
@@ -227,12 +185,9 @@ EOF
 spa config merge --file fragments/content-pack-customizations.yml --yes
 ```
 
-Every search head is in `shc1`, so ITSI does not need `shc_whitelist` yet.
-The content-pack command keeps the ITSI entry and records the two named packs.
-Each pack runs its configuration playbook after the restart caused by
-installation. Omit `force_run_playbook_after_restart` (default false) so that
-playbook does not run again when the pack did not change. Set it to true only
-to re-run configure on an already-installed pack.
+All search heads are in `shc1`, so ITSI does not need `shc_whitelist` yet.
+Do not set `force_run_playbook_after_restart`. Without it, the configure
+playbook runs again only when the pack changes.
 
 ## 9. Add the ITSI prerequisite apps
 
@@ -243,10 +198,10 @@ spa config set 'splunk_app_deployment.apps[app_id=2890].customizations.run_playb
 spa apps add 1621 --roles search_head --yes
 ```
 
-These add Python for Scientific Computing, the Machine Learning Toolkit, and
-the Common Information Model to the search tier. The MLTK customization runs
-its configuration playbook after the app is installed. The same playbook can
-be attached while adding the app: `spa apps add 2890 --roles search_head --customize --yes`.
+These commands add Python for Scientific Computing, the Machine Learning
+Toolkit (MLTK), and the Common Information Model (CIM) to the search heads.
+You can also attach the MLTK playbook when you add the app:
+`spa apps add 2890 --roles search_head --customize --yes`.
 
 ## 10. Search for the Unix add-on
 
@@ -254,9 +209,8 @@ be attached while adding the app: `spa apps add 2890 --roles search_head --custo
 spa apps search unix
 ```
 
-A keyword is enough. The matching row is Splunkbase app id `833`, folder name
-`Splunk_TA_nix`, title Splunk Add-on for Unix and Linux. A `playbook` marker
-on that row means a curated customization can be attached with `--customize`.
+The matching row is app `833` (`Splunk_TA_nix`). A `playbook` marker on the
+row means that `--customize` can attach a curated playbook.
 
 ## 11. Add an app for the universal forwarder
 
@@ -264,8 +218,7 @@ on that row means a curated customization can be attached with `--customize`.
 spa apps add 833 --roles universal_forwarder --customize --yes
 ```
 
-`--customize` attaches `ansible/apps_playbooks/Splunk_TA_nix-enable_perf_metrics.yml`.
-That playbook enables the TA-nix metric script inputs and sends them to the
+The playbook turns on the metric inputs of the add-on. They send data to the
 `itsi_im_metrics` index.
 
 ## 12. Show why a standalone search head needs a filter
@@ -281,10 +234,11 @@ EOF
 spa config merge --file fragments/shs.yml --yes
 ```
 
-This command exits 1, prints `itsi.search_tier`, and does not change the
-file. Unresolved is not success: agents must not treat that result as
-persisted. ITSI would otherwise target both `shc1` and standalone `shs`.
-The retry line names the filter to add.
+The command exits with code 1 and prints `itsi.search_tier`. It does not
+change the file. Without a filter, ITSI goes to both `shc1` and `shs`.
+
+> **CAUTION:** Exit code 1 means that nothing changed. An agent must not
+> report this result as saved.
 
 ## 13. Keep ITSI on the search-head cluster
 
@@ -292,8 +246,7 @@ The retry line names the filter to add.
 spa config merge --file fragments/shs.yml --resolve 'splunk_app_deployment.apps[app_id=1841].shc_whitelist' '["shc1"]' --yes
 ```
 
-One transaction adds `shs`, gives it Java, and sets `shc_whitelist` to
-`shc1`. The resolve value replaces that field.
+One transaction adds `shs` with Java and sets `shc_whitelist` to `shc1`.
 
 ## 14. Review and validate
 
@@ -303,14 +256,14 @@ spa config get --full
 spa validate
 ```
 
-`spa validate` requires authored `schema_version`. `spa config migrate --yes`
-stamps the current schema and does not change operator `config_version`.
-Export every referenced variable before `spa validate`. The command fails
-until `SPLUNK_ADMIN_PASSWORD`, `SPLUNK_IDXC_PASSWORD`, `SPLUNK_SHC_PASSWORD`,
-`SPLUNKBASE_USERNAME`, and `SPLUNKBASE_PASSWORD` are non-empty. Put
-`Splunk_Enterprise.lic` and `Splunk_ITSI.lic` in the Software directory before
-validation. Inventory also expects the usual Splunk installer archive in that
-directory.
+`spa validate` needs a `schema_version` in the file. `spa config migrate --yes`
+writes it. Before you validate:
+
+1. Export each referenced variable.
+2. Put `Splunk_Enterprise.lic` and `Splunk_ITSI.lic` in the Software directory.
+
+With host-side download on AWS, the controller does not need installer
+tarballs. See [Prepare Software](user-guide.md#prepare-software).
 
 ## Provision it yourself
 

@@ -1,48 +1,50 @@
 # Quick start
 
-Agents: load `/spa`; this page is the step order, `/spa` owns the gates.
+Agents: load `/spa`. This page gives the order of the steps. `/spa` owns the confirmation gates.
 
-This is the minimum first lab: install spa, fill a shared Software directory, satisfy **one** provider, then deploy `single_node`. Installer flags, uninstall, and git clone live in [install.md](install.md). Day-2 operations live in the [user guide](user-guide.md). If you want an SVA, ITSI/ES, or a confirmed architecture file, use `/spa-create-config` instead of forcing `single_node`.
+This page creates the smallest possible lab. You install spa, prepare the shared directories, select **one** provider, and deploy the `single_node` topology.
 
-The default lab is **`single_node`** (minimum RAM and cost). `spa init list` names clustered topologies such as `cm_2idxc_sh`.
+- For installer options and a git clone, see [install.md](install.md).
+- For daily operation, see the [user guide](user-guide.md).
+- For a Splunk Validated Architecture, ITSI, or ES, use `/spa-create-config`.
+- To see the other topologies, run `spa init list`.
 
 ## 1. Install the framework
 
-Controller Python **3.9+** with the `venv` module.
+The controller needs Python **3.9 or later** with the `venv` module.
 
 ```sh
 curl -fsSL https://github.com/splunk/splunk-platform-automator/releases/latest/download/install.sh | sh
 ```
 
-Add `~/.local/bin` to `PATH` if `spa` is not found. From an SPA checkout (`ansible.cfg` and `bin/spa`), use `bin/spa venv create --shared --yes` instead; see [install.md](install.md).
+If the shell cannot find `spa`, add `~/.local/bin` to your `PATH`. In an SPA checkout (with `ansible.cfg` and `bin/spa`), run `bin/spa venv create --shared --yes` instead. See [install.md](install.md).
 
-Optional: `spa skills install cursor`.
+Optional: run `spa skills install cursor`.
 
-Flags, uninstall, extract, and git clone: [install.md](install.md).
+## 2. Prepare the shared directories
 
-## 2. Shared Software directory
-
-Create the recommended workspace **outside** `SPA_HOME` (`install.sh --force` cannot delete it):
-
-```text
-~/Splunk-Platform-Automator/
-  Software/      # tarballs + optional .lic
-  Apps/          # local Splunk apps
-  Baseconfigs/   # extracted PS apps
-  Envs/          # name-only spa init parent
-```
+Create the shared workspace. It is **outside** `SPA_HOME`, so `install.sh --force` cannot delete it.
 
 ```bash
 spa environment set --create-defaults --yes
 ```
 
-1. Download the current Linux **tgz** for [Splunk Enterprise](https://www.splunk.com/en_us/download/splunk-enterprise.html) and [Universal Forwarder](https://www.splunk.com/en_us/download/universal-forwarder.html) into `~/Splunk-Platform-Automator/Software`. `spa software search --version 10.6` lists public 10.6.x GA (filename, version, build) from splunk.com without downloading; search is online by default. `spa software download ARCHIVE --yes` copies a basename from that list. `spa software search --downloaded` lists tarballs already on the controller. With `splunk_version` unset (the `single_node` default), spa uses the latest tarball it finds. Pinning `splunk_version` is optional; paths and version pins: [Prepare Software](user-guide.md#prepare-software). Download the Universal Forwarder now even though `single_node` leaves its forwarder host commented out; `spa doctor` warns without it, and most other topologies need it. If Software has no tarball and no `splunk-software.yml` yet, `spa software register ARCHIVE --yes` pins that identity for install (or `spa software register --version V --build B --yes`); `spa init` does not. `spa software refresh --yes` fills the catalog with public GA of the current major and the previous major from splunk.com (no fetcher).
-2. Extract PS baseconfig apps into `~/Splunk-Platform-Automator/Baseconfigs` (`Configurations - Base`, `Configurations - Index Replication`). Employees: [http://go/baseconfigs](http://go/baseconfigs). Others: Splunk Professional Services. Not a public Splunk.com download.
-3. Optional license: `spa licenses add FILE --yes`, then `spa licenses list`. A newer NFR auto-retargets the canonical symlink and says so; a size-extension add leaves the canonical in place. Leftover superseded NFR files stay until you delete them from Software. Trial labs may omit; `spa doctor` warns, `spa validate` does not fail for that alone.
+```text
+~/Splunk-Platform-Automator/
+  Software/      # installer catalog, optional .lic files, and tarballs for upload
+  Apps/          # local Splunk apps
+  Baseconfigs/   # extracted PS apps
+  Envs/          # parent directory for spa init NAME
+```
 
-A custom layout for every env still uses `spa environment set --software-dir DIR` / `--baseconfig-dir DIR`. One env only: `spa init --baseconfig-dir DIR NAME` (same for `--software-dir`). Sibling discovery and `paths.yml`: [Prepare Software](user-guide.md#prepare-software).
+1. Extract the Professional Services (PS) baseconfig apps into `Baseconfigs/`. You need `Configurations - Base` and `Configurations - Index Replication`. Employees can get them from [http://go/baseconfigs](http://go/baseconfigs). Other users can get them from Splunk Professional Services.
+2. Record the installer version:
+   - **AWS, CCM, or existing hosts:** run `spa software refresh --yes`. This command records the current GA (general availability) versions. Each host downloads its installer during deploy.
+   - **VirtualBox, or hosts without internet access:** put the Linux **tgz** installers for both [Splunk Enterprise](https://www.splunk.com/en_us/download/splunk-enterprise.html) and the [Universal Forwarder](https://www.splunk.com/en_us/download/universal-forwarder.html) in `Software/`. To find a file name, run `spa software search`. To download it, run `spa software download ARCHIVE --yes`.
+3. Optional: add a license with `spa licenses add FILE --yes`. A trial lab can run without a license.
+4. Run `spa doctor`. Correct each Software `WARN` and each `FAIL`.
 
-Confirm with `spa doctor` and fix every Software WARN and any FAIL. Later, `spa licenses add FILE --yes`, `spa licenses list`, and `spa config set splunk_defaults.splunk_license_file NAME` when using a file.
+To use other directories, run `spa environment set --help`. For more information, see [Prepare Software](user-guide.md#prepare-software).
 
 ## 3. Provider checklist
 
@@ -50,25 +52,38 @@ Complete **one** of the following. Step 4 uses `PROVIDER` for the one you chose.
 
 ### CCM (employee-only)
 
-`CCM_TOKEN` and an SSH key from [https://ccm.splunkits.io/](https://ccm.splunkits.io/). Depth: [CCM](ccm.md). `spa doctor --provider ccm` reports the token as **set / not set**.
+Get `CCM_TOKEN` and an SSH key from [https://ccm.splunkits.io/](https://ccm.splunkits.io/). `spa doctor --provider ccm` reports the token as **set / not set**. For more information, see [CCM](ccm.md).
 
 ### AWS
 
-Terraform on PATH. IAM identity / `AWS_PROFILE` (create keys in the [IAM console](https://console.aws.amazon.com/iam/)). EC2 key pair in the **env region** plus a local PEM; create the pair in the [EC2 console](https://console.aws.amazon.com/ec2/). SPA does not create keys. A security group **already in that region**, default name `Splunk_Basic` (SPA does not create groups; [ROADMAP #58](../ROADMAP.md)). Inbound rules: [Example Basic AWS Security Group](aws.md#example-basic-aws-security-group-splunk_basic). Omit `subnet_id` to use the default subnet.
+- Install Terraform and make sure that it is on your `PATH`.
+- Get IAM access keys or an `AWS_PROFILE` ([IAM console](https://console.aws.amazon.com/iam/)).
+- Create an EC2 key pair **in the region of the environment**, and keep the private key file ([EC2 console](https://console.aws.amazon.com/ec2/)). SPA does not create keys.
+- Make sure that a security group exists in that region. The default name is `Splunk_Basic`. SPA does not create security groups. For the inbound rules, see [aws.md](aws.md#example-basic-aws-security-group-splunk_basic).
 
-After init in step 4, before `spa validate`: `spa provider aws check-auth`, `spa provider aws survey --region REGION`, then `spa config set` for `terraform.aws.region`, AMI, `key_name`, `ssh_private_key_file`, and `security_group_names`. Do not keep example AMI or key names from `examples/providers/aws.yml`. `spa doctor --provider aws` names the Terraform install hint.
+After `spa init` in step 4, and before `spa validate`:
+
+1. Run `spa provider aws check-auth`.
+2. Run `spa provider aws survey --region REGION`.
+3. Use `spa config set` to set the region, the AMI, `key_name`, `ssh_private_key_file`, and `security_group_names`. Do not keep the example AMI or the example key names.
 
 ### Existing hosts (`external`)
 
-OpenSSH client and a reachable Linux host per Splunk host in the topology. After init in step 4 (`--provider external`), before `spa validate`: `spa hosts register NAME --ssh-host HOST --user USER --key PATH --yes` for each host. SPA does not create, stop, or terminate those machines. `spa doctor --provider external`.
+You need the OpenSSH client and one reachable Linux host for each host in the topology. After `spa init` in step 4, register each host:
+
+```bash
+spa hosts register NAME --ssh-host HOST --user USER --key PATH --yes
+```
+
+SPA does not create, stop, or terminate these machines.
 
 ### VirtualBox
 
-VirtualBox, HashiCorp Vagrant, and `vagrant-vbguest`. How to install those tools: [VirtualBox](install.md#virtualbox). `spa doctor --provider virtualbox`.
+Install VirtualBox, HashiCorp Vagrant, and `vagrant-vbguest`. For the installation steps, see [VirtualBox](install.md#virtualbox). Then run `spa doctor --provider virtualbox`.
 
 ## 4. Secrets, create, validate, deploy
 
-Export referenced passwords **before** `spa init` so init's set / not set list is already green. `spa validate` fails by variable name if one is still missing. Never print secret values. `single_node` references `SPLUNK_ADMIN_PASSWORD` only; clustered topologies also need their cluster secrets. See [Secrets](secrets.md).
+Export the referenced passwords **before** `spa init`. Then the set / not set list of `spa init` is complete. If a variable is still missing, `spa validate` fails and names it. Never print secret values. `single_node` uses only `SPLUNK_ADMIN_PASSWORD`. A clustered topology also uses its cluster secrets. See [Secrets](secrets.md).
 
 ```bash
 # export SPLUNK_ADMIN_PASSWORD (and cluster secrets if the topology references them)
@@ -79,12 +94,12 @@ spa validate
 spa deploy --yes
 ```
 
-`PROVIDER` is the one chosen in step 3. Then open the printed `$SPA_ENV_DIR/config/index.html` and run `spa hosts list --status`. Teardown: `spa destroy --yes`.
+`PROVIDER` is the one you chose in step 3. When the deploy is complete, open the `$SPA_ENV_DIR/config/index.html` file that it prints, and run `spa hosts list --status`. To remove the lab, run `spa destroy --yes`.
 
 ```mermaid
 flowchart TD
   install["Install spa"] --> create["spa environment set --create-defaults --yes"]
-  create --> fill["Put tarballs in Software; extract PS into Baseconfigs"]
+  create --> fill["Extract PS into Baseconfigs; record installers"]
   fill --> doctor["spa doctor (once)"]
   doctor --> provider["One provider checklist + doctor --provider"]
   provider --> secrets["Export referenced passwords"]

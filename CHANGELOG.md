@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Operator docs**: pages are a short product map in ASD-STE100 Simplified Technical English; `spa COMMAND --help` and `spa config explain` own the flag catalog. Style is in [contributing.md](docs/contributing.md#documentation). Prepare Software leads with host-side GA download (AWS, CCM, existing hosts); controller tarballs are the exception when hosts cannot reach the internet. [upgrade.md](docs/upgrade.md) is a numbered procedure in Splunk's upgrade order, with each check before the step that it gates. Warnings and cautions are separate blocks.
+
 - **Live CCM lab names**: deployment tests set `ccm.name` to `spa-test-<topology>-<timestamp>-<hex>` (still 5–100 chars) so CCM labs are identifiable by topology instead of a shared `spa-test-es-` prefix. AWS `SplunkEnvID` uses `test-<topology>-<timestamp>-<hex>`. The live env directory uses that same id (not `env`), so AWS `SPADirName` (`spa_env_dir | basename`) and VirtualBox VM names show the topology. AWS `Env` is `SPA Test <topology>`. SIGINT stops `spa deploy` with SIGINT so Terraform can checkpoint, then `spa destroy`; leftover AWS instances tagged `SplunkEnvID=test-*` are terminated even if xdist killed the worker.
 
 - **Live deployment umbrella**: AWS and VirtualBox always run. CCM still skips when `CCM_TOKEN` is unset. The umbrella warns when AWS credentials or `vagrant` are missing. `SPA_DEPLOYMENT_VBOX` is no longer required.
