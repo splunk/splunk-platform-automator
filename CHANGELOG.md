@@ -63,6 +63,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **Live workspace dirs are removed after a failed topology**: `spa_test_*` under TMPDIR used to stay when `spa destroy` failed (`_keep_workspace`). Logs remain in `tests/.deployment_failures`; the temp tree (including Terraform providers) is always rmtree'd. `pytest_sessionfinish` also cleans up if fixture teardown did not run.
+
 - **AWS live runner no longer wildcard-terminates test labs**: `run_deployment_aws_tests.sh` used to `terminate_instances` every `SplunkEnvID=test-*` host when pytest exited non-zero, including "no tests collected". That killed a kitchen-sink lab running in another shell. Sweep now requires that topology's env id (fixture teardown / SIGINT). A `-k` miss leaves other labs alone.
 
 - **SHC bundle push no longer retries for hours**: `apply shcluster-bundle` waits for the member rolling restart. Kitchen-sink ITSI on 3 members took 56 minutes; the handler had 120 retries and no command timeout, so a stuck apply looked hung forever. SPA now waits up to 1 hour until `service_ready_flag : 1`, then applies with a 3-hour timeout (headroom for a slower day or more members) and a couple of retries for fast not-ready errors. Rolling restart uses the same 3-hour timeout.

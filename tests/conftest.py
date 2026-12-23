@@ -542,6 +542,7 @@ class WorkspaceManager:
             self.destroy_infrastructure()
         else:
             self._sweep_aws_test_instances()
+        self.cleanup()
 
     def destroy_infrastructure(self):
         if self._destroyed:
@@ -564,13 +565,19 @@ class WorkspaceManager:
         self._sweep_aws_test_instances()
 
     def cleanup(self):
-        if self._keep_workspace:
-            print(f"[TEARDOWN] Preserving workspace: {self._workspace_root}")
-            return
         root = self._workspace_root
-        if root and os.path.exists(root):
+        if not root:
+            return
+        if self._keep_workspace:
+            print(
+                f"[TEARDOWN] Destroy failed; logs kept under tests/.deployment_failures. "
+                f"Removing workspace: {root}"
+            )
+        elif os.path.exists(root):
             print(f"[TEARDOWN] Cleaning up workspace: {root}")
+        if os.path.exists(root):
             shutil.rmtree(root, ignore_errors=True)
+        self._workspace_root = None
 
 
 class LocalWorkspaceManager:
@@ -808,11 +815,14 @@ def workspace_manager(request, worker_id, topology_id):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Last-chance destroy if SIGINT skipped fixture teardown (xdist workers)."""
+    """Last-chance destroy+rmtree if SIGINT skipped fixture teardown (xdist workers)."""
     for manager in list(_workspaces.values()):
         shutdown = getattr(manager, "shutdown_from_signal", None)
         if callable(shutdown):
             shutdown()
+        cleanup = getattr(manager, "cleanup", None)
+        if callable(cleanup):
+            cleanup()
 
 
 @pytest.fixture(scope="class")

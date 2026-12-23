@@ -263,6 +263,36 @@ def test_live_test_env_id_truncates_to_ccm_max_length():
     assert name.endswith("-1-ab12")
 
 
+def test_workspace_cleanup_removes_dir_after_failed_destroy(tmp_path):
+    """Destroy failure must not leave spa_test_* trees under TMPDIR."""
+    from conftest import WorkspaceManager
+
+    root = tmp_path / "spa_test_gw0_lab_abc"
+    root.mkdir()
+    (root / "leftover").write_text("x", encoding="utf-8")
+    manager = WorkspaceManager("lab", "gw0", str(PROJECT_ROOT), suite_id="aws")
+    manager._workspace_root = str(root)
+    manager._keep_workspace = True
+    manager.cleanup()
+    assert not root.exists()
+
+
+def test_pytest_sessionfinish_cleans_workspace_after_shutdown(monkeypatch):
+    import conftest
+    from conftest import WorkspaceManager
+
+    cleaned = []
+    manager = WorkspaceManager("lab", "gw0", str(PROJECT_ROOT), suite_id="aws")
+    monkeypatch.setattr(manager, "shutdown_from_signal", lambda: cleaned.append("shutdown"))
+    monkeypatch.setattr(manager, "cleanup", lambda: cleaned.append("cleanup"))
+    conftest._workspaces["lab"] = manager
+    try:
+        conftest.pytest_sessionfinish(None, 1)
+    finally:
+        conftest._workspaces.pop("lab", None)
+    assert cleaned == ["shutdown", "cleanup"]
+
+
 def test_workspace_shutdown_destroys_when_provisioned(monkeypatch):
     from conftest import WorkspaceManager
 
