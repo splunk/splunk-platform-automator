@@ -31,6 +31,10 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Live CCM lab names**: deployment tests set `ccm.name` to `spa-test-<topology>-<timestamp>-<hex>` (still 5–100 chars) so CCM labs are identifiable by topology instead of a shared `spa-test-es-` prefix. AWS `SplunkEnvID` uses `test-<topology>-<timestamp>-<hex>`. The live env directory uses that same id (not `env`), so AWS `SPADirName` (`spa_env_dir | basename`) and VirtualBox VM names show the topology. AWS `Env` is `SPA Test <topology>`. SIGINT stops `spa deploy` with SIGINT so Terraform can checkpoint, then `spa destroy`; leftover AWS instances tagged `SplunkEnvID=test-*` are terminated even if xdist killed the worker.
+
+- **Live deployment umbrella**: AWS and VirtualBox always run. CCM still skips when `CCM_TOKEN` is unset. The umbrella warns when AWS credentials or `vagrant` are missing. `SPA_DEPLOYMENT_VBOX` is no longer required.
+
 - **Hide credentials in Ansible output** ([#88](https://github.com/splunk/splunk-platform-automator/issues/88)): Splunk CLI tasks use a mode-0600 auth file and the `spa_splunk` wrapper so failed stdout stays visible without passwords on task argv. CLI handlers include those auth tasks with `include_tasks` (`include_role` is not valid as a handler). `no_log` stays only on tasks whose result is a secret (`uri` keeps module `password` masking). Live `-v` uses the same `spa.runlog.redact` as `--ansible-output` and stored JSONL; the agent envelope still has no native transcript. `splunk_loginpage_print_userpw` defaults false. SPA no longer supports installing Splunk Enterprise below 7.1 (first-time install writes `user-seed.conf` `PASSWORD`; Universal Forwarder is unchanged).
 
 - **Config write**: one-line mapping lists such as `virtualbox.additional_disks` stay compact (no blank line between items). Multi-line host, cluster, and app entries still get a blank line.
@@ -58,6 +62,12 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - **CCM extra disks on deploy**: inventory `parse()` now copies the `ccm` section into `configfiles`, so `ccm.ebs_storage.volumes` reaches `spa_extra_disks`. Without that, extra disks were never formatted or mounted and ES indexer volume checks failed with `/splunkdata/cold does not exist` even when the config listed those volumes.
+
+- **Deployment-server verify hosts filters**: `verify_single_app` no longer reads `_verify_standalone_sh` / `_verify_ds_sh_filtered` from the same `set_fact` that defines them. ansible-core 2.19+ treats those sibling keys as undefined, which failed `spa run verification/verify_app_deployment` on CCM ES labs with `hosts_whitelist`. The split matches `process_ds_app`.
+
+- **Live suite logs on abort**: overlapping `run_deployment_tests.sh` tees pytest through a pipe, so a SIGINT used to leave `tests/.deployment_logs/*.log` as progress characters with no traceback. Runners now export `PYTHONUNBUFFERED=1`, default to `-v --tb=short`, and each failed live test appends a redacted traceback immediately to `tests/.deployment_logs/failures.log`.
+
+- **Live suite destroy on interrupt**: each live worker registers SIGINT/SIGTERM and `atexit` handlers that terminate the in-flight `spa` process group, then run `spa destroy --yes` when that topology had started provision. Umbrella `kill -INT` on pytest used to leave CCM/AWS labs because fixture teardown never ran.
 
 - **`spa environment remove` after VirtualBox destroy**: leftover empty `.vagrant/machines/<name>/virtualbox/` dirs no longer count as deployed. Remove without `--force` still refuses when a Vagrant machine `id` file is present.
 

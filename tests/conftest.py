@@ -4,15 +4,19 @@ Pytest fixtures for Splunk Platform Automator Testing Framework.
 Live AWS tests compose suite + topology into an isolated SPA_ENV_DIR and call bin/spa.
 """
 import pytest
+import atexit
 import os
+import re
 import sys
 import json
 import shutil
+import signal
 import tempfile
 import uuid
 import yaml
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from deployment_compose import compose_deployment_config, load_suite, suite_topology_ids
@@ -31,6 +35,66 @@ _DEPLOYMENT_ROOT = _TESTS_DIR / "deployment"
 _FAILED_RUNLOG_STATUSES = ("failed", "unreachable")
 _FAILED_RUNLOG_KINDS = ("host_result", "phase_end")
 _RUNLOG_MSG_LIMIT = 800
+_LIVE_ENV_ID_UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
+_CCM_NAME_MAX = 100
+_LIVE_AWS_ENV_PREFIX = "test-"
+_LIVE_AWS_INSTANCE_STATES = ("pending", "running", "stopping", "stopped")
+
+
+def live_test_env_id(suite_id, topology_id, timestamp=None, suffix=None) -> str:
+    """CCM/AWS lab id: spa-test-<topology>-<ts>-<hex> or test-<topology>-<ts>-<hex>."""
+    slug = _LIVE_ENV_ID_UNSAFE.sub("_", str(topology_id or "lab")).strip("_-") or "lab"
+    prefix = "spa-test" if suite_id == "ccm" else "test"
+    ts = str(int(time.time()) if timestamp is None else timestamp)
+    hex6 = suffix or uuid.uuid4().hex[:6]
+    tail = f"-{ts}-{hex6}"
+    budget = _CCM_NAME_MAX - len(prefix) - 1 - len(tail)
+    if budget < 1:
+        slug = "lab"
+    elif len(slug) > budget:
+        slug = slug[:budget].rstrip("_-") or "lab"
+    return f"{prefix}-{slug}{tail}"
+
+
+def live_aws_region() -> str:
+    return os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "eu-central-1"
+
+
+def terminate_live_aws_test_instances(env_id=None, region=None, client=None) -> int:
+    """Terminate EC2 instances tagged SplunkEnvID=test-* (optionally one live env id)."""
+    if env_id is not None:
+        env_id = str(env_id)
+        if not env_id.startswith(_LIVE_AWS_ENV_PREFIX):
+            return 0
+    if client is None:
+        import boto3
+
+        client = boto3.client("ec2", region_name=region or live_aws_region())
+    filters = [
+        {"Name": "instance-state-name", "Values": list(_LIVE_AWS_INSTANCE_STATES)},
+        {
+            "Name": "tag:SplunkEnvID",
+            "Values": [env_id] if env_id else [f"{_LIVE_AWS_ENV_PREFIX}*"],
+        },
+    ]
+    ids = []
+    for page in client.get_paginator("describe_instances").paginate(Filters=filters):
+        for reservation in page.get("Reservations") or []:
+            for instance in reservation.get("Instances") or []:
+                tags = {item["Key"]: item["Value"] for item in instance.get("Tags") or []}
+                seid = tags.get("SplunkEnvID") or ""
+                if not seid.startswith(_LIVE_AWS_ENV_PREFIX):
+                    continue
+                if env_id and seid != env_id:
+                    continue
+                instance_id = instance.get("InstanceId")
+                if instance_id:
+                    ids.append(instance_id)
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return 0
+    client.terminate_instances(InstanceIds=ids)
+    return len(ids)
 
 
 def failure_archive_root(project_root) -> Path:
@@ -112,6 +176,27 @@ def rebuild_failure_summary(dest: Path, topology_id, env_id) -> None:
 
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "summary.txt").write_text(redact("\n".join(parts) + "\n"), encoding="utf-8")
+
+
+def append_live_failure_report(log_path: Path, nodeid: str, longrepr) -> None:
+    """Append one failed live test immediately so SIGINT cannot drop the traceback."""
+    from spa.runlog import redact
+
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    body = redact(str(longrepr) if longrepr is not None else "failed")
+    stamp = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    block = f"{stamp} {nodeid}\n{body.rstrip()}\n---\n"
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(block)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def live_failure_log_path() -> Path | None:
+    """Suite runners set SPA_TEST_SUITE; local pytest must not write this file."""
+    if not os.environ.get("SPA_TEST_SUITE"):
+        return None
+    return _TESTS_DIR / ".deployment_logs" / "failures.log"
 
 
 def archive_failed_run(project_root, topology_id, env_id, env_dir, args, result) -> Path:
@@ -231,12 +316,18 @@ class WorkspaceManager:
         self.is_apps_deployed = False
         self._keep_workspace = False
         self._spa_failed = False
+        self._spa_proc = None
+        self._destroyed = False
+        self._shutdown_installed = False
+        self._prev_sigint = None
+        self._prev_sigterm = None
 
     def setup(self) -> dict:
         self._workspace_root = tempfile.mkdtemp(
             prefix=f"spa_test_{self.worker_id}_{self.topology_id}_"
         )
-        self.env_dir = os.path.join(self._workspace_root, "env")
+        self.splunk_env_id = live_test_env_id(self.suite_id, self.topology_id)
+        self.env_dir = os.path.join(self._workspace_root, self.splunk_env_id)
         os.makedirs(os.path.join(self.env_dir, "config"))
         os.makedirs(os.path.join(self.env_dir, "inventory"))
         if self.suite_id == "aws":
@@ -253,13 +344,8 @@ class WorkspaceManager:
         with open(os.path.join(self.env_dir, ".spa.yml"), "w", encoding="utf-8") as handle:
             yaml.safe_dump(spa_yml, handle, sort_keys=False)
         print(f"\n[SETUP] Creating isolated env at: {self.env_dir}")
-
-        timestamp = int(time.time())
-        short_uuid = uuid.uuid4().hex[:6]
-        if self.suite_id == "ccm":
-            self.splunk_env_id = f"spa-test-es-{timestamp}-{short_uuid}"
-        else:
-            self.splunk_env_id = f"test-{timestamp}-{short_uuid}"
+        if os.environ.get("SPA_TEST_SUITE"):
+            self._install_shutdown_handlers()
         self.prepare_config()
         return self.get_env_data()
 
@@ -291,6 +377,7 @@ class WorkspaceManager:
             tags = aws.setdefault("tags", {})
             tags["SplunkEnvID"] = self.splunk_env_id
             tags["TestConfig"] = self.topology_id
+            tags["Env"] = f"SPA Test {self.topology_id}"
         elif self.suite_id == "ccm":
             ccm = self.config_data.setdefault("ccm", {})
             ccm["name"] = self.splunk_env_id
@@ -338,13 +425,24 @@ class WorkspaceManager:
         cmd = [self.spa_bin(), *args]
         if extra:
             cmd.extend(["--", *extra])
-        result = subprocess.run(
+        self._spa_proc = subprocess.Popen(
             cmd,
             cwd=self.work_dir,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             env=self.get_spa_env(),
+            start_new_session=True,
         )
+        try:
+            stdout, stderr = self._spa_proc.communicate()
+            returncode = self._spa_proc.returncode
+        except KeyboardInterrupt:
+            self._terminate_spa_child()
+            raise
+        finally:
+            self._spa_proc = None
+        result = subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
         if result.returncode != 0:
             self._spa_failed = True
             logs = os.path.join(self.env_dir, "logs")
@@ -374,9 +472,89 @@ class WorkspaceManager:
         for text in iter_failed_runlog_lines(logs, limit=20):
             print(f"[RUNLOG] {text}")
 
-    def destroy_infrastructure(self):
-        if not self.is_provisioned:
+    def _install_shutdown_handlers(self):
+        if self._shutdown_installed:
             return
+        atexit.register(self.shutdown_from_signal)
+        self._prev_sigint = signal.getsignal(signal.SIGINT)
+        self._prev_sigterm = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGINT, self._on_shutdown_signal)
+        signal.signal(signal.SIGTERM, self._on_shutdown_signal)
+        self._shutdown_installed = True
+
+    def _on_shutdown_signal(self, signum, frame):
+        print(f"\n[TEARDOWN] {signal.Signals(signum).name}: spa destroy --yes")
+        self.shutdown_from_signal()
+        prev = self._prev_sigint if signum == signal.SIGINT else self._prev_sigterm
+        if callable(prev):
+            prev(signum, frame)
+
+    def _signal_spa_child(self, proc, sig):
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, sig)
+            elif sig == signal.SIGKILL:
+                proc.kill()
+            else:
+                proc.send_signal(sig)
+        except (ProcessLookupError, PermissionError, OSError, AttributeError):
+            try:
+                if sig == signal.SIGKILL:
+                    proc.kill()
+                else:
+                    proc.terminate()
+            except OSError:
+                pass
+
+    def _terminate_spa_child(self):
+        proc = self._spa_proc
+        if proc is None:
+            return
+        if proc.poll() is not None:
+            self._spa_proc = None
+            return
+        # SIGINT lets terraform checkpoint state; SIGTERM often leaves orphan EC2.
+        for sig, timeout in (
+            (signal.SIGINT, 60),
+            (signal.SIGTERM, 15),
+            (signal.SIGKILL, 5),
+        ):
+            if proc.poll() is not None:
+                break
+            self._signal_spa_child(proc, sig)
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                continue
+        self._spa_proc = None
+
+    def _sweep_aws_test_instances(self):
+        if self.suite_id != "aws" or not self.splunk_env_id:
+            return
+        try:
+            n = terminate_live_aws_test_instances(self.splunk_env_id)
+        except Exception as exc:
+            print(f"[TEARDOWN] AWS tag sweep failed: {exc}")
+            return
+        if n:
+            print(f"[TEARDOWN] AWS tag sweep terminated {n} instance(s) for {self.splunk_env_id}")
+
+    def shutdown_from_signal(self):
+        """Kill an in-flight spa child, then destroy; AWS also tag-sweeps test instances."""
+        self._terminate_spa_child()
+        if not self._destroyed and self.is_provisioned:
+            self.destroy_infrastructure()
+        else:
+            self._sweep_aws_test_instances()
+
+    def destroy_infrastructure(self):
+        if self._destroyed:
+            self._sweep_aws_test_instances()
+            return
+        if not self.is_provisioned:
+            self._sweep_aws_test_instances()
+            return
+        self._destroyed = True
         print("\n[TEARDOWN] spa destroy --yes")
         try:
             result = self.run_spa(["destroy", "--yes"])
@@ -387,6 +565,7 @@ class WorkspaceManager:
         except Exception as exc:
             print(f"Error during infrastructure destroy: {exc}")
             self._keep_workspace = True
+        self._sweep_aws_test_instances()
 
     def cleanup(self):
         if self._keep_workspace:
@@ -632,6 +811,14 @@ def workspace_manager(request, worker_id, topology_id):
     _workspaces.pop(topology_id, None)
 
 
+def pytest_sessionfinish(session, exitstatus):
+    """Last-chance destroy if SIGINT skipped fixture teardown (xdist workers)."""
+    for manager in list(_workspaces.values()):
+        shutdown = getattr(manager, "shutdown_from_signal", None)
+        if callable(shutdown):
+            shutdown()
+
+
 @pytest.fixture(scope="class")
 def deployment_env(workspace_manager):
     """
@@ -671,6 +858,11 @@ def pytest_runtest_makereport(item, call):
                 store = {}
                 item.parent._previousfailed_by_key = store
             store[_incremental_param_key(item)] = item
+
+    if rep.when == "call" and rep.failed:
+        dest = live_failure_log_path()
+        if dest is not None:
+            append_live_failure_report(dest, item.nodeid, rep.longrepr)
 
 
 def pytest_runtest_setup(item):

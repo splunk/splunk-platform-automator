@@ -54,7 +54,7 @@ tests/
 ├── test_deployment.py         # spa validate / deploy / verification / destroy
 ├── test_deployment_composer.py
 ├── test_verification.py       # spa run verification against an existing env (--local)
-├── run_deployment_tests.sh    # Umbrella: AWS always; CCM if CCM_TOKEN; VirtualBox if SPA_DEPLOYMENT_VBOX=1
+├── run_deployment_tests.sh    # Umbrella: AWS and VirtualBox always; CCM if CCM_TOKEN
 ├── run_deployment_aws_tests.sh
 ├── run_deployment_ccm_tests.sh
 ├── run_deployment_vbox_tests.sh
@@ -116,7 +116,7 @@ CCM suite topologies (ES live path plus guest-package UFs; 20 hosts when run tog
 | `required_packages_ubuntu` | Same topology YAML; one CCM stack per OS family; same extra EBS volumes | Ubuntu |
 | `required_packages_amazon_linux` | Same topology YAML; CCM catalog has no Debian; same extra EBS volumes | Amazon Linux |
 
-VirtualBox suite topologies (one UF; opt in with `SPA_DEPLOYMENT_VBOX=1` or `./tests/run_deployment_vbox_tests.sh`). Provider file sets `virtualbox.box: bento/ubuntu-24.04`; SPA omit-default `virtualbox.box` stays `almalinux/8`. Guest UF tarball architecture matches the controller (`arm64` on Apple Silicon):
+VirtualBox suite topologies (one UF; umbrella always includes this suite, or `./tests/run_deployment_vbox_tests.sh`). Provider file sets `virtualbox.box: bento/ubuntu-24.04`; SPA omit-default `virtualbox.box` stays `almalinux/8`. Guest UF tarball architecture matches the controller (`arm64` on Apple Silicon):
 
 | id | Notes | Suite OS |
 |----|--------|----------|
@@ -285,16 +285,16 @@ pytest -m aws tests/          # deployment / verification only
 
 ### Run All Deployment Tests
 
-The umbrella runs suite files under `tests/deployment/suites/`. **AWS always runs.** The **CCM suite is skipped when `CCM_TOKEN` is not set**, so existing AWS-only local runs do not compose CCM configs. The **VirtualBox suite is skipped unless `SPA_DEPLOYMENT_VBOX=1`**. Default is **parallel**: each suite uses one xdist worker per topology, and AWS + CCM overlap when `CCM_TOKEN` is set. Pass **`-n 1`** for a fully serial run (suites one after another, one topology at a time). `-n N` with N>1 still overlaps suites and forwards that worker count to each. AWS-only is `run_deployment_aws_tests.sh`. CCM-only is `run_deployment_ccm_tests.sh` (warns when `CCM_TOKEN` is not set). VirtualBox-only is `run_deployment_vbox_tests.sh`.
+The umbrella runs suite files under `tests/deployment/suites/`. **AWS and VirtualBox always run** (warn when AWS credentials or `vagrant` are missing). The **CCM suite is skipped when `CCM_TOKEN` is not set**, so existing AWS-only local runs do not compose CCM configs. Default is **parallel**: each suite uses one xdist worker per topology, and AWS + CCM + VirtualBox overlap when `CCM_TOKEN` is set. Pass **`-n 1`** for a fully serial run (suites one after another, one topology at a time). `-n N` with N>1 still overlaps suites and forwards that worker count to each. AWS-only is `run_deployment_aws_tests.sh`. CCM-only is `run_deployment_ccm_tests.sh` (warns when `CCM_TOKEN` is not set). VirtualBox-only is `run_deployment_vbox_tests.sh`.
 
-Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<timestamp>.log` (gitignored) and prefix terminal lines with `[aws]` / `[ccm]` / `[virtualbox]`. A suite that exits 0 deletes its log; a leftover log means that suite still failed or was not rerun.
+Overlapping umbrella runs tee each suite to `tests/.deployment_logs/<suite>_<timestamp>.log` (gitignored) and prefix terminal lines with `[aws]` / `[ccm]` / `[virtualbox]`. Runners default to unbuffered `-v --tb=short` so node ids and short tracebacks land in that file as tests finish (pass `-q` to keep the progress line). Each failed live test also appends immediately to `tests/.deployment_logs/failures.log`, which survives SIGINT before pytest can print its session summary. A suite that exits 0 deletes its per-suite log; a leftover log means that suite still failed or was not rerun. Use `tests/show_deployment_failure.sh` for the spa archive under `tests/.deployment_failures/`.
 
 ```bash
 ./tests/run_deployment_tests.sh
 ./tests/run_deployment_aws_tests.sh
 ./tests/run_deployment_ccm_tests.sh
 ./tests/run_deployment_vbox_tests.sh
-SPA_DEPLOYMENT_VBOX=1 ./tests/run_deployment_tests.sh -k required_packages
+./tests/run_deployment_tests.sh -k required_packages
 ```
 
 ### Run Specific Topology Only
@@ -385,11 +385,11 @@ topologies:
     os: ubuntu
 ```
 
-The AWS hook runs `spa --agent provider aws latest-ami --region REGION --os KEY` (or `--os all` when extra UFs need several guests). It writes `terraform.aws.ami_id` / `ssh_username`. It does not write `os.packages`. No committed `ami_id`.
+The AWS hook runs `spa --agent provider aws latest-ami --region REGION --os KEY` (or `--os all` when extra UFs need several guests). It writes `terraform.aws.ami_id` / `ssh_username`. It does not write `os.packages`. No committed `ami_id`. `WorkspaceManager` names `$SPA_ENV_DIR` with `test-<topology>-<timestamp>-<hex>` (same as `SplunkEnvID`) so `SPADirName` (`spa_env_dir | basename`) is that id, not `env`. `Env` is `SPA Test <topology>`; `TestConfig` is the topology id. SIGINT sends SIGINT to `spa deploy` (so Terraform can checkpoint) then `spa destroy`; a failed or interrupted AWS suite also terminates leftover instances tagged `SplunkEnvID=test-*`.
 
-The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offline tests) and matches the suite `os` family to a catalog id (`rhel` → `rhel_9`). It writes `ccm.operating_system` and `ccm.ssh_username: splunker`. It does not write `os.packages`. `WorkspaceManager` sets `ccm.name` to `spa-test-es-<timestamp>-<hex>` (CCM name pattern, 5–100 chars) and does not create `terraform/aws` or AWS tags. CCM instance type is `c5a.4xlarge` (16 vCPU / 32 GiB) in `providers/ccm.yml`.
+The CCM hook runs `spa --agent provider ccm survey` (cached; injectable for offline tests) and matches the suite `os` family to a catalog id (`rhel` → `rhel_9`). It writes `ccm.operating_system` and `ccm.ssh_username: splunker`. It does not write `os.packages`. `WorkspaceManager` sets `ccm.name` to `spa-test-<topology>-<timestamp>-<hex>` (CCM name pattern, 5–100 chars) and does not create `terraform/aws` or AWS tags. CCM instance type is `c5a.4xlarge` (16 vCPU / 32 GiB) in `providers/ccm.yml`.
 
-The VirtualBox hook writes `splunk_defaults.splunk_architecture` from the controller (`arm64` on Apple Silicon). It does not search or download a Vagrant box. `WorkspaceManager` creates `$SPA_ENV_DIR/.vagrant` (Vagrant state) and does not create `terraform/aws` or AWS tags. The provider file sets `virtualbox.box: bento/ubuntu-24.04`; SPA omit-default stays `almalinux/8`. The umbrella skips `virtualbox` unless `SPA_DEPLOYMENT_VBOX=1`. Dedicated runner: `./tests/run_deployment_vbox_tests.sh`.
+The VirtualBox hook writes `splunk_defaults.splunk_architecture` from the controller (`arm64` on Apple Silicon). It does not search or download a Vagrant box. `WorkspaceManager` creates `$SPA_ENV_DIR/.vagrant` (Vagrant state) and does not create `terraform/aws` or AWS tags. The provider file sets `virtualbox.box: bento/ubuntu-24.04`; SPA omit-default stays `almalinux/8`. Dedicated runner: `./tests/run_deployment_vbox_tests.sh`.
 
 ### VirtualBox suite
 
@@ -408,15 +408,15 @@ Do not put extra UFs on the topology YAML; they belong on the suite so CCM/VBox 
 Each live topology gets:
 - **Isolated `SPA_ENV_DIR`** in a temp directory (inventory + provider state + `splunk_config.yml`)
 - **This checkout as `SPA_HOME`** (no per-test framework clone or venv)
-- **AWS:** `terraform/aws` plus unique SplunkEnvID tags. **CCM:** `ccm.name` prefixed `spa-test-es-` (no Terraform dir). **VirtualBox:** `$SPA_ENV_DIR/.vagrant` (no Terraform dir, no AWS tags)
+- **AWS:** `terraform/aws` plus unique `SplunkEnvID=test-<topology>-<timestamp>-<hex>` tags. **CCM:** `ccm.name` `spa-test-<topology>-<timestamp>-<hex>` (no Terraform dir). **VirtualBox:** `$SPA_ENV_DIR/.vagrant` (no Terraform dir, no AWS tags)
 
-Teardown runs `spa destroy --yes` and then removes the temp env dir.
+Teardown runs `spa destroy --yes` and then removes the temp env dir. SIGINT/SIGTERM and process exit also terminate the in-flight `spa` process group and destroy when that topology had started provision, so an umbrella interrupt does not leave CCM/AWS labs.
 
 ## Troubleshooting
 
 ### Inspect a failed live topology
 
-Teardown always runs `spa destroy --yes` and then deletes the temp env. After a failed `spa` command, pytest copies redacted controller logs into `tests/.deployment_failures/<topology_id>_<env_id>/` (`summary.txt`, `spa_output.txt`, `logs/`, `config/splunk_config.yml`). A green rerun of that topology removes its stale archives; leftovers mean it is still failing or was not rerun. Inspect those archives instead of leaving the lab up.
+Teardown always runs `spa destroy --yes` and then deletes the temp env. SIGINT/SIGTERM on a live worker does the same after killing the current `spa` child (so a deploy lock cannot block destroy). After a failed `spa` command, pytest copies redacted controller logs into `tests/.deployment_failures/<topology_id>_<env_id>/` (`summary.txt`, `spa_output.txt`, `logs/`, `config/splunk_config.yml`). A green rerun of that topology removes its stale archives; leftovers mean it is still failing or was not rerun. Inspect those archives instead of leaving the lab up.
 
 ```bash
 ./tests/show_deployment_failure.sh                 # list archives, newest first

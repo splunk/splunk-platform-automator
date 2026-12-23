@@ -235,3 +235,164 @@ def test_prune_on_green_removes_only_that_topology(tmp_path):
     assert removed_failed == 0
     assert kept.is_dir()
     assert stale_b.exists()
+
+
+def test_live_test_env_id_embeds_topology_and_fits_ccm_pattern():
+    import re
+
+    plugin_dir = str(PROJECT_ROOT / "ansible" / "plugins" / "inventory")
+    if plugin_dir not in sys.path:
+        sys.path.insert(0, plugin_dir)
+    from schema import CCM_NAME_PATTERN
+    from conftest import live_test_env_id
+
+    ccm = live_test_env_id("ccm", "cm_2idxc_3shc_ds", timestamp=1798029756, suffix="abc123")
+    assert ccm == "spa-test-cm_2idxc_3shc_ds-1798029756-abc123"
+    assert re.fullmatch(CCM_NAME_PATTERN, ccm)
+    aws = live_test_env_id("aws", "2idx_sh_ds_hf_uf", timestamp=1798029756, suffix="abc123")
+    assert aws == "test-2idx_sh_ds_hf_uf-1798029756-abc123"
+
+
+def test_live_test_env_id_truncates_to_ccm_max_length():
+    from conftest import live_test_env_id
+
+    huge = "x" * 120
+    name = live_test_env_id("ccm", huge, timestamp=1, suffix="ab12")
+    assert len(name) <= 100
+    assert name.startswith("spa-test-")
+    assert name.endswith("-1-ab12")
+
+
+def test_workspace_shutdown_destroys_when_provisioned(monkeypatch):
+    from conftest import WorkspaceManager
+
+    manager = WorkspaceManager("cm_2idxc_3shc_ds", "gw0", str(PROJECT_ROOT), suite_id="ccm")
+    manager.is_provisioned = True
+    seen = []
+
+    def fake_run(args, extra=None):
+        seen.append(list(args))
+        return _completed(["spa", *args], returncode=0)
+
+    monkeypatch.setattr(manager, "run_spa", fake_run)
+    manager.shutdown_from_signal()
+    assert seen == [["destroy", "--yes"]]
+    manager.shutdown_from_signal()
+    assert seen == [["destroy", "--yes"]]
+
+
+def test_workspace_shutdown_kills_running_spa_session(monkeypatch):
+    import signal as signalmod
+
+    from conftest import WorkspaceManager
+
+    manager = WorkspaceManager("lab", "gw0", str(PROJECT_ROOT), suite_id="aws")
+    manager.is_provisioned = True
+    killed = []
+
+    class FakeProc:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 0
+
+        def terminate(self):
+            killed.append("terminate")
+
+        def kill(self):
+            killed.append("kill")
+
+    manager._spa_proc = FakeProc()
+    seen = []
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(
+        manager,
+        "run_spa",
+        lambda args, extra=None: seen.append(list(args)) or _completed(["spa", *args], returncode=0),
+    )
+    manager.shutdown_from_signal()
+    assert killed[0] == (4242, signalmod.SIGINT)
+    assert seen == [["destroy", "--yes"]]
+    assert manager._spa_proc is None
+
+
+def test_aws_shutdown_sweeps_instances_by_splunk_env_id(monkeypatch):
+    from conftest import WorkspaceManager
+
+    manager = WorkspaceManager("2idx_sh_ds_hf_uf", "gw0", str(PROJECT_ROOT), suite_id="aws")
+    manager.is_provisioned = True
+    manager.splunk_env_id = "test-2idx_sh_ds_hf_uf-1-abc123"
+    swept = []
+    monkeypatch.setattr(
+        manager,
+        "run_spa",
+        lambda args, extra=None: _completed(["spa", *args], returncode=1),
+    )
+    monkeypatch.setattr(
+        "conftest.terminate_live_aws_test_instances",
+        lambda env_id=None, **kwargs: swept.append(env_id) or 3,
+    )
+    manager.shutdown_from_signal()
+    assert swept == ["test-2idx_sh_ds_hf_uf-1-abc123"]
+
+
+def test_terminate_live_aws_test_instances_skips_registered_labs():
+    from conftest import terminate_live_aws_test_instances
+
+    class FakeEC2:
+        def __init__(self):
+            self.terminated = []
+
+        def get_paginator(self, name):
+            assert name == "describe_instances"
+            instances = [
+                {
+                    "InstanceId": "i-test1",
+                    "Tags": [
+                        {"Key": "SplunkEnvID", "Value": "test-single_node-1-abc"},
+                        {"Key": "Env", "Value": "SPA Testing"},
+                    ],
+                },
+                {
+                    "InstanceId": "i-lab",
+                    "Tags": [
+                        {"Key": "Env", "Value": "SPA Testing"},
+                        {"Key": "SPADirName", "Value": "itsi_multi_instance"},
+                    ],
+                },
+            ]
+
+            class Paginator:
+                def paginate(self, Filters=None):
+                    return [{"Reservations": [{"Instances": instances}]}]
+
+            return Paginator()
+
+        def terminate_instances(self, InstanceIds):
+            self.terminated.extend(InstanceIds)
+            return {"TerminatingInstances": []}
+
+    client = FakeEC2()
+    count = terminate_live_aws_test_instances(client=client)
+    assert count == 1
+    assert client.terminated == ["i-test1"]
+    assert terminate_live_aws_test_instances(env_id="itsi_multi_instance", client=client) == 0
+
+
+def test_append_live_failure_report_redacts_and_flushes(tmp_path):
+    from conftest import append_live_failure_report
+
+    dest = tmp_path / "logs" / "failures.log"
+    append_live_failure_report(
+        dest,
+        "test_deployment.py::TestSplunkDeployment::test_11_verify_app_deployment[cm_2idxc_3shc_ds_es_sh]",
+        "password: hunter2-secret\nundefined _verify_standalone_sh",
+    )
+    text = dest.read_text(encoding="utf-8")
+    assert "test_11_verify_app_deployment[cm_2idxc_3shc_ds_es_sh]" in text
+    assert "_verify_standalone_sh" in text
+    assert "hunter2-secret" not in text
+    assert text.endswith("---\n")

@@ -92,6 +92,39 @@ apply_suite_worker_defaults() {
     fi
 }
 
+apply_suite_output_defaults() {
+    # Piped umbrella tee is not a TTY; without this, pytest buffers the session
+    # summary and SIGINT leaves tests/.deployment_logs/*.log as progress chars only.
+    export PYTHONUNBUFFERED=1
+    local joined=" ${PYTEST_ARGS[*]} "
+    local has_verbosity=false
+    local arg
+    for arg in "${PYTEST_ARGS[@]}"; do
+        case "$arg" in
+            -q|--quiet|-v|--verbose|-vv*)
+                has_verbosity=true
+                break
+                ;;
+        esac
+    done
+    if [[ "$has_verbosity" == false ]]; then
+        PYTEST_ARGS+=("-v")
+        echo -e "${YELLOW}Default live output: -v (node ids as tests finish)${NC}"
+    fi
+    if [[ "$joined" != *" --tb="* && "$joined" != *" --tb "* ]]; then
+        PYTEST_ARGS+=("--tb=short")
+    fi
+}
+
+sweep_live_aws_test_instances() {
+    local py="${_DEPLOYMENT_COMMON_DIR}/.venv/bin/python"
+    if [[ ! -x "$py" ]]; then
+        py=python3
+    fi
+    PYTHONPATH="${_DEPLOYMENT_COMMON_DIR}${PYTHONPATH:+:$PYTHONPATH}" \
+        "$py" -c "from conftest import terminate_live_aws_test_instances as t; n=t(); print('[TEARDOWN] AWS tag sweep terminated %s instance(s)' % n)"
+}
+
 prefix_suite_lines() {
     local prefix="$1"
     python3 -c '
