@@ -820,7 +820,7 @@ class InventoryModule(BaseInventoryPlugin):
         optional_sections = [
             'general', 'custom', 'os', 'splunk_dirs', 'splunk_defaults', 'splunk_environments',
             'splunk_apps', 'splunk_app_deployment', 'splunk_systemd', 'splunk_idxclusters', 'splunk_shclusters',
-            'splunk_hec', 'virtualbox', 'terraform', 'cup'
+            'splunk_hec', 'virtualbox', 'terraform', 'ccm', 'cup'
         ]
         configfiles = {}
         for section in required_sections:

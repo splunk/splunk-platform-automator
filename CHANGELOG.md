@@ -57,6 +57,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **CCM extra disks on deploy**: inventory `parse()` now copies the `ccm` section into `configfiles`, so `ccm.ebs_storage.volumes` reaches `spa_extra_disks`. Without that, extra disks were never formatted or mounted and ES indexer volume checks failed with `/splunkdata/cold does not exist` even when the config listed those volumes.
+
 - **`spa environment remove` after VirtualBox destroy**: leftover empty `.vagrant/machines/<name>/virtualbox/` dirs no longer count as deployed. Remove without `--force` still refuses when a Vagrant machine `id` file is present.
 
 - **HEC listener wait**: `spa run verification/wait_for_hec` polls every host with `hec:` until enabled inputs are live and the collector port is listening. Live suites run it before `verify_hec`. The playbook exits 0 when no host has `hec:`. `verify_hec` still waits for the port and retries the collector POST.
