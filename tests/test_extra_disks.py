@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 
 import pytest
@@ -101,6 +102,51 @@ def test_inventory_publishes_ccm_volumes_in_count_order():
     )
     assert inventory.hosts["pkg"]["spa_extra_disks"] == _CCM_VOLS
     assert "ccm" not in inventory.hosts["pkg"]
+
+
+def _inventory_optional_sections():
+    tree = ast.parse(_PLUGIN.read_text(encoding="utf-8"))
+    sections = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "optional_sections" for t in node.targets)
+    ]
+    assert sections, "optional_sections not found in inventory plugin"
+    return ast.literal_eval(sections[0])
+
+
+def test_inventory_configfiles_keep_ccm_volumes_for_spa_extra_disks():
+    """parse() copies optional_sections into configfiles before publish_host_vars.
+
+    CCM extra-disk mounts live under ccm.ebs_storage.volumes. Dropping ccm from
+    that list leaves spa_extra_disks empty, so indexer volume paths like
+    /splunkdata/cold are never created.
+    """
+    optional = _inventory_optional_sections()
+    resolved = {
+        "plugin": "splunk-platform-automator",
+        "splunk_hosts": [{"name": "shidx", "roles": ["indexer", "search_head"]}],
+        "ccm": {
+            "ebs_storage": {
+                "ebs_count": 2,
+                "ebs_size": 50,
+                "volumes": _CCM_VOLS,
+            }
+        },
+    }
+    configfiles = {
+        "plugin": resolved["plugin"],
+        "splunk_hosts": resolved["splunk_hosts"],
+    }
+    for section in optional:
+        configfiles[section] = resolved.get(section)
+    inventory = _Inventory()
+    module = _inventory_module()
+    module.publish_host_vars(
+        inventory, "shidx", resolved["splunk_hosts"][0], config=configfiles
+    )
+    assert inventory.hosts["shidx"]["spa_extra_disks"] == _CCM_VOLS
 
 
 def test_inventory_aws_additional_volumes_wins_over_ccm():

@@ -703,7 +703,7 @@ splunk_shclusters:
         assert defaults["splunk_download"] == {"splunk": True, "splunkforwarder": True}
         assert defaults["splunk_set_servername"] is True
         assert defaults["splunk_set_default_hostname"] is True
-        assert defaults["splunk_loginpage_print_userpw"] is False
+        assert defaults.get("splunk_loginpage_print_userpw", False) is False
         assert defaults["splunk_ssl"]["web"]["enable"] is True
         assert defaults["splunk_ssl"]["inputs"]["enable"] is True
         assert defaults["splunk_ssl"]["outputs"]["enable"] is True

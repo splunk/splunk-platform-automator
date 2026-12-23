@@ -221,6 +221,7 @@
     owner: "{{splunk_user}}"
     group: "{{splunk_group}}"
     mode: '0600'
+  no_log: true
   notify: Restart splunk
   when: not app_local.stat.exists
 
@@ -237,6 +238,7 @@
     owner: "{{splunk_user}}"
     group: "{{splunk_group}}"
     mode: '0600'
+  no_log: true
   notify: Restart splunk
   when: not app_local.stat.exists and idxc_discovery_password is defined
 

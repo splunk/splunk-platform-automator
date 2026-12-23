@@ -744,10 +744,13 @@ def test_workspace_manager_sets_ccm_name_and_skips_aws_tags():
         assert not os.path.isdir(terraform_aws)
         ccm = manager.config_data["ccm"]
         name = ccm["name"]
-        assert name.startswith("spa-test-es-")
+        assert name.startswith("spa-test-single_node_es-")
+        assert "spa-test-es-" not in name.replace("spa-test-single_node_es-", "", 1)
         assert re.fullmatch(CCM_NAME_PATTERN, name)
         assert 5 <= len(name) <= 100
         assert name == manager.splunk_env_id
+        assert os.path.basename(manager.env_dir) == manager.splunk_env_id
+        assert os.path.basename(manager.env_dir) != "env"
         assert "terraform" not in manager.config_data
         tags = ((manager.config_data.get("terraform") or {}).get("aws") or {}).get("tags") or {}
         assert "SplunkEnvID" not in tags
@@ -772,7 +775,13 @@ def test_workspace_manager_aws_still_writes_tags():
         aws = manager.config_data["terraform"]["aws"]
         assert aws["tags"]["SplunkEnvID"] == manager.splunk_env_id
         assert aws["tags"]["TestConfig"] == "2idx_sh_ds_hf_uf"
-        assert not manager.splunk_env_id.startswith("spa-test-es-")
+        assert aws["tags"]["Env"] == "SPA Test 2idx_sh_ds_hf_uf"
+        assert "2idx_sh_ds_hf_uf" in manager.splunk_env_id
+        assert manager.splunk_env_id.startswith("test-2idx_sh_ds_hf_uf-")
+        assert not manager.splunk_env_id.startswith("spa-test-")
+        assert os.path.basename(manager.env_dir) == manager.splunk_env_id
+        assert os.path.basename(manager.env_dir) != "env"
+        assert aws["tags"]["SPADirName"] == "{{ spa_env_dir | basename }}"
     finally:
         manager.cleanup()
 
@@ -844,6 +853,9 @@ def test_ccm_runner_and_umbrella_skip_without_token():
         encoding="utf-8"
     )
     assert "suite_topology_count" in helper
+    assert "sweep_live_aws_test_instances" not in helper
+    assert "sweep_live_aws_test_instances" not in aws_script
+    assert "sweep_live_aws_test_instances" not in umbrella
     for script, name in (
         (aws_script, "aws"),
         (ccm_script, "ccm"),
@@ -860,7 +872,11 @@ def test_ccm_runner_and_umbrella_skip_without_token():
     assert 'source "$SCRIPT_DIR/run_venv.sh" --' in vbox_script
     assert umbrella.count('source "$SCRIPT_DIR/run_venv.sh"') == 1
     assert "CCM_TOKEN" in umbrella
-    assert "SPA_DEPLOYMENT_VBOX" in umbrella
+    assert "SPA_DEPLOYMENT_VBOX" not in umbrella
+    assert "SPA_DEPLOYMENT_VBOX" not in vbox_script
+    assert "Skipping virtualbox suite" not in umbrella
+    assert "command -v vagrant" in umbrella
+    assert "command -v vagrant" in vbox_script
     assert "skip" in umbrella.lower() or "Skipping" in umbrella
     assert "trap" in umbrella and "INT" in umbrella and "TERM" in umbrella
     assert 'wait "$' in umbrella
@@ -936,6 +952,8 @@ def test_workspace_manager_virtualbox_uses_vagrant_state_not_aws_tags():
         assert "terraform" not in manager.config_data
         tags = ((manager.config_data.get("terraform") or {}).get("aws") or {}).get("tags") or {}
         assert "SplunkEnvID" not in tags
+        assert os.path.basename(manager.env_dir) == manager.splunk_env_id
+        assert os.path.basename(manager.env_dir) != "env"
         assert manager.config_data["virtualbox"]["box"] == "bento/ubuntu-24.04"
         assert manager.config_data["virtualbox"]["additional_disks"][0]["mount"] == (
             "/splunkdata/hot"

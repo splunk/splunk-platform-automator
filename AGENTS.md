@@ -8,7 +8,7 @@ SPA provisions and deploys Splunk Enterprise (AWS Linux + Terraform, or VirtualB
 - Call **`bin/spa`** only (`spa --agent schema`, `spa --agent config search QUERY`, `spa --agent apps`). Do not import `spa.api`. Do not start a daemon. Flag catalog: `spa --agent schema` / `spa --no-agent agent schema`.
 - Do not hand-edit `splunk_config.yml`. Change it with `spa config ...` (skill `/spa-create-config`) and add apps with `spa apps ...` (skill `/spa-apps`).
 - Mutating commands need **`--yes`**. Never auto-run deploy, suspend, resume, or destroy. Exception: `/spa-create-config` Phase 14 option A hands off to `/spa`, which runs `deploy` only after an explicit yes in chat. Never answer `Proceed?` interactively.
-- Never print secrets (Splunkbase, AWS keys, vault, cup tokens). Report env vars as **set / not set**. YAML: `lookup('env', ...)`. Do not pass `-v` on deploy/run (unredacted Ansible stdout).
+- Never print secrets (Splunkbase, AWS keys, vault, cup tokens). Report env vars as **set / not set**. YAML: `lookup('env', ...)`. Do not pass `-v` on deploy/run (noisy native Ansible stdout; live `-v` is redacted like stored JSONL).
 - Full command names (`spa hosts ssh`, `spa validate`), not `spa sh` / `spa val`. File transfer is `spa hosts copy` / `spa hosts ssh`, not cup SSH. Optional cup: `spa cup list` / `spa cup connect --yes`.
 - Playbooks: `spa --agent run list` then `spa run NAME --help`. Confirmation: `--yes`. Extra Ansible args: `spa run NAME -- …`.
 
@@ -22,12 +22,12 @@ When this directory has `ansible.cfg` and `bin/spa` and spa is not yet usable (i
 
 1. `bin/spa venv create --shared --yes` (clone is `SPA_HOME`)
 2. `spa skills install` (or `spa skills install cursor`)
-3. `spa environment set --create-defaults --yes` then put Enterprise + UF tarballs in `Software/` and extract PS apps into `Baseconfigs/`
-4. `spa doctor` — surface every WARN/FAIL Software row; do not download; do not `spa init` / `spa deploy` until those files are present (licenses may stay absent for a trial lab). Custom locations: `spa environment set --software-dir DIR`. If the PS tree is custom: `spa environment set --baseconfig-dir DIR`
+3. `spa environment set --create-defaults --yes` then extract PS apps into `Baseconfigs/`. AWS, CCM, and existing hosts download GA installers on the instance: `spa software refresh --yes` (no tarball GET). VirtualBox and air-gapped labs still need Enterprise + UF tarballs in `Software/`.
+4. `spa doctor` — surface every WARN/FAIL Software row; do not download tarballs unless host download is off; do not `spa init` / `spa deploy` until Baseconfigs are present (licenses may stay absent for a trial lab). Custom locations: `spa environment set --software-dir DIR`. If the PS tree is custom: `spa environment set --baseconfig-dir DIR`
 
 ## Install from a repo URL
 
-If this directory is not an SPA checkout (`ansible.cfg` + `bin/spa` absent): do not `git clone`. Use `curl -fsSL https://github.com/splunk/splunk-platform-automator/releases/latest/download/install.sh | sh` (or `./install.sh` / `./install.sh --from tarball` when the script is already local). Add `~/.local/bin` to `PATH` if `spa` is not found. Then `spa skills install`, `spa environment set --create-defaults --yes`, and `spa doctor`: do not download; do not `spa init` / `spa deploy` until Enterprise + UF tarballs are in `Software/` and extracted PS baseconfigs are in `Baseconfigs/` (licenses may stay absent for a trial lab). Custom locations: `spa environment set --software-dir DIR`. If the PS tree is custom: `spa environment set --baseconfig-dir DIR`.
+If this directory is not an SPA checkout (`ansible.cfg` + `bin/spa` absent): do not `git clone`. Use `curl -fsSL https://github.com/splunk/splunk-platform-automator/releases/latest/download/install.sh | sh` (or `./install.sh` / `./install.sh --from tarball` when the script is already local). Add `~/.local/bin` to `PATH` if `spa` is not found. Then `spa skills install`, `spa environment set --create-defaults --yes`, extract PS apps into `Baseconfigs/`, `spa software refresh --yes`, and `spa doctor`: do not download tarballs unless host download is off; do not `spa init` / `spa deploy` until Baseconfigs are present (licenses may stay absent for a trial lab). VirtualBox and air-gapped labs still need Enterprise + UF tarballs in `Software/`. Custom locations: `spa environment set --software-dir DIR`. If the PS tree is custom: `spa environment set --baseconfig-dir DIR`.
 
 ## Start here
 

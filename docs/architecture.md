@@ -2,6 +2,8 @@
 
 This page is for contributors changing the Splunk Platform Automator framework. Operators start at the [quick start](quick-start.md), then the [user guide](user-guide.md). Command and setting reference material is generated in [commands.md](commands.md) and [config.md](config.md); do not duplicate or hand-edit it.
 
+Operator and contributor markdown follows [Documentation](contributing.md#documentation): a short map of what exists, links to `spa COMMAND --help` / `spa config explain`, and only the rules help does not cover. Do not paste flag catalogs.
+
 The user guide explains how to use spa after it is installed. Install, uninstall, shell completion setup, controller Python, VirtualBox, and WSL belong in [install.md](install.md); do not copy those commands.
 
 Related guides cover [installation](install.md), [migration](migrate.md), [apps](apps.md), [AWS](aws.md), [CCM](ccm.md), [secrets](secrets.md), the normative [config-editing.md](config-editing.md) contract, and detailed [contributing procedures](contributing.md). Future product work belongs in the [ROADMAP](../ROADMAP.md).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 from pathlib import Path
@@ -92,6 +93,58 @@ def test_parse_worker_args_serial_and_parallel(argv, serial, worker_count):
     else:
         assert has_parallel == "false"
         assert count == ""
+
+
+def _apply_suite_output_defaults(*argv: str) -> tuple[str, str]:
+    helper = PROJECT_ROOT / "tests" / "run_deployment_common.sh"
+    quoted = " ".join(shlex.quote(arg) for arg in argv)
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f"source {shlex.quote(str(helper))}; "
+            f"PYTEST_ARGS=({quoted}); "
+            "apply_suite_output_defaults; "
+            'printf "ARGS=%s\\nUNBUF=%s\\n" "${PYTEST_ARGS[*]}" "${PYTHONUNBUFFERED:-}"',
+        ],
+        env={key: value for key, value in os.environ.items() if key != "PYTHONUNBUFFERED"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    parsed = {}
+    for line in result.stdout.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            parsed[key] = value
+    return parsed.get("ARGS", ""), parsed.get("UNBUF", "")
+
+
+def test_apply_suite_output_defaults_unbuffered_verbose_short_tb():
+    args, unbuf = _apply_suite_output_defaults()
+    assert unbuf == "1"
+    assert "-v" in args.split()
+    assert "--tb=short" in args.split()
+
+
+def test_apply_suite_output_defaults_keeps_quiet_and_custom_tb():
+    args, unbuf = _apply_suite_output_defaults("-q", "--tb=long")
+    assert unbuf == "1"
+    assert "-v" not in args.split()
+    assert "--tb=long" in args.split()
+    assert "--tb=short" not in args.split()
+
+
+def test_live_runners_apply_output_defaults():
+    for name in (
+        "run_deployment_tests.sh",
+        "run_deployment_aws_tests.sh",
+        "run_deployment_ccm_tests.sh",
+        "run_deployment_vbox_tests.sh",
+    ):
+        text = (PROJECT_ROOT / "tests" / name).read_text(encoding="utf-8")
+        assert "apply_suite_output_defaults" in text, name
 
 
 def test_ansible_parallel_runs_use_loadgroup():

@@ -38,6 +38,7 @@ source "$SCRIPT_DIR/run_venv.sh" --
 parse_worker_args "$@"
 PYTEST_ARGS=("$@")
 apply_suite_worker_defaults ccm
+apply_suite_output_defaults
 
 echo -e "${GREEN}Running CCM suite...${NC}"
 SPA_TEST_SUITE=ccm pytest -m aws tests/test_deployment.py --deployment-suite ccm "${PYTEST_ARGS[@]}"

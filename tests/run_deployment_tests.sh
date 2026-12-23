@@ -2,10 +2,10 @@
 # ==============================================================================
 # Umbrella live deployment runner
 # ==============================================================================
-# Runs suite files under tests/deployment/suites/. AWS always; CCM only when
-# CCM_TOKEN is set (so AWS-only local runs do not compose CCM configs).
-# VirtualBox only when SPA_DEPLOYMENT_VBOX=1.
-# Default: AWS and CCM overlap; each suite uses one xdist worker per topology.
+# Runs suite files under tests/deployment/suites/. AWS and VirtualBox always;
+# CCM only when CCM_TOKEN is set (so AWS-only local runs do not compose CCM
+# configs). Warns when AWS credentials or vagrant are missing.
+# Default: eligible suites overlap; each suite uses one xdist worker per topology.
 # Serial override: -n 1 (suites one after another, one topology at a time).
 # AWS-only: ./run_deployment_aws_tests.sh
 # CCM-only: ./run_deployment_ccm_tests.sh
@@ -36,8 +36,9 @@ fi
 if [[ -z "${CCM_TOKEN:-}" ]]; then
     echo -e "${YELLOW}WARNING: CCM_TOKEN is not set; skipping the ccm suite.${NC}"
 fi
-if [[ "${SPA_DEPLOYMENT_VBOX:-}" != "1" ]]; then
-    echo -e "${YELLOW}WARNING: SPA_DEPLOYMENT_VBOX is not 1; skipping the virtualbox suite.${NC}"
+if ! command -v vagrant >/dev/null 2>&1; then
+    echo -e "${YELLOW}WARNING: vagrant is not on PATH.${NC}"
+    echo "Install Vagrant before running the virtualbox suite."
 fi
 
 source "$SCRIPT_DIR/run_deployment_common.sh"
@@ -63,10 +64,6 @@ for suite_file in "${SUITE_FILES[@]}"; do
         echo -e "${YELLOW}Skipping ccm suite: CCM_TOKEN is not set${NC}"
         continue
     fi
-    if [[ "$suite_id" == "virtualbox" && "${SPA_DEPLOYMENT_VBOX:-}" != "1" ]]; then
-        echo -e "${YELLOW}Skipping virtualbox suite: SPA_DEPLOYMENT_VBOX is not 1${NC}"
-        continue
-    fi
     ELIGIBLE_SUITES+=("$suite_id")
 done
 
@@ -80,6 +77,7 @@ run_suite_pytest() {
     local logfile="${2:-}"
     local PYTEST_ARGS=("${USER_ARGS[@]}")
     apply_suite_worker_defaults "$suite_id"
+    apply_suite_output_defaults
     echo -e "${GREEN}--- suite: ${suite_id} ---${NC}"
     if [[ -n "$logfile" ]]; then
         SPA_TEST_SUITE="$suite_id" pytest -m aws tests/test_deployment.py \
@@ -126,6 +124,7 @@ for suite_id in "${ELIGIBLE_SUITES[@]}"; do
     logfile="${LOG_DIR}/${suite_id}_${RUN_STAMP}.log"
     PYTEST_ARGS=("${USER_ARGS[@]}")
     apply_suite_worker_defaults "$suite_id"
+    apply_suite_output_defaults
     echo -e "${GREEN}--- suite: ${suite_id} ---${NC}"
     SPA_TEST_SUITE="$suite_id" pytest -m aws tests/test_deployment.py \
         --deployment-suite "$suite_id" "${PYTEST_ARGS[@]}" \

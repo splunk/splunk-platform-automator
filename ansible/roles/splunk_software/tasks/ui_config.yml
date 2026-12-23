@@ -34,7 +34,8 @@
     - splunk_user_password
   ansible.builtin.set_fact:
     splunk_loginpage_user_info: "<br><br><b>User: </b>admin<br><b>Password: </b>{{splunk_admin_password}}"
-  when: splunk_loginpage_print_userpw|default(true)
+  no_log: true
+  when: splunk_loginpage_print_userpw|default(false)
 
 - name: Set splunk roles info to login page
   tags:
@@ -70,7 +71,8 @@
     owner: "{{splunk_user}}"
     group: "{{splunk_group}}"
     mode: '0644'
+  no_log: true
   notify: Restart splunk
   when:
     - splunk_install_app == "splunk"
-    - splunk_loginpage_print_userpw|default(true) or splunk_loginpage_print_roles|default(true) or splunk_loginpage_print_hostname|default(true)
+    - splunk_loginpage_print_userpw|default(false) or splunk_loginpage_print_roles|default(true) or splunk_loginpage_print_hostname|default(true)

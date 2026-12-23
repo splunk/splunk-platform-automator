@@ -1,0 +1,27 @@
+---
+- block:
+    # include_role/import_role are not valid as handlers (ansible-core load_list_of_tasks).
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_ensure.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_deployment_server | first }}"
+    - name: Reload deploy-server
+      ansible.builtin.command: >-
+        {{ splunk_home }}/bin/spa_splunk reload deploy-server
+        -timeout {{ splunk_reload_deploy_server_timeout | default(300) }}
+      become: true
+      become_user: "{{ splunk_user }}"
+      delegate_to: "{{ splunk_deployment_server | first }}"
+      register: splunk_reload_deploy_server_result
+      until: splunk_reload_deploy_server_result.rc == 0
+      retries: "{{ splunk_reload_deploy_server_retries | default(2) | int }}"
+      delay: "{{ splunk_reload_deploy_server_delay | default(20) | int }}"
+  always:
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_deployment_server | first }}"

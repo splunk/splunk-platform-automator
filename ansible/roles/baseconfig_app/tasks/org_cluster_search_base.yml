@@ -85,6 +85,7 @@
     owner: "{{splunk_user}}"
     group: "{{splunk_group}}"
     mode: '0600'
+  no_log: true
   notify: Restart splunk
   loop: "{{ splunk_search_peer_idxc_list | dict2items }}"
   when: not app_local.stat.exists and app_path == splunk_home + '/etc/apps'
@@ -102,6 +103,7 @@
     owner: "{{splunk_user}}"
     group: "{{splunk_group}}"
     mode: '0600'
+  no_log: true
   notify: Restart splunk
   loop: "{{ splunk_search_peer_idxc_list | dict2items }}"
   when: app_path != splunk_home + '/etc/apps'

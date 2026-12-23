@@ -1,0 +1,36 @@
+---
+- when: splunk_shc_host_list is defined and (splunk_shc_host_list | length) > 0
+  block:
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_ensure.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_shc_host_list | first }}"
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/tasks/wait_for_splunkd_port.yml"
+        apply:
+          delegate_to: "{{ splunk_shc_host_list | first }}"
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/tasks/wait_for_splunkd_full.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_shc_host_list | first }}"
+    - name: Initiate SHC rolling restart
+      ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk rolling-restart shcluster-members -searchable false"
+      become: true
+      become_user: "{{ splunk_user }}"
+      delegate_to: "{{ splunk_shc_host_list | first }}"
+      register: splunk_shc_rolling_restart_result
+      timeout: "{{ splunk_shc_rolling_restart_timeout | default(10800) | int }}"
+      until: splunk_shc_rolling_restart_result.rc == 0
+      retries: "{{ splunk_shc_rolling_restart_retries | default(2) | int }}"
+      delay: "{{ splunk_shc_rolling_restart_delay | default(20) | int }}"
+  always:
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_shc_host_list | first }}"

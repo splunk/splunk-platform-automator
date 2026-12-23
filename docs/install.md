@@ -6,15 +6,7 @@ Do not copy `ansible/` into an environment directory. `SPA_HOME` is the install 
 
 ## Installer (recommended)
 
-Requires **Python 3.9+** with the `venv` module. There is no coded Python
-ceiling. Pip installs the newest Ansible that supports that interpreter
-(today: Ansible 15 / ansible-core 2.22 on Python 3.13–3.15; Python 3.9–3.12
-keep the last community package that declares them). If `python3` is older
-than 3.9, SPA uses the newest 3.9+ interpreter on PATH, or tells you which
-interpreter to install or pass with `--python`. The installer creates the venv
-and verifies that Ansible's inventory and playbook CLIs can start. Terraform
-is only required for AWS. The script always follows the newest GitHub Release
-(`releases/latest/download/install.sh`).
+The installer needs **Python 3.9 or later** with the `venv` module. Only AWS needs Terraform. The script always installs the latest GitHub release. For the options, run `./install.sh --help`.
 
 ```sh
 curl -fsSL https://github.com/splunk/splunk-platform-automator/releases/latest/download/install.sh | sh
@@ -31,14 +23,7 @@ Defaults:
 | Wrapper on `PATH` | `~/.local/bin/spa` | `--bindir` or `SPA_BINDIR` |
 | Release | latest | `--version X.Y.Z` or `SPA_VERSION` |
 
-A relative `XDG_DATA_HOME` is ignored (XDG spec); the prefix then falls back to `~/.local/share/spa`. The installer does not create `~/.config/spa` or `~/.local/state/spa`. Env config and Terraform state stay in each `SPA_ENV_DIR`.
-
-The installer unpacks the framework tarball, runs `bin/spa_venv.sh --create`, and writes a `spa` wrapper that execs `$SPA_HOME/.venv/bin/python`. Add `~/.local/bin` to `PATH` if it is not already.
-
-If you create a virtualenv yourself, install the framework requirements and
-run `spa doctor` before using it. SPA probes the actual Ansible imports, so an
-unsupported or incomplete environment is rejected with a `spa venv` repair
-command instead of failing later during validation or deployment.
+The installer ignores a relative `XDG_DATA_HOME` and uses `~/.local/share/spa`. The environment configuration and the Terraform state stay in each `SPA_ENV_DIR`. If the shell cannot find `spa`, add `~/.local/bin` to your `PATH`. If you create a virtual environment yourself, install the requirements, then run `spa doctor`. See `spa venv --help`.
 
 From a checkout or an already extracted tarball:
 
@@ -51,7 +36,7 @@ From a checkout or an already extracted tarball:
 
 Then follow the [quick start](quick-start.md). Keep each environment outside the replaceable install prefix.
 
-Splunk installers and PS baseconfig apps stay **out of** `SPA_HOME` (`install.sh --force` deletes the prefix). Point at them once:
+Keep the PS baseconfig apps, and the installers that you upload, **outside** `SPA_HOME`. `install.sh --force` deletes the prefix. Set the shared directories one time:
 
 ```bash
 spa environment set --create-defaults --yes
@@ -70,11 +55,11 @@ spa version check
 spa self update --yes
 ```
 
-`spa self update` runs the prefix's own `install.sh --force` against the chosen GitHub Release, then refreshes recorded IDE skill copies (and removes recorded packages the new release dropped). Both that command and a first install download with curl (the same public `releases/latest` URLs as `curl … | sh`); neither needs `gh`. `GITHUB_TOKEN` only raises the GitHub API rate limit. On an offline host, copy a `spa-framework-X.Y.Z.tar.gz` over and run `spa self update --from FILE --yes`.
+For the options, run `spa self update --help`. On a host without internet access, copy the framework tarball to the host and run `spa self update --from FILE --yes`.
 
-Environment directories and `~/.config/spa` live outside `$SPA_HOME` and stay. `Software`, `Baseconfigs`, `Apps`, and `Envs` must also live outside `$SPA_HOME`: `spa self update` refuses while any of them is inside it. Move the folder out and point spa at it with `spa environment set --software-dir DIR` (or `--baseconfig-dir`, `--apps-dir`, `--env-dir`).
+`spa self update` stops if `Software`, `Baseconfigs`, `Apps`, or `Envs` is in `$SPA_HOME`. Move the directory out, then set the new path with `spa environment set --software-dir DIR` (or `--baseconfig-dir`, `--apps-dir`, `--env-dir`).
 
-A git clone is not a prefix: `git pull`, then `spa venv upgrade --shared --yes` and `spa skills update`.
+A git clone is not a prefix. To update a clone, run `git pull`, then `spa venv upgrade --shared --yes` and `spa skills update`.
 
 If `spa` is not on PATH, bootstrap (or re-bootstrap) with the installer. `--force` replaces an existing prefix:
 
@@ -138,13 +123,15 @@ packages and Ansible collections with `spa venv upgrade --shared --yes`, or
 delete and recreate it with `spa venv rebuild --shared --yes`. These commands
 target this `SPA_HOME` explicitly, even if the shell has a stale `SPA_VENV_DIR`.
 
-Put Splunk installers in `~/Splunk-Platform-Automator/Software` and extract PS apps into `~/Splunk-Platform-Automator/Baseconfigs` (`spa environment set --create-defaults --yes`). A lab that never ran `--create-defaults` can still use a sibling of the env or of `SPA_HOME`. Custom locations for every env: `spa environment set --software-dir DIR` and `spa environment set --baseconfig-dir DIR`. One env only: `spa init --baseconfig-dir DIR NAME` (same for `--software-dir`). Checklist: [Prepare Software](user-guide.md#prepare-software). The full path contract is in the [user guide](user-guide.md#understand-the-paths).
+For the shared workspace and the installers, see [Prepare Software](user-guide.md#prepare-software). For the path rules, see the [user guide](user-guide.md#understand-the-paths). For other directories, run `spa environment set --help`.
 
 ## VirtualBox
 
 Needed only when `virtualbox:` is in `splunk_config.yml`. `spa doctor --provider virtualbox` (or `spa doctor` from a VirtualBox env) checks Vagrant, VirtualBox, the driver match, and `vagrant-vbguest`. `spa hosts ssh` / `copy` use inventory. VirtualBox names each VM `{env}_{host}` from the environment directory basename and inventory hostname.
 
-Set `virtualbox.root_disk_size` and `virtualbox.additional_disks` before the first deploy: a smaller root request stays at the box size, extra disks attach only at VM creation (`attach_extra` in the Vagrantfile runs only when the VM is first created), and `spa deploy` formats and mounts each extra disk at `mount`. Changing either key later is not a live resize or reattach — destroy, delete any leftover `{hostname}-dataDiskN.vdi` beside the root disk in the VirtualBox VM folder (a leftover file fails the next create), then redeploy. A disk added later is not attached; guest format and mount then fails with fewer candidate disks. First-boot guest expand uses `run: "once"` and does not retry a failed first boot. Extra disks are created in that VM folder, not in the env directory.
+Set `virtualbox.root_disk_size` and `virtualbox.additional_disks` before the first deploy. See `spa config explain virtualbox.additional_disks`. VirtualBox attaches extra disks only when it creates the VM. To change the disks later, run `spa destroy --yes`, then `spa deploy --yes`.
+
+> **CAUTION:** Before you deploy again, delete each old `{hostname}-dataDiskN.vdi` file in the VirtualBox VM folder. If an old file stays, the next VM create fails.
 
 **macOS (Homebrew):**
 

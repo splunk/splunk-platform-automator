@@ -1,0 +1,20 @@
+---
+- block:
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_ensure.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_idxc_cm }}"
+    - name: Apply indexer cluster bundle
+      ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk apply cluster-bundle --answer-yes"
+      become: true
+      become_user: "{{ splunk_user }}"
+      delegate_to: "{{ splunk_idxc_cm }}"
+  always:
+    - ansible.builtin.include_tasks:
+        file: "{{ role_path }}/../splunk_software/tasks/cli_auth_cleanup.yml"
+        apply:
+          become: true
+          become_user: "{{ splunk_user }}"
+          delegate_to: "{{ splunk_idxc_cm }}"

@@ -37,8 +37,12 @@ source "$SCRIPT_DIR/run_venv.sh" --
 parse_worker_args "$@"
 PYTEST_ARGS=("$@")
 apply_suite_worker_defaults aws
+apply_suite_output_defaults
 
 echo -e "${GREEN}Running AWS suite...${NC}"
+set +e
 SPA_TEST_SUITE=aws pytest -m aws tests/test_deployment.py --deployment-suite aws "${PYTEST_ARGS[@]}"
-
+rc=$?
+set -e
 echo -e "${GREEN}=== AWS deployment suite complete ===${NC}"
+exit "$rc"

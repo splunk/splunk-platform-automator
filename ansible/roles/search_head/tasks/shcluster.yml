@@ -37,14 +37,28 @@
 - name: Initialize, restart and wait for shcluster
   when: need_shcluster_init.rc == 0
   block:
-    - name: Init shcluster member
-      tags:
+    - tags:
         - splunk
         - search_head
         - shcluster
-      ansible.builtin.command: "{{ splunk_home }}/bin/splunk init shcluster-config -shcluster_label {{ splunk_shc_label }} -mgmt_uri https://{{ inventory_hostname }}:8089 -replication_port {{splunk_shc_replication_port}} -secret '{{splunk_shc_pass}}' -conf_deploy_fetch_url https://{{splunk_shc_deployer}}:8089 -auth admin:{{splunk_admin_password}}"
-      become: true
-      become_user: "{{ splunk_user }}"
+      block:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_ensure
+          vars:
+            spa_cli_write_secret: true
+        - name: Init shcluster member
+          tags:
+            - splunk
+            - search_head
+            - shcluster
+          ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk init shcluster-config -shcluster_label {{ splunk_shc_label }} -mgmt_uri https://{{ inventory_hostname }}:8089 -replication_port {{splunk_shc_replication_port}} -conf_deploy_fetch_url https://{{splunk_shc_deployer}}:8089"
+          become: true
+          become_user: "{{ splunk_user }}"
+      always:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_cleanup
 
     - name: Restart splunk for cluster init (service restart)
       tags:
@@ -74,84 +88,126 @@
         name: splunk_common
         tasks_from: wait_for_splunkd_full
 
-- name: Check shcluster status
-  tags:
-    - splunk
-    - search_head
-    - shcluster
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk show shcluster-status -auth admin:{{ splunk_admin_password }}"
-  become: true
-  become_user: "{{ splunk_user }}"
-  register: shcluster_status
-  check_mode: false
-  failed_when: shcluster_status.rc != 0 and shcluster_status.rc != 22
-  changed_when: shcluster_status.stdout.find('service_ready_flag') == -1
-
-- name: Bootstrap search head cluster
-  tags:
+- tags:
     - splunk
     - search_head
     - shcluster
     - shc_bootstrap
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk bootstrap shcluster-captain -auth admin:{{ splunk_admin_password }}"
-  become: true
-  become_user: "{{ splunk_user }}"
-  when: inventory_hostname == splunk_shc_host_list|first and shcluster_status.changed
+  block:
+    - ansible.builtin.include_role:
+        name: splunk_software
+        tasks_from: cli_auth_ensure
+    - name: Check shcluster status
+      tags:
+        - splunk
+        - search_head
+        - shcluster
+      ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk show shcluster-status"
+      become: true
+      become_user: "{{ splunk_user }}"
+      register: shcluster_status
+      check_mode: false
+      failed_when: shcluster_status.rc != 0 and shcluster_status.rc != 22
+      changed_when: shcluster_status.stdout.find('service_ready_flag') == -1
+
+    - name: Bootstrap search head cluster
+      tags:
+        - splunk
+        - search_head
+        - shcluster
+        - shc_bootstrap
+      ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk bootstrap shcluster-captain"
+      become: true
+      become_user: "{{ splunk_user }}"
+      when: inventory_hostname == splunk_shc_host_list|first and shcluster_status.changed
+  always:
+    - ansible.builtin.include_role:
+        name: splunk_software
+        tasks_from: cli_auth_cleanup
 
 - name: Add node to SHC and wait for it
   when: inventory_hostname != splunk_shc_host_list|first and shcluster_status.changed
+  tags:
+    - splunk
+    - search_head
+    - shcluster
+    - shc_add_member
   block:
-    - name: Wait for the search head cluster status to be available
-      tags:
-        - splunk
-        - search_head
-        - shcluster
-      ansible.builtin.command: "{{ splunk_home }}/bin/splunk show shcluster-status -auth admin:{{ splunk_admin_password }}"
-      become: true
-      become_user: "{{ splunk_user }}"
-      check_mode: false
-      register: shcluster_ready
-      until: "shcluster_ready.stdout.find('service_ready_flag') != -1"
-      retries: 15
-      delay: 10
-      delegate_to: "{{splunk_shc_host_list|first}}"
+    - block:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_ensure
+            apply:
+              become: true
+              become_user: "{{ splunk_user }}"
+              delegate_to: "{{splunk_shc_host_list|first}}"
+        - name: Wait for the search head cluster status to be available
+          tags:
+            - splunk
+            - search_head
+            - shcluster
+          ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk show shcluster-status"
+          become: true
+          become_user: "{{ splunk_user }}"
+          check_mode: false
+          register: shcluster_ready
+          until: "shcluster_ready.stdout.find('service_ready_flag') != -1"
+          retries: 15
+          delay: 10
+          delegate_to: "{{splunk_shc_host_list|first}}"
+      always:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_cleanup
+            apply:
+              become: true
+              become_user: "{{ splunk_user }}"
+              delegate_to: "{{splunk_shc_host_list|first}}"
 
-    - name: Add node to search head cluster
-      tags:
-        - splunk
-        - search_head
-        - shcluster
-        - shc_add_member
-      ansible.builtin.command: "{{ splunk_home }}/bin/splunk add shcluster-member -current_member_uri https://{{splunk_shc_host_list|first}}:8089 -auth admin:{{ splunk_admin_password }}"
-      become: true
-      become_user: "{{ splunk_user }}"
+    - block:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_ensure
+        - name: Add node to search head cluster
+          tags:
+            - splunk
+            - search_head
+            - shcluster
+            - shc_add_member
+          ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk add shcluster-member -current_member_uri https://{{splunk_shc_host_list|first}}:8089"
+          become: true
+          become_user: "{{ splunk_user }}"
 
-    - name: Find splunk servername
-      tags:
-        - splunk
-        - search_head
-        - shcluster
-        - shc_add_member
-      ansible.builtin.command: "{{ splunk_home }}/bin/splunk show servername -auth admin:{{ splunk_admin_password }}"
-      become: true
-      become_user: "{{ splunk_user }}"
-      check_mode: false
-      changed_when: false
-      register: splunk_servername
+        - name: Find splunk servername
+          tags:
+            - splunk
+            - search_head
+            - shcluster
+            - shc_add_member
+          ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk show servername"
+          become: true
+          become_user: "{{ splunk_user }}"
+          check_mode: false
+          changed_when: false
+          register: splunk_servername
 
-    - name: Wait for the node to join the cluster
-      tags:
-        - splunk
-        - search_head
-        - shcluster
-      ansible.builtin.command: "{{ splunk_home }}/bin/splunk show shcluster-status -auth admin:{{ splunk_admin_password }}"
-      become: true
-      become_user: "{{ splunk_user }}"
-      check_mode: false
-      register: shcluster_join
-      until: "shcluster_join.stdout.find('label :' + splunk_servername.stdout.split(':')[1]) != -1"
-      retries: 15
-      delay: 10
+        - name: Wait for the node to join the cluster
+          tags:
+            - splunk
+            - search_head
+            - shcluster
+          ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk show shcluster-status"
+          become: true
+          become_user: "{{ splunk_user }}"
+          check_mode: false
+          register: shcluster_join
+          until: "shcluster_join.stdout.find('label :' + splunk_servername.stdout.split(':')[1]) != -1"
+          retries: 15
+          delay: 10
+      always:
+        - ansible.builtin.include_role:
+            name: splunk_software
+            tasks_from: cli_auth_cleanup
 
 - name: Check for first shc bundle push
   tags:

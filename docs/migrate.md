@@ -32,62 +32,45 @@ Skills and agents should use full names (`spa hosts ssh`, `spa validate`), not `
 
 ## Path contract
 
-- **`SPA_HOME`** is the framework (playbooks, Terraform modules, `vagrant/`, `bin/`, skills). A clone is develop-only for `spa`; operators use a prefix or clone as home, never as the env.
-- **`SPA_ENV_DIR`** is one Splunk environment (`config/splunk_config.yml`, optional `.spa.yml`, `inventory/hosts`, Terraform state, `.vagrant/`, optional `saved_base_config_apps/`). Do not copy `ansible/` into the env. Do not put a Vagrantfile in the env.
-- Unset both → cwd discovery and then the registered default select the env. A clone-equal layout is **not** valid for operator commands.
-- When they differ, Terraform **modules** stay under `$SPA_HOME/terraform/aws`; **state** stays in the env. VirtualBox uses `VAGRANT_CWD=$SPA_HOME/vagrant` and `VAGRANT_DOTFILE_PATH=$SPA_ENV_DIR/.vagrant`.
-- `../Software` and `../apps` prefer a sibling of the **env**, then the clone.
-- Install the `spa` launcher once. Each command resolves cwd, `--env NAME`, or the registered default.
+For the full path rules, see the [user guide](user-guide.md#understand-the-paths).
 
-Move an existing 2.x clone env out of the checkout:
+- `SPA_HOME` and `SPA_ENV_DIR` must be different directories. If they are the same, operator `spa` commands do not work.
+- The Terraform modules stay in `$SPA_HOME`. The Terraform state stays in the environment directory.
+- VirtualBox uses `VAGRANT_CWD=$SPA_HOME/vagrant` and `VAGRANT_DOTFILE_PATH=$SPA_ENV_DIR/.vagrant`.
+
+To move a 2.x environment out of the old checkout, run:
 
 ```bash
-spa init my-env
-# or from a new framework tree:
 spa init --from /path/to/old-clone ~/Splunk-Platform-Automator/Envs/my-env
 cd ~/Splunk-Platform-Automator/Envs/my-env
 spa validate
 ```
 
-`spa init` migrates `config/`, `inventory/`, Terraform state, and **`.vagrant/`** (VirtualBox machine IDs). If `.vagrant` is left in the clone, `spa deploy` would create a second set of VMs.
+`spa init` moves `config/`, `inventory/`, the Terraform state, and **`.vagrant/`**.
 
-If you copied a whole old checkout as the env directory, `spa init DIR` exits 2 until `--force`. Then env state is kept and framework leftovers under that dir are stripped (including an `inventory/group_vars` symlink into the old clone; framework vars stay in `$SPA_HOME/ansible/group_vars`). After conversion (or for any older lab that already has config), `spa init DIR` or `spa env init NAME` registers that directory so it appears in `spa environment list`. Use `--force` to convert leftovers or refresh `.spa.yml`; `spa init --force --reset-paths DIR` restamps Software/baseconfig/apps dirs from `paths.yml`.
+> **CAUTION:** Do not leave `.vagrant/` in the old checkout. If you do, the next deploy creates a second set of VMs.
 
-`spa init` does not write a `.gitignore`. To put the environment in Git later, ignore `.vault_pass`, `.vault_pass.txt`, `.venv/`, `.vagrant/`, `.terraform/`, `*.tfstate`, `*.tfstate.*`, `*.tfvars`, `tfplan`, and `saved_base_config_apps/`. Commit `config/`, `inventory/`, and `.spa.yml`.
+If you copied a full old checkout to use as the environment, run `spa init --force DIR`. Without `--force`, the command exits with code 2. To reset the Software, baseconfig, and apps paths from `paths.yml`, add `--reset-paths`. For all options, run `spa init --help`.
 
-A later `spa init --force DEST` on that environment writes the running spa into `.spa.yml` `spa_home` and refreshes Terraform module links. It does not strip again. It keeps this env’s Software/baseconfig/apps dirs; `spa init --force --reset-paths` restamps those pointers from `paths.yml` (or discovery). `setup_ansible_remote.txt` and `.ansible/` are removed only while `ansible/` is still present. If `.spa.yml` `spa_home` is missing, empty, or not a usable framework, env commands exit 2 until `spa init --force DEST`.
+`spa init` does not write a `.gitignore`. If you put the environment in Git, ignore `.vault_pass`, `.venv/`, `.vagrant/`, `.terraform/`, `*.tfstate*`, `*.tfvars`, `tfplan`, and `saved_base_config_apps/`. Commit `config/`, `inventory/`, and `.spa.yml`.
 
-When run from a recognizable 2.x checkout, operator commands fail instead of silently selecting the registered default environment. Use `spa init --force DIR` to convert that copied tree, `spa init --from OLD DEST` to move it, or an explicit `spa --env NAME COMMAND` when targeting another environment intentionally.
+If you run an operator command in a 2.x checkout, the command fails. It does not use the registered default environment. Convert the checkout with `--force`, move it with `--from`, or select an environment with `spa --env NAME`.
 
-## Python / Ansible
+## Python and Ansible
 
-Do not use Homebrew Ansible or Pydantic. Recreate the shared venv:
-
-```bash
-spa venv rebuild --shared --yes
-```
-
-Use `spa venv reinstall --shared --yes` when the venv itself is sound and
-only missing packages need filling in. Use `spa venv upgrade --shared --yes`
-to bump Ansible and other requirements in place (`pip install --upgrade` plus
-`ansible-galaxy collection install --upgrade`). `boto3` is in `requirements.txt`.
+Do not use Homebrew Ansible or Homebrew Pydantic. Create the shared virtual environment again with `spa venv rebuild --shared --yes`. For the `reinstall` and `upgrade` options, run `spa venv --help`.
 
 ## AWS and VirtualBox
 
-- `spa deploy`, `spa destroy`, `spa suspend`, and `spa resume` follow `splunk_config.yml`: **`terraform.aws`** or **`virtualbox:`**. Same env-dir loop for both.
-- VirtualBox env dirs have no `Vagrantfile`; provision and deploy through `spa`.
+`spa deploy`, `spa destroy`, `spa suspend`, and `spa resume` use the provider in the configuration: `terraform.aws` or `virtualbox:`. A VirtualBox environment directory has no `Vagrantfile`. To list the playbooks, run `spa run list`.
 
-Playbooks are invoked with `spa run NAME` (discover: `spa run list`). Site deploy is `spa deploy --yes`.
+`--hosts` accepts inventory names or roles.
 
-## Host targeting
-
-`--hosts` on `deploy`, `run`, `suspend`, `resume`, and `hosts list` takes inventory names or roles (for example `indexer`). That is not Ansible `--limit` in user help; playbooks still receive `--limit` internally.
-
-Do not delete a live host from `splunk_config.yml` and run `spa deploy`. Terraform will terminate that instance. Later work will refuse instance destroys on provision and add host-targeted destroy (`--hosts` / `--all`; see [ROADMAP.md](../ROADMAP.md)).
+> **WARNING:** Do not remove a running host from the configuration and then deploy. Terraform can terminate the instance.
 
 ## Playbook stems (3.0)
 
-`spa run list` shows current names. `spa run OLD` still resolves and prints `use spa run NEW`. Prefer `spa deploy` / `spa destroy` / `spa deploy` over running the AWS or site pipeline playbooks directly.
+`spa run list` shows current names. `spa run OLD` still resolves and prints `use spa run NEW`. Use `spa deploy` and `spa destroy`, not the pipeline playbooks.
 
 | 2.x | 3.0 |
 | --- | --- |
@@ -119,9 +102,7 @@ Do not delete a live host from `splunk_config.yml` and run `spa deploy`. Terrafo
 | `install_ssh_keys` | `ssh_keys` |
 | `test_ansible_prereqs` | `ansible_check` |
 
-Unchanged: `deploy_site`, `preflight_deploy`, `setup_common`, `create_linkpage`, `setup_other_roles`, `update_hosts_file`, `upgrade_splunk`.
-
-First-party playbooks carry a `# spa-run:` comment. `spa run NAME --help` prints it; `spa --agent run list` includes `summary` / `risk` / `category` / `requires_provisioned` / `resolve_guest_urls`. Set `requires_provisioned: true` when the playbook needs live hosts; omit it (or `false`) for controller-only stems such as `aws_provision`. `resolve_guest_urls` is an optional boolean used only on playbooks that install or upgrade Splunk software on guests.
+Unchanged: `deploy_site`, `preflight_deploy`, `setup_common`, `create_linkpage`, `setup_other_roles`, `update_hosts_file`, `upgrade_splunk`. To see the metadata of a playbook, run `spa run NAME --help`.
 
 ## Already in 2.5.x
 

@@ -564,9 +564,12 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
           trigger.ruby do |env,machine|
             network_info = {}
             network_info['ip_addr'] = network[machine.name.to_s]['ip_addr']
-            network_info['ansible_host'] = network[machine.name.to_s]['ip_addr']
-            network_info['ansible_port'] = 22
-            network_info['ansible_user'] = machine.ssh_info[:username]
+            ssh = machine.ssh_info
+            # Ansible from the controller uses Vagrant SSH (NAT forwarded
+            # port). ip_addr stays the host-only address for guest Splunk.
+            network_info['ansible_host'] = ssh[:host]
+            network_info['ansible_port'] = ssh[:port]
+            network_info['ansible_user'] = ssh[:username]
             if machine.communicate.ready?
               # Check for Windows guest
               if (machine.communicate.test("test -d $Env:SystemRoot"))
@@ -574,7 +577,7 @@ Vagrant.configure(VAGRANTFILE_API_VERSION) do |config|
                 network_info['ansible_password'] = "vagrant"
                 network_info['ansible_connection'] = "winrm"
               else
-                network_info['ansible_ssh_private_key_file'] = machine.ssh_info[:private_key_path].first
+                network_info['ansible_ssh_private_key_file'] = ssh[:private_key_path].first
               end
             end
             if File.file?(hosts_file)

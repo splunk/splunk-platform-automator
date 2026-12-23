@@ -1,0 +1,73 @@
+---
+# Install spa_splunk and write 0600 CLI secret files for the current wrapper block.
+# Other roles include this with include_role / tasks_from: cli_auth_ensure.
+# Handlers must use include_tasks (include_role is not valid as a handler).
+
+- name: Ensure spa CLI run directory
+  ansible.builtin.file:
+    path: "{{ splunk_home }}/var/run"
+    state: directory
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    mode: "0755"
+  become: true
+
+- name: Install spa_splunk wrapper
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../splunk_software/files/spa_splunk"
+    dest: "{{ splunk_home }}/bin/spa_splunk"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    mode: "0755"
+  become: true
+
+- name: Write CLI auth file
+  ansible.builtin.copy:
+    dest: "{{ splunk_home }}/var/run/spa_cli_auth"
+    content: "{{ splunk_admin_user | default('admin') }}:{{ splunk_admin_password }}"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    mode: "0600"
+  no_log: true
+  changed_when: false
+  become: true
+
+- name: Write CLI remote password file
+  ansible.builtin.copy:
+    dest: "{{ splunk_home }}/var/run/spa_cli_remote_password"
+    content: "{{ splunk_admin_password }}"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    mode: "0600"
+  no_log: true
+  changed_when: false
+  become: true
+  when: spa_cli_write_remote_password | default(false) | bool
+
+- name: Remove CLI remote password file
+  ansible.builtin.file:
+    path: "{{ splunk_home }}/var/run/spa_cli_remote_password"
+    state: absent
+  changed_when: false
+  become: true
+  when: not (spa_cli_write_remote_password | default(false) | bool)
+
+- name: Write CLI SHC secret file
+  ansible.builtin.copy:
+    dest: "{{ splunk_home }}/var/run/spa_cli_secret"
+    content: "{{ splunk_shc_pass }}"
+    owner: "{{ splunk_user }}"
+    group: "{{ splunk_group }}"
+    mode: "0600"
+  no_log: true
+  changed_when: false
+  become: true
+  when: spa_cli_write_secret | default(false) | bool
+
+- name: Remove CLI SHC secret file
+  ansible.builtin.file:
+    path: "{{ splunk_home }}/var/run/spa_cli_secret"
+    state: absent
+  changed_when: false
+  become: true
+  when: not (spa_cli_write_secret | default(false) | bool)

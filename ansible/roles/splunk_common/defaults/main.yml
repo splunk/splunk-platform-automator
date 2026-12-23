@@ -16,3 +16,16 @@ app_path: '{{splunk_home}}/etc/apps'
 use_systemctl: false
 use_policykit: false
 splunk_architecture: amd64
+
+# apply shcluster-bundle blocks until the SHC rolling restart finishes.
+# Kitchen-sink ITSI on 3 members took 56 minutes; 3 hours leaves headroom
+# for a slower day or more members without failing a healthy apply.
+splunk_shc_bundle_timeout: 10800
+splunk_shc_bundle_retries: 2
+splunk_shc_bundle_delay: 30
+# Wait for a prior restart to finish before apply (120 × 30s = 1 hour).
+splunk_shc_bundle_ready_retries: 120
+splunk_shc_bundle_ready_delay: 30
+splunk_shc_rolling_restart_timeout: 10800
+splunk_shc_rolling_restart_retries: 2
+splunk_shc_rolling_restart_delay: 20

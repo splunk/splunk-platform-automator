@@ -1,0 +1,13 @@
+---
+# Delete CLI secret files written by cli_auth_ensure.yml. The wrapper stays installed.
+
+- name: Remove CLI auth and secret files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ splunk_home }}/var/run/spa_cli_auth"
+    - "{{ splunk_home }}/var/run/spa_cli_remote_password"
+    - "{{ splunk_home }}/var/run/spa_cli_secret"
+  changed_when: false
+  become: true

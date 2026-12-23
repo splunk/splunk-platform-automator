@@ -25,6 +25,7 @@
     _sim_o11y_org_id: "{{ _extras.o11y_org_id | default('') }}"
     _sim_o11y_realm: "{{ _extras.o11y_realm | default('') }}"
     _sim_o11y_api_token: "{{ _extras.o11y_api_token | default('') }}"
+  no_log: true
   vars:
     _extras: "{{ customization_extra_vars if (customization_extra_vars is defined and customization_extra_vars is mapping) else ((customization_extra_vars | default('{}')) | from_json) }}"
 
@@ -48,6 +49,7 @@
     status_code: [200]
     return_content: true
   register: _sim_org_response
+  no_log: true
 
 - name: "Set org_id and org_name from API response"
   ansible.builtin.set_fact:
@@ -116,6 +118,7 @@
     validate_certs: false
     status_code: [200, 404]
   register: _sim_cred_check
+  no_log: true
 
 - name: "Create SIM credential via API"
   ansible.builtin.uri:
@@ -131,6 +134,7 @@
     force_basic_auth: true
     validate_certs: false
     status_code: [200, 201]
+  no_log: true
   when: _sim_cred_check.status == 404
 
 - name: "Update SIM credential via API"
@@ -145,6 +149,7 @@
     force_basic_auth: true
     validate_certs: false
     status_code: [200]
+  no_log: true
   when: _sim_cred_check.status == 200
 
 # --- Modular inputs: skip on SHC (inputs must run on a single SH or heavy forwarder only) ---

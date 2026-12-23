@@ -400,3 +400,36 @@ def run_spa_init(args: Sequence[str], env=None, cwd=None, extra_env=None):
 def run_spa_init_subprocess(args: Sequence[str], env=None, cwd=None, extra_env=None):
     """Process-boundary spa init (bin/spa argv0 / inherited env)."""
     return run_spa(["init", *_spa_init_argv(args)], env=env, cwd=cwd, extra_env=extra_env)
+
+
+_TASK_NEST_KEYS = (
+    "block",
+    "rescue",
+    "always",
+    "tasks",
+    "pre_tasks",
+    "post_tasks",
+    "handlers",
+)
+
+
+def _walk_tasks(node, ancestors_no_log=False, ancestors=()):
+    """Yield (task, ancestors_no_log, ancestors) for each mapping in Ansible YAML.
+
+    Recurses into block/rescue/always and play tasks/pre_tasks/post_tasks/handlers.
+    ancestors_no_log is True when this task or an ancestor set no_log: true.
+    ancestors is a tuple of parent mappings (the wrapping block/play dicts).
+    """
+    if isinstance(node, list):
+        for item in node:
+            yield from _walk_tasks(item, ancestors_no_log, ancestors)
+        return
+    if not isinstance(node, dict):
+        return
+    no_log = ancestors_no_log or node.get("no_log") is True
+    yield node, no_log, ancestors
+    nested = ancestors + (node,)
+    for key in _TASK_NEST_KEYS:
+        child = node.get(key)
+        if child:
+            yield from _walk_tasks(child, no_log, nested)

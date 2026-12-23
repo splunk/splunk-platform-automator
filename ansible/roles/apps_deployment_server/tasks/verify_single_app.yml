@@ -101,9 +101,18 @@
     - verify_app_item.idxc_blacklist | length > 0
 
 # --- hosts_whitelist/hosts_blacklist apply only to search heads (relevant role) ---
-- name: "Split verify filtered set into SH and non-SH for {{ verify_app_item.name }}"
+# ansible-core 2.19+ does not resolve sibling keys in the same set_fact; keep this
+# split aligned with process_ds_app.yml.
+- name: "Set verify standalone search head list for {{ verify_app_item.name }}"
   ansible.builtin.set_fact:
     _verify_standalone_sh: "{{ groups['role_search_head'] | default([]) | reject('in', (groups | select('match', '^shcluster_') | list | map('extract', groups) | flatten) | list) | list }}"
+  when:
+    - verify_app_item.state | default('installed') != 'absent'
+    - verify_app_item.sc_whitelist is not defined
+    - (verify_app_item.hosts_whitelist is defined and verify_app_item.hosts_whitelist | length > 0) or (verify_app_item.hosts_blacklist is defined and verify_app_item.hosts_blacklist | length > 0)
+
+- name: "Split verify filtered set into SH and non-SH for {{ verify_app_item.name }}"
+  ansible.builtin.set_fact:
     _verify_ds_sh: "{{ (_verify_ds_filtered | default(_verify_ds_base)) | intersect(_verify_standalone_sh) | list }}"
   when:
     - verify_app_item.state | default('installed') != 'absent'
@@ -121,7 +130,7 @@
 - name: "Apply verify hosts_whitelist (search heads only) for {{ verify_app_item.name }}"
   ansible.builtin.set_fact:
     _verify_ds_sh_filtered: "{{ (_verify_ds_sh | default([])) | intersect(verify_app_item.hosts_whitelist | default([])) | list }}"
-    _verify_ds_filtered: "{{ (_verify_ds_non_sh | default([])) + (_verify_ds_sh_filtered) | unique | list }}"
+    _verify_ds_filtered: "{{ (_verify_ds_non_sh | default([])) + ((_verify_ds_sh | default([])) | intersect(verify_app_item.hosts_whitelist | default([]))) | unique | list }}"
   when:
     - verify_app_item.state | default('installed') != 'absent'
     - verify_app_item.sc_whitelist is not defined
@@ -130,8 +139,7 @@
 
 - name: "Apply verify hosts_blacklist (search heads only) for {{ verify_app_item.name }}"
   ansible.builtin.set_fact:
-    _verify_ds_sh_filtered: "{{ (_verify_ds_sh_filtered | default(_verify_ds_sh) | default([])) | reject('in', verify_app_item.hosts_blacklist | default([])) | list }}"
-    _verify_ds_filtered: "{{ (_verify_ds_non_sh | default([])) + (_verify_ds_sh_filtered) | unique | list }}"
+    _verify_ds_filtered: "{{ (_verify_ds_non_sh | default([])) + ((_verify_ds_sh_filtered | default(_verify_ds_sh) | default([])) | reject('in', verify_app_item.hosts_blacklist | default([]))) | unique | list }}"
   when:
     - verify_app_item.state | default('installed') != 'absent'
     - verify_app_item.sc_whitelist is not defined

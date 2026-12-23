@@ -39,6 +39,7 @@
     return_content: true
     status_code: [200]
   register: splunkbase_auth
+  no_log: true
   when: not _splunkbase_target_archive_stat.stat.exists
 
 - name: "Set Splunkbase auth token (target)"
@@ -47,6 +48,7 @@
     - splunk_apps
   ansible.builtin.set_fact:
     splunkbase_token: "{{ splunkbase_auth.content | regex_search('<id>([^<]+)</id>', '\\1') | first }}"
+  no_log: true
   when: not _splunkbase_target_archive_stat.stat.exists
 
 - name: "Download app from Splunkbase (target)"
@@ -62,6 +64,7 @@
     timeout: "{{ splunk_app_deployment.download_timeout | default(120) }}"
   become: true
   register: splunkbase_download_result
+  no_log: true
   until: splunkbase_download_result is succeeded
   retries: "{{ splunk_app_deployment.retry_count | default(3) }}"
   delay: 10

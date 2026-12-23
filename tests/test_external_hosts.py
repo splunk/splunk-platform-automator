@@ -2672,9 +2672,9 @@ def test_user_guide_registers_existing_servers():
 
     text = (PROJECT_ROOT / "docs" / "user-guide.md").read_text(encoding="utf-8")
     assert "spa hosts register NAME --ssh-host HOST --user USER --key PATH --yes" in text
-    assert "does not create, shut down, or terminate" in text
+    assert "does not create, stop, or terminate" in text
     assert "spa hosts check" in text
-    assert "before the playbook" in text
+    assert "It runs the playbook" in text
     assert "splunk_environments" in text
     assert "--allow-unprovisioned" not in text
 

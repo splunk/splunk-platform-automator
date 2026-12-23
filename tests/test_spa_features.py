@@ -558,6 +558,8 @@ def test_key_descriptions_state_behavior_and_omit_defaults():
     prefix_text = texts["splunk_hosts[].iter.prefix"]
     assert "before" in prefix_text
     assert "nothing" in prefix_text
+    userpw = schema["splunk_defaults.splunk_loginpage_print_userpw"]
+    assert userpw.get("default") is False
     cron = texts["os.enable_time_sync_cron"]
     assert "Default false" not in cron
     assert "VirtualBox" in cron

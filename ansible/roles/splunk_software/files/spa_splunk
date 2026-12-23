@@ -1,0 +1,28 @@
+#!/bin/bash
+# Append Splunk CLI secrets from mode-0600 files so Ansible task YAML has none.
+set -euo pipefail
+
+bin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+splunk_home="$(cd "${bin_dir}/.." && pwd)"
+splunk="${bin_dir}/splunk"
+
+auth_file="${SPA_AUTH_FILE:-${splunk_home}/var/run/spa_cli_auth}"
+remote_file="${SPA_REMOTE_PASSWORD_FILE:-${splunk_home}/var/run/spa_cli_remote_password}"
+secret_file="${SPA_SECRET_FILE:-${splunk_home}/var/run/spa_cli_secret}"
+
+args=("$@")
+
+# `splunk cmd …` rejects -auth, -remotePassword, and -secret.
+if [[ "${1:-}" != "cmd" ]]; then
+  if [[ -f "$auth_file" ]]; then
+    args+=(-auth "$(cat "$auth_file")")
+  fi
+  if [[ -f "$remote_file" ]]; then
+    args+=(-remotePassword "$(cat "$remote_file")")
+  fi
+  if [[ -f "$secret_file" ]]; then
+    args+=(-secret "$(cat "$secret_file")")
+  fi
+fi
+
+exec "$splunk" "${args[@]}"

@@ -1,141 +1,141 @@
-# Upgrade steps of a distributed Splunk environment
+# Upgrade a distributed Splunk environment
 
-From the environment directory. Discover names with `spa run list` / `spa run NAME --help`.
+This procedure upgrades Splunk Enterprise 8.0 or later to a later version. It uses rolling upgrades for the clusters. Run each command from the environment directory.
 
-## This example upgrades 8.0+ to later versions with rolling upgrades
+- To find the playbooks, run `spa run list`. To see the options of one playbook, run `spa run NAME --help`.
+- For the installer source, see [Prepare Software](user-guide.md#prepare-software).
+- Splunk publishes the [upgrade order of operations](https://docs.splunk.com/images/d/d3/Splunk_upgrade_order_of_ops.pdf). This page follows that order.
 
-- Edit splunk_config.yml to have the new splunk_version. For a CCM `daily` or `beta`
-  upgrade, pin both `splunk_version` and `splunk_build` with `spa config ...`
-  before the first `spa run upgrade_*`. Each upgrade run asks the fetcher again,
-  and an unpinned `latest` can resolve a different build partway through the
-  ordered upgrade and leave hosts on mixed builds. `spa run` prints a note when
-  that prerelease upgrade is not pinned. GA upgrades are unaffected.
-- Make sure the binaries are download to the Software directory
-- Check the [Splunk Upgrade Order Process](https://docs.splunk.com/images/d/d3/Splunk_upgrade_order_of_ops.pdf)
+## Before you start
 
-## Checks during upgrade
+1. Set the new version with `spa config set splunk_defaults.splunk_version VERSION --yes`. Do not edit `splunk_config.yml` manually.
+2. For a CCM `daily` or `beta` build, also set `splunk_defaults.splunk_build`. Do this before the first `spa run upgrade_*`.
 
-- Check migration logs with this search:
-  - `index=_internal sourcetype=splunk_migration`
-  - `index=_internal sourcetype=splunk_migration | stats latest(VERSION) by host`
+> **CAUTION:** Pin the build for a `daily` or `beta` upgrade. Each upgrade run resolves `latest` again. An unpinned build can change during the sequence, and the hosts then run different builds. This does not apply to GA (general availability) releases.
 
+To monitor the migration on each host, use these searches:
 
-### Upgrade the Deployment Server
-
-```
-spa run upgrade_splunk --yes --hosts deployment_server
+```text
+index=_internal sourcetype=splunk_migration
+index=_internal sourcetype=splunk_migration | stats latest(VERSION) by host
 ```
 
-### Upgrade the License Manager
+## 1. Upgrade the management hosts
 
-```
-spa run upgrade_splunk --yes --hosts license_manager
-```
+1. Upgrade the deployment server:
 
-### Upgrade the Cluster Manager
+   ```bash
+   spa run upgrade_splunk --yes --hosts deployment_server
+   ```
 
-Check Indexer Cluster status
+2. Upgrade the license manager:
 
-```
-spa run splunk_cli --yes --hosts cluster_manager -- -e "splunk_command='show cluster-status --verbose'"
-```
+   ```bash
+   spa run upgrade_splunk --yes --hosts license_manager
+   ```
 
-Note: Look for this line: Pre-flight check successful .................. YES
+3. Check the indexer cluster status:
 
-```
-spa run upgrade_splunk --yes --hosts cluster_manager
-```
+   ```bash
+   spa run splunk_cli --yes --hosts cluster_manager -- -e "splunk_command='show cluster-status --verbose'"
+   ```
 
-### Upgrade the Monitoring Console
+   Make sure that the output shows `Pre-flight check successful .................. YES`. If it does not, stop and repair the cluster first.
 
-```
-spa run upgrade_splunk --yes --hosts monitoring_console
-```
+4. Upgrade the cluster manager:
 
-### Upgrade any single search head
+   ```bash
+   spa run upgrade_splunk --yes --hosts cluster_manager
+   ```
 
-```
-spa run upgrade_splunk --yes --hosts <search_head1>,<search_head2>
-```
+5. Upgrade the monitoring console:
 
-### Upgrade the SHC Deployer
+   ```bash
+   spa run upgrade_splunk --yes --hosts monitoring_console
+   ```
 
-```
-spa run upgrade_splunk --yes --hosts deployer
-```
+## 2. Upgrade the standalone search heads and the deployer
 
-## Rolling upgrade for search head cluster
-[Splunk Docs](https://docs.splunk.com/Documentation/Splunk/latest/DistSearch/SHCrollingupgrade)
+1. Upgrade each standalone search head:
 
-### Prework and Preflight checks
+   ```bash
+   spa run upgrade_splunk --yes --hosts SEARCH_HEAD1,SEARCH_HEAD2
+   ```
 
-Check if we have a KV Store Backup (from the cronjob script)
+2. Upgrade the search head cluster deployer:
 
+   ```bash
+   spa run upgrade_splunk --yes --hosts deployer
+   ```
 
-Check captain and status of SHC
-```
-spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='show shcluster-status'"
-spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='show kvstore-status'"
-```
+## 3. Do a rolling upgrade of the search head cluster
 
-Switch Captain to last node in the cluster (sh3 in this example)
+For more information, see the Splunk documentation for a [search head cluster rolling upgrade](https://docs.splunk.com/Documentation/Splunk/latest/DistSearch/SHCrollingupgrade).
 
-```
-spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='transfer shcluster-captain -mgmt_uri https://sh3:8089'"
-spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='show shcluster-status'"
-```
+1. Make sure that a recent KV Store backup exists.
+2. Check the cluster status and the KV Store status:
 
-### Run SHC Rolling Upgrade
+   ```bash
+   spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='show shcluster-status'"
+   spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='show kvstore-status'"
+   ```
 
-```
-spa run upgrade_shc_rolling --yes
-```
+3. Move the captain to the last member of the cluster. In this example, the last member is `sh3`:
 
-### Check for proper functionality on the SHC
+   ```bash
+   spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='transfer shcluster-captain -mgmt_uri https://sh3:8089'"
+   spa run splunk_cli --yes --hosts sh1 -- -e "splunk_command='show shcluster-status'"
+   ```
 
-- Check some searches
-- Check some dashboards
+4. Start the rolling upgrade:
 
-## Rolling upgrade for indexer cluster
-[Splunk Docs](https://docs.splunk.com/Documentation/Splunk/latest/Indexer/Searchablerollingupgrade#Perform_a_rolling_upgrade)
+   ```bash
+   spa run upgrade_shc_rolling --yes
+   ```
 
-### Run the rolling Indexer Cluster upgrade playbook
+5. Run some searches and open some dashboards. Make sure that they work correctly.
 
-```
-spa run upgrade_idxc_rolling --yes
-```
+## 4. Do a rolling upgrade of the indexer cluster
 
-### Rerun the peer offline
-Sometime it happens after running the peer offline command the indexer does the primaries reassign but then does not go down.
-It can happen that it goes back to status Up and the process does not proceed. You can send the offline call again manually:
+For more information, see the Splunk documentation for an [indexer cluster rolling upgrade](https://docs.splunk.com/Documentation/Splunk/latest/Indexer/Searchablerollingupgrade#Perform_a_rolling_upgrade).
 
-```
-spa run splunk_rest --yes --hosts <indexer_name> -- -e "splunk_software_rest_endpoint=/services/cluster/slave/control/control/decommission" -e "splunk_software_rest_method=POST"
-```
+1. Start the rolling upgrade:
 
-## Upgrade Heavy Forwarders
+   ```bash
+   spa run upgrade_idxc_rolling --yes
+   ```
 
-```
-spa run upgrade_splunk --yes --hosts heavy_forwarder
-```
+2. Sometimes a peer moves its primary copies but does not stop. Its status then goes back to `Up`, and the upgrade does not continue. In this case, send the decommission request again:
 
-## Upgrade Intermediate Universal Forwarders
+   ```bash
+   spa run splunk_rest --yes --hosts INDEXER_NAME -- -e "splunk_software_rest_endpoint=/services/cluster/slave/control/control/decommission" -e "splunk_software_rest_method=POST"
+   ```
 
-If you have pairs, do not upgrade both at the same time
+## 5. Upgrade the forwarders
 
-```
-spa run upgrade_splunk --yes --hosts iuf1
-spa run upgrade_splunk --yes --hosts iuf2
-```
+1. Upgrade the heavy forwarders:
 
-## Upgrade Universal Forwarders
+   ```bash
+   spa run upgrade_splunk --yes --hosts heavy_forwarder
+   ```
 
-```
-spa run upgrade_splunk --yes --hosts universal_forwarder
-```
+2. Upgrade the intermediate universal forwarders one at a time:
 
-## Check all versions
+   ```bash
+   spa run upgrade_splunk --yes --hosts iuf1
+   spa run upgrade_splunk --yes --hosts iuf2
+   ```
 
-```
+   > **CAUTION:** Do not upgrade the two hosts of an intermediate forwarder pair at the same time. Data stops when both are down.
+
+3. Upgrade the universal forwarders:
+
+   ```bash
+   spa run upgrade_splunk --yes --hosts universal_forwarder
+   ```
+
+## 6. Check all versions
+
+```bash
 spa run splunk_cli --yes -- -e "splunk_command='version'"
 ```

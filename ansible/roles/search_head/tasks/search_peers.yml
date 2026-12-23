@@ -27,14 +27,30 @@
   vars:
     jmesquery: "entry[*].name"
 
-- name: Adding new distributedSearch peer (single indexers)
+- when: "splunk_search_peer_idx_list|difference(current_dservers)|length > 0"
   tags:
     - splunk
     - splunk_baseconfig
     - search_head
     - search_peer
-  ansible.builtin.command: "{{ splunk_home }}/bin/splunk add search-server {{ item }}:8089 -remoteUsername admin -remotePassword {{splunk_admin_password}} -auth admin:{{splunk_admin_password}}"
-  loop: "{{ (splunk_search_peer_idx_list if (splunk_search_peer_idx_list | type_debug == 'list') else (splunk_search_peer_idx_list | from_yaml)) | difference(current_dservers) }}"
-  become: true
-  become_user: "{{ splunk_user }}"
-  when: "splunk_search_peer_idx_list|difference(current_dservers)|length > 0"
+  block:
+    - ansible.builtin.include_role:
+        name: splunk_software
+        tasks_from: cli_auth_ensure
+      vars:
+        spa_cli_write_remote_password: true
+    - name: Adding new distributedSearch peer (single indexers)
+      tags:
+        - splunk
+        - splunk_baseconfig
+        - search_head
+        - search_peer
+      ansible.builtin.command: "{{ splunk_home }}/bin/spa_splunk add search-server {{ item }}:8089 -remoteUsername admin"
+      loop: "{{ (splunk_search_peer_idx_list if (splunk_search_peer_idx_list | type_debug == 'list') else (splunk_search_peer_idx_list | from_yaml)) | difference(current_dservers) }}"
+      become: true
+      become_user: "{{ splunk_user }}"
+      when: "splunk_search_peer_idx_list|difference(current_dservers)|length > 0"
+  always:
+    - ansible.builtin.include_role:
+        name: splunk_software
+        tasks_from: cli_auth_cleanup
